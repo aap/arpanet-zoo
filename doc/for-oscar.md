@@ -28,8 +28,8 @@ are; doc/cages.md how a kind of system (a *cage*) is driven.
 * Linux, Python 3 (nothing from pip), git, a C compiler, make, tmux,
   telnet, rsync; for the simulators libpcre2, libpng, zlib and SDL2 (with
   their -dev/-devel packages).
-* arpanet-zoo itself.  **It has no public home yet**: aap will tell you
-  where to clone it from (or send a bundle).  Its build fetches from
+* arpanet-zoo itself: `git@github.com:aap/arpanet-zoo.git` (ask aap whether
+  it is public yet, and whether this document's commit has been pushed).  Its build fetches from
   GitHub: `aap/ka10-simh` (the KA10 simulator with the ITS options and the
   MIT and BBN IMP interfaces), `open-simh/simh` (H316 for the IMPs) and
   `aap/tenex-zoo` (only for the IMP program files, `net/impcode.simh` and
@@ -45,7 +45,7 @@ are; doc/cages.md how a kind of system (a *cage*) is driven.
 
 ## Setting it up
 
-    git clone <arpanet-zoo URL> arpanet-zoo
+    git clone https://github.com/aap/arpanet-zoo
     cd arpanet-zoo
 
 Your machine's own settings go into `network.local.json` (gitignored; it is
