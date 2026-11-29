@@ -553,18 +553,23 @@ function drawGraph() {
     p.push(`<rect class="imp-sq s-${v.cls === 'warn' ? 'up' : v.cls}${imp.segment ? ' foreign' : ''}" x="${cx - 9}" y="${cy - 9}" width="18" height="18"/>`);
     const label = onBus || labelRight ? `IMP ${imp.number}` : `IMP ${imp.number}${imp.site ? ' (' + imp.site + ')' : ''}`;
     // the site, the state and where it runs go under the name
-    const vword = (imp.site && (onBus || labelRight) ? imp.site + ' · ' : '') + v.word + (whereOf(imp) && (labelRight || onBus) ? ' · ' + whereOf(imp) : '');
+    const vword = (imp.site && (onBus || labelRight) ? imp.site + ' · ' : '') + v.word;
+    // where it runs: a third line (only with several machines, or [segment])
+    const wh = whereOf(imp);
     if (labelRight && cx + 14 + Math.max(label.length * CW[13], vword.length * CW[11]) > svgW - 4) {
       // the last IMP on the right: its label to the left of it
       p.push(`<text class="name${sel ? ' sel' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx - 14}" y="${cy + 26}" font-size="13" text-anchor="end">${esc(label)}</text>`);
       p.push(`<text class="stw f-${v.cls}" x="${cx - 14}" y="${cy + 42}" text-anchor="end">${esc(vword)}</text>`);
+      if (wh) p.push(`<text class="small" x="${cx - 14}" y="${cy + 55}" text-anchor="end">${esc(wh)}</text>`);
     } else if (labelRight) {
       p.push(`<text class="name${sel ? ' sel' : ''}${!onMap(imp) ? ' dim' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx + 14}" y="${cy + 26}" font-size="13">${esc(label)}</text>`);
       p.push(`<text class="stw f-${v.cls}" x="${cx + 14}" y="${cy + 42}">${esc(vword)}</text>`);
+      if (wh) p.push(`<text class="small" x="${cx + 14}" y="${cy + 55}">${esc(wh)}</text>`);
     } else if (onBus) {
       // a transit IMP (no hosts): its label under it, as large as the others
       p.push(`<text class="name${sel ? ' sel' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx}" y="${cy + 26}" font-size="13" text-anchor="middle">${esc(label)}</text>`);
       p.push(`<text class="stw f-${v.cls}" x="${cx}" y="${cy + 42}" text-anchor="middle">${esc(vword)}</text>`);
+      if (wh) p.push(`<text class="small" x="${cx}" y="${cy + 55}" text-anchor="middle">${esc(wh)}</text>`);
     } else {
       p.push(`<text class="det${sel ? ' f-accent' : ''}" x="${cx}" y="${cy + 26}" text-anchor="middle">${esc(label)}</text>`);
       p.push(`<text class="stw f-${v.cls}" x="${cx}" y="${cy + 40}" text-anchor="middle">${esc(v.word)}</text>`);

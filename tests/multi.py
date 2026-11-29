@@ -198,12 +198,9 @@ class Multi(nettest.Test):
     def tenex_session(self, src, name):
         s = self.tty(src, name)
         s.settle(1)
-        s.send(b'\x03')
-        if not s.expect(r'EXEC', 30):
-            s.send(b'\x03')
-            if not s.expect(r'EXEC', 30):
-                s.close()
-                return None, 'no EXEC on the terminal line'
+        if not self.tenex_fresh(s):
+            s.close()
+            return None, 'no EXEC on the terminal line'
         s.settle(2)
         s.send('LOGIN GUEST SECRET 1\r')
         if not s.expect(r'JOB \d+ ON TTY', 60):

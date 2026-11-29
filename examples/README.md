@@ -1,19 +1,32 @@
-# Examples: two machines, two segments
+# Examples: other machines, other segments
 
-The descriptions the two-machine tests of Nov 2026 ran with (vishnu
-192.168.0.3, the control; soma 192.168.0.14, Fedora); doc/design.md explains
-them, README.md ("Several machines, other people's segments") says what to
-type.
+Overlays and descriptions for the profiles in `../profiles.json` (`arpa
+profiles`, `arpa use NAME`), and the records of earlier tests.  vishnu
+(192.168.0.3) is the control machine of these, soma (192.168.0.14, Fedora)
+the second machine; doc/design.md explains machines and segments, README.md
+says what to type.
 
-* `two-machines.json` (mode A): an overlay on network.json — IMP 2 and SRI-AI
-  run on soma, everything else on vishnu, one control.
-  `ARPA_NETWORK=network.json:network.local.json:examples/two-machines.json arpa up all`
-* `segment-vishnu.json` (mode B, vishnu's side): an overlay that makes IMP 2
-  and SRI-AI somebody else's (placeholders) and imports soma's export from
-  `soma.json` next to it (`arpa export` on soma made it).
-* `segment-soma.json` (mode B, soma's side): a description of its own — IMP 2,
-  SRI-AI, the two joining lines, vishnu's IMPs as placeholders, vishnu's export
-  imported from `vishnu.json` next to it.
+* `two-machines.json` (profile `two-machines`, mode A): IMP 2 and SRI-AI run
+  on soma, everything else on vishnu, one control.
+* `west-on-soma.json` (profile `west-on-soma`, mode A): the western IMPs of
+  the backbone (SRI 2, LBL 34, UTAH 4, ILLINOIS 12) and SRI-AI on soma.
+  UTAH-20 stays on vishnu (DEC's software stays here) and talks to IMP 4
+  across the LAN; so do the lines 12-6.  `arpa deploy soma` first.  Tested
+  in Nov 2026 with soma's paths changed to a test runtime.
+* `mit-foreign.json` (profile `mit-foreign`, mode B, our side): IMP 6 and the
+  MIT hosts belong to somebody else's segment, imported from
+  `../peers/mit.json` (their `arpa export`; `peers/` is gitignored).  Our
+  lines 12-6 and 6-31 become the joining lines.  Without their segment our
+  net is cut in two between IMP 12 and IMP 31.
+* `segment-mit.json` (profile `segment-mit`, standalone, mode B, their side):
+  the MIT segment as Oscar Vermeulen runs it (doc/for-oscar.md): IMP 6 with
+  the ITS hosts, the lines to our IMPs 12 and 31, our export imported from
+  `../peers/zoo.json`.  Its own machine's settings (where the ITS packs are,
+  port offset, address) go into that machine's network.local.json.
+* `segment-vishnu.json`, `segment-soma.json` (mode B): the descriptions of
+  the two-segment test of Nov 2026, from before the backbone of 1972-73
+  (soma's segment was IMP 2 and SRI-AI, joined by lines 2-49 and 2-4):
+  records, not profiles.
 
 The exports themselves are not here: each side makes its own with
 `arpa export` and gives it to the other.

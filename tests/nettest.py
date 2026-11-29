@@ -233,6 +233,29 @@ class Test:
             json.dump(st, f, indent=1)
         self.result('status', not bad, ', '.join(bad))
 
+    def tenex_fresh(self, s):
+        """A TENEX terminal line at a fresh EXEC, not logged in: a job that an
+        earlier check left logged in (or inside TELNET) when it failed half-way
+        is logged out first, so that one failure does not fail the rest."""
+        for attempt in range(3):
+            s.send(b'\x03')
+            m = s.expect(r'EXEC 1\.\d+|\n@|\n#', 20)
+            if not m:
+                continue
+            if 'EXEC' in m.group(0):
+                s.settle(2)
+                return True
+            if '#' in m.group(0):
+                s.send('DISCONNECT\r')
+                s.settle(2)
+                s.send('QUIT\r')
+                s.expect(r'@', 10)
+            s.settle(1)
+            s.send('LOGOUT\r')
+            s.expect(r'KILLED JOB|LOGOUT JOB', 20)
+            s.settle(2)
+        return False
+
     def tenex_login(self, s, herald, logout='KILLED JOB|LOGOUT JOB'):
         """At a TENEX's herald: log in as GUEST, SYSTAT, log out."""
         if not s.expect(herald, 240):
@@ -309,11 +332,8 @@ class Test:
         why = None
         try:
             s.settle(1)
-            s.send(b'\x03')
-            if not s.expect(r'EXEC 1\.5\d', 30):
-                s.send(b'\x03')
-                if not s.expect(r'EXEC', 30):
-                    return self.result(name, False, 'no EXEC on the terminal line')
+            if not self.tenex_fresh(s):
+                return self.result(name, False, 'no EXEC on the terminal line')
             s.settle(2)
             s.send('LOGIN GUEST SECRET 1\r')
             if not s.expect(r'JOB \d+ ON TTY', 60):
@@ -359,11 +379,8 @@ class Test:
         why = None
         try:
             s.settle(1)
-            s.send(b'\x03')
-            if not s.expect(r'EXEC 1\.5\d', 30):
-                s.send(b'\x03')
-                if not s.expect(r'EXEC', 30):
-                    return self.result(name, False, 'no EXEC on the terminal line')
+            if not self.tenex_fresh(s):
+                return self.result(name, False, 'no EXEC on the terminal line')
             s.settle(2)
             s.send('LOGIN GUEST SECRET 1\r')
             if not s.expect(r'JOB \d+ ON TTY', 60):
@@ -532,9 +549,7 @@ class Test:
         why = None
         try:
             s.settle(1)
-            s.send(b'\x03')
-            s.expect(r'EXEC', 30)
-            s.settle(2)
+            self.tenex_fresh(s)
             s.send('LOGIN GUEST SECRET 1\r')
             if not s.expect(r'JOB \d+ ON TTY', 60):
                 return self.result(name, False, 'no login')

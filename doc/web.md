@@ -21,13 +21,24 @@ network at once.
 
 ![all up, SRI-AI selected](screenshots/3-all-up-sri-ai.png)
 
+* **The header** — the current profile (a selector: choosing another one
+  switches the CLI and the page, with the guard of `arpa use`: when nodes
+  run that the new profile has differently, a dialog names them and offers
+  HALT AND SWITCH; disabled when the server was started with
+  `ARPA_NETWORK`), the network's name and port offset, the counts of states.
 * **The network** — a graph computed from the topology, redrawn every few
-  seconds.  The active IMPs stand on one line in the order of a walk along
-  their modem lines (from an IMP at an end of the net, depth first, the lines
-  in the order of network.json); a line between IMPs that are not neighbours
-  in that order (a ring, a branch) runs in a lane below the line.  Each IMP's
-  hosts hang above it, the second half below.  Planned IMPs with their hosts,
-  and hosts not on the net, stand in a band below, dashed.  Every node and
+  seconds.  The active IMPs stand in the order of a walk along their modem
+  lines (from an IMP at an end of the net, depth first, the lines in the
+  order of network.json), in one row or, when that would make everything
+  small, in two or three rows that snake (the second row runs right to left,
+  the line from the end of one row to the start of the next goes round the
+  side, labelled vertically): of one to three rows the page takes the one
+  that leaves the text largest in the panel.  A line between IMPs that are
+  not neighbours in that order (a ring, a branch) runs in a lane below its
+  row.  Each IMP's hosts hang above it, the second half below; planned hosts
+  in smaller dashed boxes; an IMP without hosts (a transit IMP) gets a narrow
+  column with its name and site under it.  Planned IMPs with their hosts, and
+  hosts not on the net, are one line of small marks at the bottom.  Every node and
   line shows its state in colour *and* as a word (UP, BOOTING, HALTING,
   HALTED, DOWN, NOT INSTALLED, PLANNED, OFFLINE, UNKNOWN; "UP, NET OFF" when
   the system says its network is off); each host wire says whether the IMP
@@ -236,6 +247,12 @@ everything about the other machines goes through their agent over ssh:
 | ![](screenshots/11-two-machines.png) | one segment over two machines (mode A): SRI-AI and IMP 2 run on soma, the rest on vishnu; SRI-AI's console (on soma) with LOGIN and SYSTAT typed through the page |
 | ![](screenshots/12-soma-unreachable.png) | the same with soma's ssh made to fail: its nodes and the lines to it UNREACHABLE, the header says so |
 | ![](screenshots/13-foreign-segment.png) | vishnu's own segment with soma's as a foreign one (mode B): SRI-AI and IMP 2 SEEN, NOT OURS |
+| ![](screenshots/14-backbone-1600x1000.png) | the backbone of 1972-73 (profile single, everything up, 1600x1000): eight IMPs in two snaking rows, the transit IMPs 34, 12, 31, 5 narrow, the line 6-31 round the right side; planned hosts small, the band one line |
+| ![](screenshots/15-backbone-1280x800.png) | the same at 1280x800 |
+| ![](screenshots/16-mit-foreign.png) | profile mit-foreign: IMP 6 and the ITS hosts are segment mit's, SEEN; the lines 12-6 and 6-31 "(to mit)" |
+| ![](screenshots/17-profile-switch.png) | choosing another profile in the header while nodes run that it has differently: the dialog names them and offers HALT AND SWITCH |
+| ![](screenshots/18-west-on-soma.png) | the western IMPs and SRI-AI on soma (third label line: the machine), the line 12-6 "(LAN)"; the header's profile selector disabled because this server runs with ARPA_NETWORK |
+| ![](screenshots/19-west-on-soma-1280x800.png) | the same at 1280x800 |
 
 `arpa web --stop` ends the server of `run/web.pid` (it writes `PID PORT CWD`
 there when it starts).

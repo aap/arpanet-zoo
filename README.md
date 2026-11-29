@@ -30,33 +30,51 @@ terminals.  Each family of systems is a *cage* that knows how to build,
 install, run and halt itself (`cages/`, doc/cages.md); TENEX is the cage
 around [tenex-zoo](https://github.com/aap/tenex-zoo).
 
-`arpa graph` (here with everything up):
+`arpa graph` (here with everything up, in a test runtime at port offset 600):
 
-    arpanet-zoo   (=== line up, --- line down, ... planned; port offset 400)
+    arpanet-zoo   (=== line up, --- line down, ... planned; port offset 600)
+
+    IMP 2   SRI    up
+      |  mi1 ======= IMP 34   (up)
+      `-- h1 SRI-AI        102  up net on  SRI-AIC TENEX 1.33.23 (May 1975)
+
+    IMP 34  LBL    up
+      |  mi1 ======= IMP 2   (up)
+      |  mi2 ======= IMP 4   (up)
+
+    IMP 4   UTAH   up
+      |  mi1 ======= IMP 34   (up)
+      |  mi2 ======= IMP 12   (up)
+      +-- h0 UTAH-10         4  planned    UTAH TENEX 1.28.03 (1972), from the 1.28
+      `-- h3 UTAH-20       304  up net on  TOPS-20AN Release 4, Monitor 4(3247) (19
+
+    IMP 12  ILLINOIS up
+      |  mi1 ======= IMP 4   (up)
+      |  mi2 ======= IMP 6   (up)
+
+    IMP 6   MIT    up
+      |  mi1 ======= IMP 12   (up)
+      |  mi2 ======= IMP 31   (up)
+      +-- h0 MIT-MULTICS     6  planned    Multics (GE 645)
+      +-- h1 MIT-DMS       106  up net on  ITS (Dynamic Modeling, from Oscar Vermeu
+      +-- h2 MIT-AI        206  up net on  ITS (AI Lab, from Oscar Vermeulen's ARPA
+      `-- h3 MIT-ML        306  up net on  ITS (Mathlab, from Oscar Vermeulen's ARP
+
+    IMP 31  CCA    up
+      |  mi1 ======= IMP 6   (up)
+      |  mi2 ======= IMP 5   (up)
+
+    IMP 5   BBN    up
+      |  mi1 ======= IMP 31   (up)
+      |  mi2 ======= IMP 49   (up)
+      +-- h1 BBN-TENEXA    105  planned    BBN TENEX 1.29 (1972), System A
+      `-- h2 BBN-TENEXB    205  planned    BBN TENEX 1.29 (1972), System B
 
     IMP 49  BBN    up
-      |  mi1 ======= IMP 2   (up)
-      |  mi2 ....... IMP 5   (planned)
+      |  mi1 ======= IMP 5   (up)
       +-- h1 ELF           161  up net on  ELF-I, ISI VOICE configuration (1974)
       +-- h2 LINUX         261  up net on  this Linux machine: linux-ncp's ncpd, nc
       `-- h3 BBN-TENEX     361  up net on  BBN TENEX 1.34.0, BBN-SYSTEM-C (Dec 1975
-
-    IMP 2   SRI    up
-      |  mi1 ======= IMP 49   (up)
-      |  mi2 ======= IMP 4   (up)
-      |  mi3 ....... IMP 5   (planned)
-      `-- h1 SRI-AI        102  up net on  SRI-AIC TENEX 1.33.23 (May 1975)
-
-    IMP 4   UTAH   up
-      |  mi1 ======= IMP 2   (up)
-      +-- h1 UTAH-10       104  planned    UTAH TENEX 1.28.03 (1972), from the 1.28
-      `-- h3 UTAH-20       304  up net on  TOPS-20AN Release 4, Monitor 4(3247) (19
-
-    IMP 5   BBN    planned
-      |  mi1 ....... IMP 49   (planned)
-      |  mi2 ....... IMP 2   (planned)
-      +-- h1 BBN-TENEXA    105  planned    BBN TENEX 1.29 (1972), System A
-      `-- h2 BBN-TENEXB    205  planned    BBN TENEX 1.29 (1972), System B
 
     IMP 50  BBN    planned
       `-- h1 BBN-TENEXD    162  planned    BBN TENEX (1975)
@@ -119,17 +137,22 @@ whatever state the console is in.
     web/                    the page: index.html, style.css, app.js (no libraries)
     network.json            the network
     network.local.json      your local overlay (gitignored; see below)
+    profiles.json           named configurations (arpa profiles, arpa use); profiles.local.json: yours
+    examples/               overlays of the profiles, segment descriptions (examples/README.md)
+    peers/                  (gitignored) other people's segment exports, imported by "foreign"
     cages/imp               IMP program on the H316 (configs generated)
     cages/tenex             tenex-zoo's System C, SRI-AI (and SUMEX)
     cages/tops-20           TOPS-20AN V4 on the KL10 (scripts; DEC's files from you)
     cages/elf               ELF-I: build from the SAIL sources, run on the PDP-11
     cages/linux             linux-ncp's ncpd and mail server
+    cages/its               ITS from Oscar Vermeulen's ARPANET reconstruction (its packs from you)
     patches/                to the simulators, tenex-zoo, linux-ncp (below)
     tests/nettest.py        arpa test; tests/dummy-cage + dummy-overlay.json: the cage interface's test
     tests/web.py            arpa test --web; tests/webshot.py: headless Chromium for screenshots
     doc/design.md           decisions, states, the --json schema for a web view
     doc/cages.md            how to write a cage
     doc/web.md              arpa web: the page, the API, safety; doc/screenshots/
+    doc/for-oscar.md        running the MIT segment as somebody else's: the hand-over
     run -> runtime          (gitignored) clones and builds (ext/), generated files (gen/),
                             per node (nodes/ID/: console.raw/.log, pid, env.sh, disks of TOPS-20 and ELF),
                             tmux socket, test transcripts
