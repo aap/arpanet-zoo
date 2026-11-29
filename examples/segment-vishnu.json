@@ -1,0 +1,30 @@
+{
+ "note": "mode B test, vishnu's side: the network without IMP 2 and SRI-AI, which are soma's segment",
+ "name": "vishnu-zoo",
+ "machines": {
+  "vishnu": {
+   "control": true,
+   "address": "192.168.0.3"
+  }
+ },
+ "imps": [
+  {
+   "number": 2,
+   "state": "foreign",
+   "segment": "soma"
+  }
+ ],
+ "hosts": [
+  {
+   "name": "SRI-AI",
+   "state": "foreign",
+   "segment": "soma"
+  }
+ ],
+ "foreign": {
+  "soma": {
+   "file": "soma.json",
+   "note": "soma's arpa export"
+  }
+ }
+}

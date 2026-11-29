@@ -1,0 +1,10 @@
+{
+  "note": "mode A: one segment over two machines, control on vishnu; IMP 2 and SRI-AI on soma",
+  "machines": {
+    "vishnu": {"control": true, "address": "192.168.0.3"},
+    "soma": {"ssh": "soma.local", "address": "192.168.0.14", "runtime": "/var/tmp/arpanet-zoo",
+             "repo": "~/arpanet-zoo", "portoffset": 500}
+  },
+  "imps": [{"number": 2, "machine": "soma"}],
+  "hosts": [{"name": "SRI-AI", "machine": "soma"}]
+}
