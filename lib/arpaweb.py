@@ -127,8 +127,10 @@ class NetHolder:
         # the description's files, the imported segments, and what chooses
         # the description: the current profile (RUNTIME/profile) and the
         # profile lists
+        # (and links.local.json: the "via" of lines through bridges)
+        import arpalink
         return list(net.files) + [sg['file'] for sg in net.segments.values()] + \
-            [Z.profile_pointer()] + [os.path.join(Z.REPO, f) for f in Z.PROFILE_FILES]
+            [Z.profile_pointer()] + [os.path.join(Z.REPO, f) for f in Z.PROFILE_FILES] + [arpalink.links_path()]
 
     def _stamp(self, files):
         out = []

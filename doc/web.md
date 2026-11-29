@@ -250,6 +250,8 @@ everything about the other machines goes through their agent over ssh:
 | ![](screenshots/14-backbone-1600x1000.png) | the backbone of 1972-73 (profile single, everything up, 1600x1000): eight IMPs in two snaking rows, the transit IMPs 34, 12, 31, 5 narrow, the line 6-31 round the right side; planned hosts small, the band one line |
 | ![](screenshots/15-backbone-1280x800.png) | the same at 1280x800 |
 | ![](screenshots/16-mit-foreign.png) | profile mit-foreign: IMP 6 and the ITS hosts are segment mit's, SEEN; the lines 12-6 and 6-31 "(to mit)" |
+| ![](screenshots/20-bridge-direct.png) | a joining line through line bridges (mode B, vishnu and soma, the rendezvous server on soma): "modem line UP (to soma, rendezvous)"; the IMP's facts name the bridge: DIRECT, the peer's address, our address as the server sees it, the counters |
+| ![](screenshots/21-bridge-relayed.png) | the same with the relay forced on both ends: "UP, RELAYED" dashed in amber, the bridge says that all traffic goes through the server and names it |
 | ![](screenshots/17-profile-switch.png) | choosing another profile in the header while nodes run that it has differently: the dialog names them and offers HALT AND SWITCH |
 | ![](screenshots/18-west-on-soma.png) | the western IMPs and SRI-AI on soma (third label line: the machine), the line 12-6 "(LAN)"; the header's profile selector disabled because this server runs with ARPA_NETWORK |
 | ![](screenshots/19-west-on-soma-1280x800.png) | the same at 1280x800 |
