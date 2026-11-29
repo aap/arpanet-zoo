@@ -45,7 +45,36 @@ network at once.
   sees the host's ready line.  A TELNET or FTP session opened from the page
   is drawn along its route (BFS over the active lines) in the accent colour,
   labelled "TELNET, socket 23" / "FTP, socket 3".  Clicking a node selects
-  it.  With every node down, a strip at the top offers UP ALL.
+  it.  With every node down, a strip at the top offers UP ALL.  Every text
+  of the map has a colour: a state word the page does not know is drawn as
+  UNKNOWN is (red), and the SVG has a default text colour, so nothing falls
+  back to SVG's black (`tests/webshot.py` checks the contrast of every text).
+* **Zoom, pan and placing nodes by hand** — the wheel (or a trackpad's
+  pinch, or two fingers) zooms around the pointer, dragging the background
+  pans, a double-click on the background or FIT (or the 0 key) shows the
+  whole network again; − and + zoom around the middle, and with the map
+  focused (click it) the keys + - 0 and the arrows (SHIFT: further) do the
+  same.  The zoom is the SVG's viewBox, so the text stays sharp; selection,
+  clicks and the route highlight work at any zoom, and the view stays as it
+  is through the refreshes (while zoomed, the automatic layout keeps the
+  panel size it was made for).  Dragging a node moves it — an IMP takes its
+  hosts along (SHIFT drags the IMP alone) — and the positions are remembered
+  per profile in the browser's localStorage ("N placed by hand" in the
+  panel's title; RESET LAYOUT forgets them); lines and wires to a moved node
+  are drawn straight or as an elbow, with their labels along the line.
+  MAP places the IMPs by the `pos` hints of the description (Oscar's 60x20
+  map of the 1972-73 topology: the east-coast IMPs 6, 31, 5 and 49 lie within
+  three units of each other, so overlapping groups are pushed apart,
+  sideways first), their hosts above and below them, as a start for placing
+  by hand.  The automatic layout stays the default: the hints are not used
+  unless MAP is pressed.  Another profile starts with the whole network in
+  view.
+* **The panel handles** — between the map and the terminal, the terminal
+  and the operator log, and the two columns: drag to resize (the arrow keys
+  on a focused handle move it by 20 px), double-click to go back to the
+  default; sizes are remembered in localStorage, and kept within minimums
+  (map 140 px, terminal 150, log 60, right column 380, left 560).  The
+  terminal measures again whenever its panel changes size (as with LARGER).
 * **Selected host / IMP** — names, address in decimal and octal with IMP and
   host index, machine, system, cage, terminal-line port, console window,
   net as the system reports it and as the IMP sees the ready line, process
@@ -68,6 +97,11 @@ network at once.
   the rows around the cursor.  Click into it to type: printable keys,
   RETURN (CR), BACKSPACE/DELETE (DEL, rubout), TAB, ESC, control-letters,
   arrows; control-C copies instead when text is selected; a paste is typed.
+  The font size fits the widest line the terminal has shown (at least 80
+  columns, at most the pane's 132), so a console stays readable in a narrow
+  panel; the tmux pane itself stays 132x40 whatever the panel's size (it is
+  shared with `arpa console` and other pages, and the systems do not know a
+  terminal size anyway): a taller panel shows more of its 40 rows.
   No local echo (TENEX and TOPS-20 echo themselves).  Keys are queued on the
   server and typed into the pane one by one (25 ms apart on simulator
   consoles).  The simulator's break character (control-\ on the PDP-10s,
@@ -82,9 +116,37 @@ network at once.
 * **Operator log** — `arpa log`: the consoles and operator's logs of every
   node, merged, with times; follows live (scroll up to pause, click
   "paused" to follow again), filters by node, by source and by text.
-* **Host list / Jobs and tests** — the host table (click a row to select)
-  and the jobs: UP ALL, DOWN ALL (asks first), TEST (`arpa test`, its
-  PASS/FAIL lines streaming in), and each BOOT and HALT, with their output.
+* **Host list / Jobs and tests / Files (FTP)** — the host table (click a
+  row to select) and the jobs: UP ALL, DOWN ALL (asks first), TEST (`arpa
+  test`, its PASS/FAIL lines streaming in), and each BOOT and HALT, with
+  their output.  The third tab is the file panel, below.
+* **Files (FTP)** — the files of a host with an FTP server, through
+  `ncp-ftp` on the Linux NCP host (linux-ncp's `apps/ftp.c`, which takes its
+  commands on standard input).  The hosts offered are those the page knows
+  to answer on socket 3: TENEX (FTPSRV) and TOPS-20 by their `type`; a host
+  in the description can say `"ftp": true` or `false`.  User, password and
+  account are filled in with GUEST, SECRET, 1 (TOPS-20: no account) and kept
+  in the page only, per host; another directory (`SYSTEM` or `<SYSTEM>`;
+  empty: the login directory) is put in front of the names, `LIST <SYSTEM>`,
+  `RETR <SYSTEM>USERS.TXT`, not sent with CWD (TENEX's FTPSRV takes `CWD
+  SYSTEM` but not `CWD <SYSTEM>`; TOPS-20's FTPSER wants the directory's
+  password to connect to it, but lists and fetches `<DIR>NAME` for a
+  guest).  LIST shows the server's listing (the directory, then the files
+  with their versions: TENEX `NAME.EXT;5,4,3`, TOPS-20 `NAME.EXT.2`); MIT's
+  ITS hosts refuse a connection to socket 3 ("Open refused": no NCP FTP
+  server answers there), so they get no file panel.  A click on a name fetches the
+  file into the browser's downloads: as text (TYPE A, lines with LF) or, with
+  "36-bit", as TYPE I with BYTE 36 the way ncp-ftp stores it: two 36-bit
+  words in 9 octets, most significant bit first (the file name gets
+  `.36bit`).  UPLOAD sends a local text file (≤ 512 KB) under the name
+  given (STOR, TYPE A), then lists again.  One operation at a time, each a
+  connection of its own (login, CWD, the operation, BYE: two or three
+  seconds on a TENEX), its dialogue (`> ` sent, `< ` the server's replies,
+  `ftp:` the client's notes) in the collapsible "FTP dialogue"; the client
+  writes `PASS ....`, never the password.  (The TELNET and FTP buttons of
+  the selected host still open the interactive clients in a terminal tab.)
+  While this tab is open the IMP panel shows only its title, to give the
+  file list the room.
 * **Command bar** — the CLI's verbs for the common cases: `up NODE...|all`,
   `down NODE...` (`down all` asks, like the button), `console NODE`, `tty
   NODE`, `telnet NODE`, `ftp NODE`, `status [NODE]`, `select NODE`, `test`,
@@ -106,7 +168,7 @@ terminal, job), 409 (the node is busy with another job).
 |---|---|
 | `GET /api/status` | the status, exactly `arpa status --json` (doc/design.md), as last judged by the server's poller (every 2 s; a request never waits for an IMP) |
 | `GET /api/state` | what the page polls: `{status, status_age, status_took, status_error, topology_version, busy: {node: {job, action}}, jobs: [...], terminals: [...], log_seq, server}` |
-| `GET /api/topology` | `arpa list --json` plus per host `tty` (port or null), `simh`, `wru` (octal), `telnet` (can be reached from the Linux host); `linux` (the Linux host's id), `version`, `warnings` |
+| `GET /api/topology` | `arpa list --json` plus per host `tty` (port or null), `simh`, `wru` (octal), `telnet` (can be reached from the Linux host), `ftp` (null, or the FTP server the file panel can use: `{server, user, password, account}`, the defaults offered); per IMP `pos` (the description's `[x, y]` or null); `linux` (the Linux host's id), `version`, `warnings` |
 | `GET /api/imp/N`, `GET /api/imp` | the IMP panel's data, below |
 | `GET /api/profiles` | `{current, how, arpa_network, files, profiles: [{name, description, current, default, files, missing}]}` |
 | `POST /api/profile` `{"name": N, "down": false}` | switch the current profile (`arpa use N` as a job, 202); 409 `{error, conflicts: [{id, why}]}` when running nodes would change (nothing done); with `"down": true` those are halted first; 409 also while jobs run or when the server has ARPA_NETWORK |
@@ -123,6 +185,9 @@ terminal, job), 409 (the node is busy with another job).
 | `POST /api/term/ID/close` | end a session (not a console: 400) |
 | `POST /api/command` `{"line": "up sri-ai"}` | the command bar: `{ok, message, job?, jobs?, term?, select?}` |
 | `POST /api/clienterror` | the page reports its JavaScript errors here; `GET /api/clienterrors` lists them |
+| `POST /api/ftp` `{"node", "op": "list\|get\|put", "user", "password", "account", "directory", "name", "mode": "text\|binary", "data"}` | one FTP operation through ncp-ftp on the Linux host (202 `{id, url}`): login, then `dir [<DIR>]`, `get <DIR>NAME`, `put … <DIR>NAME`, bye; 400 for a host without an FTP server, a name with blanks or control characters (each must be one word of the client's command line), the Linux host or the target not up; 409 while another operation runs.  `name`: the file (get, put; for list optional); `data`: the text to put |
+| `GET /api/ftp/ID`, `GET /api/ftp` | `{id, node, host, op, args, directory, state: running\|done\|failed, rc, error, seconds, lines: [the dialogue], result: {ok, why, listing: [lines], octets}, file: {name, size, mode, url}}` |
+| `GET /api/ftp/ID/file` | the fetched file (`Content-Disposition: attachment`); the last 8 operations and their files are kept (in RUNTIME/web-ftp, mode 700; cleared when the server starts) |
 
 ### For a front panel: `GET /api/imp/N`
 
@@ -164,6 +229,13 @@ second over the last ≥ 0.9 s.
 * The page has a strict Content-Security-Policy (scripts and styles only
   from the server itself, no inline code, no other connections), and may
   not be framed.
+* FTP from the page: the password is sent to the server in the POST and
+  handed to `ncp-ftp` on its standard input; it is not on a command line,
+  not in a file, not in the dialogue the page shows (the client writes
+  `PASS ....`), and the page keeps it in memory only.  User, password,
+  account, directory and file names must each be one word of printable
+  characters (the client's command lines are words), so no line of the
+  script can be injected.
 * Node names are looked up in the topology (names, aliases, nicknames,
   octal addresses; `[A-Za-z0-9._-]` only) before anything happens; the
   programs are started with argument lists, never through a shell with
@@ -187,8 +259,14 @@ default: seconds; a second action on the busy node refused), a TENEX console
 session (LOGIN GUEST SECRET 1, SYSTAT, LOGOUT through the key endpoint;
 the break character filtered; the simh prompt refused without confirmation),
 a terminal-line session opened and closed, the log following, the command
-bar, and the page in headless Chromium without JavaScript errors.  Needs the
-network up for the terminal checks (they say SKIP otherwise).
+bar, the profiles, the file panel's FTP (refusals; on a TENEX that is up a
+text file stored, listed and fetched back, a second operation refused while
+one runs), and the page in headless Chromium without JavaScript errors: with
+real mouse events through the debugging protocol the wheel zooms around the
+pointer, a drag pans, a click selects while zoomed, a node dragged is
+remembered and RESET LAYOUT forgets it, a panel handle resizes and its
+double-click resets; no text below 2.5:1 contrast.  Needs the network up for
+the terminal and FTP checks (they say SKIP otherwise).
 
 `tests/webshot.py` drives headless Chromium over `--remote-debugging-pipe`
 (standard library): screenshots after the page has its data (the long
@@ -199,6 +277,21 @@ page, key presses, the console's errors.  The pictures in
     python3 tests/webshot.py http://127.0.0.1:18400/ out.png --wait 6 \
         --js "select('utah-20')" --js "document.querySelector('[data-act=telnet]').click()" \
         --after 10 --keys 'LOGIN GUEST SECRET\r' --keys 'DAYTIME\r'
+
+    # real input: zoom with the wheel at a point, drag a node, drag a handle
+    python3 tests/webshot.py http://127.0.0.1:18400/ out.png --storage-clear \
+        --wheel 417,420,-200 --drag-node bbn-tenex,150,60 --drag-split net,0,-200
+
+Besides `--js` and `--keys` it sends real input events (`--wheel X,Y,DY`,
+`--drag X0,Y0,X1,Y1`, `--click X,Y`, `--dblclick X,Y`, `--pinch X,Y,SCALE`,
+`--drag-node ID,DX,DY` and `--drag-split net|log|col,DX,DY`, which only
+look up where the node or handle is; `--shift` holds SHIFT for the next
+drag), and at the end checks the contrast of every text on the page (SVG
+fill or CSS colour against the background it is drawn on, the terminal's
+own SGR colours left out): below 2.5:1 it names the element and fails
+(`--no-contrast` skips it; black on the panel would be 1.1:1, our dimmest
+planned-node grey is 2.85:1).  `--storage-clear` starts without the
+page's localStorage.
 
 | | |
 |---|---|
@@ -256,6 +349,26 @@ everything about the other machines goes through their agent over ssh:
 | ![](screenshots/18-west-on-soma.png) | the western IMPs and SRI-AI on soma (third label line: the machine), the line 12-6 "(LAN)"; the header's profile selector disabled because this server runs with ARPA_NETWORK |
 | ![](screenshots/19-west-on-soma-1280x800.png) | the same at 1280x800 |
 
+Zoom, hand layout, panel handles and the file panel (taken with real input
+events through tests/webshot.py's debugging pipe; every one passed the
+contrast check):
+
+| | |
+|---|---|
+| ![](screenshots/22-default-1600x1000.png) | the backbone at 1600x1000, everything fitted; the map's tools in its title: zoom, −, +, FIT, MAP, RESET LAYOUT |
+| ![](screenshots/22-default-1280x800.png) | the same at 1280x800: the page fits the window (no page scroll) |
+| ![](screenshots/23-zoom-imp49-1600x1000.png) | two wheel steps over IMP 49: its hosts at full size, the text sharp |
+| ![](screenshots/24-panned-1600x1000.png) | zoomed and then panned by dragging the background (served from a recorded status, `ARPA_WEB_FIXTURE`: nothing running, so the IMP panel says DOWN) |
+| ![](screenshots/25-node-dragged-1600x1000.png) | ELF, IMP 5 (with its planned host) and BBN-TENEX dragged: "5 placed by hand", the lines to them straight with their labels along them |
+| ![](screenshots/26-panels-resized-1600x1000.png) | the handles dragged: a short map, a tall terminal, a narrower right column |
+| ![](screenshots/26-panels-resized-1280x800.png) | the same at 1280x800 |
+| ![](screenshots/27-mit-foreign-1600x1000.png) | profile mit-foreign without their export: the joining lines NOT JOINED in violet (they were drawn black before) |
+| ![](screenshots/28-two-machines-1600x1000.png) | two machines, soma's ssh pointed nowhere: its nodes and lines UNREACHABLE; IMP 2's label gives up its site rather than run into IMP 34's |
+| ![](screenshots/29-ftp-1600x1000.png) | the file panel: LIST of GUEST on BBN-TENEX, MESSAGE.TXT clicked and fetched, the dialogue open |
+| ![](screenshots/29-ftp-1280x800.png) | the same at 1280x800 |
+| ![](screenshots/30-map-1600x1000.png) | MAP: the IMPs by their pos hints, the east-coast cluster pushed apart |
+| ![](screenshots/31-state-gallery-1600x1000.png) | every state word at once (faked in the page): BOOTING, HALTED, HALTING, UNKNOWN, UNREACHABLE, UP NET OFF, SEEN, SILENT, FOREIGN; lines UP RELAYED, UP IPv6, PUNCHING, NOT JOINED, SIDE CONFLICT, HALF, UNREACHABLE, INACTIVE; the machine lines |
+
 `arpa web --stop` ends the server of `run/web.pid` (it writes `PID PORT CWD`
 there when it starts).
 
@@ -272,3 +385,15 @@ there when it starts).
   at the same time are not seen as conflicts (the node's state shows them).
 * Status comes from `arpa status`'s judgement, every 2 s; booting systems
   can show UP, NET OFF for a while before NET ON.
+
+## Without simulators: a recorded status
+
+    curl -s http://127.0.0.1:18400/api/status > /tmp/fixture/status.json     # once, with the net up
+    ARPA_WEB_FIXTURE=/tmp/fixture ./arpa web --port 18401
+
+The server then serves that status back (with the time of now) instead of
+judging the network: the page shows the recorded states, lines and
+bridges with nothing running, for working on the page and its screenshots
+on a loaded machine.  The description (topology, profiles) is still read
+live; terminals, the IMP panel's counters and jobs of course are not
+recorded.

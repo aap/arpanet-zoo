@@ -201,6 +201,16 @@ class Poller(threading.Thread):
                 self.poked = False
 
     def judge(self, net):
+        fx = os.environ.get('ARPA_WEB_FIXTURE')
+        if fx:
+            # a recorded status (a saved GET /api/status) served back: the
+            # page with states and counters, no simulator running (doc/web.md)
+            st = json.load(open(os.path.join(fx, 'status.json') if os.path.isdir(fx) else fx))
+            st['time'] = time.strftime('%Y-%m-%dT%H:%M:%S')
+            return st
+        return self.judge_live(net)
+
+    def judge_live(self, net):
         """network_status, but a node whose cage cannot be loaded (a wrong
         path in an overlay: Z.die) is judged 'unknown' instead of vanishing
         from the status, and its complaint is printed once, not every round."""
@@ -821,6 +831,234 @@ class ImpView:
 
 
 # ---------------------------------------------------------------------------
+# FTP from the Linux NCP host, for the page's file panel.  Each operation is
+# one run of linux-ncp's ncp-ftp (apps/ftp.c), which reads its commands from
+# standard input: login, cwd, the operation, bye.  Its standard output is the
+# dialogue ("> " what it sent, "< " the server's replies, "ftp: " its own
+# notes; a listing comes between the 250 and the 252 of LIST) and is kept as
+# the operation's log.  The password goes to the client on its standard
+# input only: it is not on a command line, not in the log (the client prints
+# "PASS ....") and not on disk.  Files fetched or sent go through a private
+# directory under RUNTIME/web-ftp, removed with the operation.
+
+# hosts with an FTP server on socket 3 (by "type" in the description; a host
+# says "ftp": false or true to override), and what the page offers as login
+FTP_SERVERS = {'TENEX': {'user': 'GUEST', 'password': 'SECRET', 'account': '1', 'server': 'FTPSRV'},
+               'TOPS20': {'user': 'GUEST', 'password': 'SECRET', 'account': '', 'server': 'FTPSER'}}
+FTP_WORD = re.compile(r'[!-~]{1,120}')    # one word of ncp-ftp's command line: printable, no blanks
+FTP_KEEP = 8                               # operations kept (and their files)
+
+
+def ftp_server(n):
+    """What the page knows of host N's FTP server, or None."""
+    f = n.get('ftp')
+    if f is False or n.kind != 'host':
+        return None
+    d = FTP_SERVERS.get((n.get('type') or '').upper().replace('-', ''))
+    if d is None and f is True:
+        d = {'user': '', 'password': '', 'account': '', 'server': 'FTP'}
+    return dict(d) if d else None
+
+
+class FtpOp:
+    def __init__(self, oid, node, op, args, directory):
+        self.id, self.node, self.op, self.args, self.directory = oid, node, op, args, directory
+        self.state = 'running'
+        self.rc = None
+        self.lines = []
+        self.started = time.time()
+        self.ended = None
+        self.result = {}
+        self.error = None
+        self.file = None               # (path, name, mode) of a fetched file
+
+    def json(self):
+        return {'id': self.id, 'node': self.node.id, 'host': self.node.name, 'op': self.op, 'args': self.args,
+                'directory': self.directory, 'state': self.state, 'rc': self.rc, 'error': self.error,
+                'started': iso(self.started), 'ended': iso(self.ended) if self.ended else None,
+                'seconds': round((self.ended or time.time()) - self.started, 1),
+                'lines': self.lines, 'result': self.result,
+                'file': {'name': self.file[1], 'size': os.path.getsize(self.file[0]), 'mode': self.file[2],
+                         'url': '/api/ftp/%s/file' % self.id}
+                if self.file and os.path.exists(self.file[0]) else None}
+
+
+class Ftp:
+    def __init__(self, app):
+        self.app = app
+        self.lock = threading.Lock()
+        self.ops = collections.OrderedDict()
+        self.n = 0
+        self.base = None
+
+    def root(self):
+        if self.base is None:
+            self.base = os.path.join(self.app.net.run, 'web-ftp')
+            import shutil
+            shutil.rmtree(self.base, ignore_errors=True)      # what an earlier server left
+            os.makedirs(self.base, mode=0o700, exist_ok=True)
+        return self.base
+
+    @staticmethod
+    def word(what, x, empty=False):
+        x = '' if x is None else str(x)
+        if x == '' and empty:
+            return ''
+        if not FTP_WORD.fullmatch(x):
+            raise BadRequest('%s: one word of printable characters, no blanks (%r)' % (what, x[:40]))
+        return x
+
+    def start(self, d):
+        app = self.app
+        n = lookup(app.net, str(d.get('node', '')))
+        srv = ftp_server(n)
+        if srv is None:
+            raise BadRequest('%s has no FTP server that the page knows of' % n.name)
+        lx = app.linux()
+        if lx is None:
+            raise BadRequest('no Linux NCP host in the network: the FTP client runs there')
+        if not lx.here:
+            raise BadRequest('%s runs on %s: the file panel needs it on this machine' % (lx.name, lx.machine))
+        if not Z.Proc(lx).alive():
+            raise BadRequest('%s is not up: boot it first' % lx.name)
+        st = app.poller.status or {}
+        s = [x for x in st.get('hosts', []) if x['id'] == n.id]
+        if not n.foreign and (not s or s[0].get('state') != 'up'):
+            raise BadRequest('%s is not up' % n.name)
+        op = str(d.get('op', ''))
+        if op not in ('list', 'get', 'put'):
+            raise BadRequest('op: list, get or put')
+        user = self.word('user', d.get('user'))
+        password = self.word('password', d.get('password'))
+        account = self.word('account', d.get('account'), empty=True)
+        directory = self.word('directory', d.get('directory'), empty=True)
+        mode = 'binary' if d.get('mode') == 'binary' else 'text'
+        with self.lock:
+            busy = [o for o in self.ops.values() if o.state == 'running']
+            if busy:
+                raise Conflict('FTP operation %s (%s on %s) is still running: one at a time' % (
+                    busy[0].id, busy[0].op, busy[0].node.name))
+            self.n += 1
+            oid = 'f%d' % self.n
+        work = os.path.join(self.root(), oid)
+        os.makedirs(work, mode=0o700)
+        script = ['login %s %s%s' % (user, password, ' ' + account if account else '')]
+        # another directory: as a prefix of the names, <DIR>NAME, not with CWD
+        # (TENEX's FTPSRV takes CWD DIR but not CWD <DIR>; TOPS-20's FTPSER
+        # wants the directory's password for CWD, but lists and fetches
+        # <DIR>NAME for anybody, as both do)
+        prefix = '' if not directory else directory if '<' in directory else '<%s>' % directory
+        args = {'mode': mode, 'prefix': prefix}
+        if op == 'list':
+            name = self.word('name', d.get('name'), empty=True)
+            script.append('dir' + (' ' + prefix + name if prefix or name else ''))
+            args['name'] = name
+        elif op == 'get':
+            name = self.word('name', d.get('name'))
+            if mode == 'binary':
+                script += ['type i', 'byte 36']
+            script.append('get %s%s download' % (prefix, name))
+            args['name'] = name
+        else:
+            name = self.word('name', d.get('name'))
+            data = d.get('data')
+            if not isinstance(data, str):
+                raise BadRequest('put: the file\'s text in "data"')
+            raw = data.replace('\r\n', '\n').encode('latin-1', 'replace')
+            if len(raw) > 512 * 1024:
+                raise BadRequest('put: at most 512 KB from the page')
+            with open(os.path.join(work, 'upload'), 'wb') as f:
+                f.write(raw)
+            script.append('put upload %s%s' % (prefix, name))
+            args.update(name=name, size=len(raw))
+        script.append('bye')
+        o = FtpOp(oid, n, op, args, directory)
+        with self.lock:
+            self.ops[oid] = o
+            while len(self.ops) > FTP_KEEP:
+                old = next(iter(self.ops))
+                if self.ops[old].state == 'running':
+                    break
+                self.forget(self.ops.pop(old))
+        c = cage_of(app.net, lx)
+        argv = c.client(lx, 'ncp-ftp', n, ['-t', '120'])
+        env = dict(os.environ, NCP=c.socket(lx))
+        threading.Thread(target=self._run, args=(o, argv, env, work, '\n'.join(script) + '\n'),
+                         daemon=True, name=oid).start()
+        return o
+
+    def forget(self, o):
+        import shutil
+        shutil.rmtree(os.path.join(self.root(), o.id), ignore_errors=True)
+
+    def _run(self, o, argv, env, work, script):
+        try:
+            p = subprocess.Popen(argv, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
+            o.pid = p.pid
+            p.stdin.write(script.encode('latin-1'))
+            p.stdin.close()
+            for raw in p.stdout:
+                o.lines.append(raw.decode('latin-1').rstrip('\r\n'))
+                if len(o.lines) > 20000:
+                    del o.lines[:5000]
+            o.rc = p.wait(timeout=60)
+        except Exception as e:
+            o.lines.append('arpa web: %r' % e)
+            o.rc = -1
+        o.result = self.parse(o)
+        if o.op == 'get' and o.result.get('ok') and os.path.exists(os.path.join(work, 'download')):
+            nm = re.sub(r'[^A-Za-z0-9._-]', '_', re.sub(r';.*$', '', o.args['name'].split('>')[-1].split(':')[-1]))
+            o.file = (os.path.join(work, 'download'), nm or 'download', o.args['mode'])
+        if os.path.exists(os.path.join(work, 'upload')):
+            os.unlink(os.path.join(work, 'upload'))
+        o.ended = time.time()
+        o.state = 'done' if o.result.get('ok') else 'failed'
+        if o.state == 'failed':
+            o.error = o.result.get('why') or 'the client said %s' % o.rc
+
+    @staticmethod
+    def parse(o):
+        """What the dialogue says: ok, why, a listing's lines."""
+        r = {'ok': o.rc == 0}
+        why = None
+        listing, inlist, started = [], False, False
+        for l in o.lines:
+            m = re.match(r'< (\d\d\d)(?: |$)(.*)', l)
+            if inlist:
+                if m and started and m.group(1) != '255':
+                    inlist = False
+                elif m and m.group(1) in ('250', '255'):
+                    started = started or m.group(1) == '250'
+                    continue
+                elif started and not l.startswith('< '):
+                    listing.append(l)
+                    continue
+            if l.startswith('> LIST'):
+                inlist, started = True, False
+            if m and m.group(1)[0] in '45':
+                why = why or '%s %s' % (m.group(1), m.group(2).strip())
+            if l.startswith('ftp: ') and ('timed out' in l or 'closed' in l or ': ' in l[5:]):
+                why = why or l
+            if re.match(r'(Open refused|NCP .* error|Is the NCP)', l):
+                why = why or l
+        if not r['ok']:
+            r['why'] = why or 'ncp-ftp ended with status %s' % o.rc
+        if o.op == 'list':
+            r['listing'] = listing
+        m = [l for l in o.lines if re.match(r'ftp: \d+ octets', l)]
+        if m:
+            r['octets'] = int(m[-1].split()[1])
+        return r
+
+    def get(self, oid):
+        o = self.ops.get(oid)
+        if o is None:
+            raise NoSuchNode(oid)
+        return o
+
+
+# ---------------------------------------------------------------------------
 # The server.
 
 class App:
@@ -836,6 +1074,7 @@ class App:
         self.imps.poller = self.poller
         self.terms.poller = self.poller
         self.sync = RemoteLogs(self.holder, self.poller)
+        self.ftp = Ftp(self)
         self.client_errors = collections.deque(maxlen=200)
         self.started = time.time()
         self.loopback = is_loopback(bind)
@@ -857,9 +1096,15 @@ class App:
             h['wru'] = '%03o' % c.wru[0] if c else None
             h['telnet'] = bool(linux and (n.active or n.foreign) and n.id != linux.id and h.get('server', True))
             h['admin'] = not n.foreign
+            # an FTP server on socket 3 the page's file panel can use (and the default login)
+            h['ftp'] = ftp_server(n) if h['telnet'] else None
         for i in r['imps']:
             i['wru'] = '005'
             i['admin'] = not i.get('segment')
+            # the IMP's place on Oscar's 60x20 map (network.json "pos"): the page's MAP layout
+            pos = net.impnum[i['number']].get('pos')
+            i['pos'] = [float(pos[0]), float(pos[1])] if isinstance(pos, list) and len(pos) == 2 and \
+                all(isinstance(x, (int, float)) for x in pos) else None
         r['linux'] = linux.id if linux else None
         r['version'] = self.holder.version
         r['warnings'] = net.warnings()
@@ -1224,6 +1469,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not self.need_token():
                 return
             return self.send(200, {'errors': list(app.client_errors)})
+        m = re.fullmatch(r'/api/ftp/(f\d+)(/file)?', path)
+        if m:
+            if not self.need_token():
+                return
+            o = app.ftp.get(m.group(1))
+            if not m.group(2):
+                return self.send(200, o.json())
+            if not o.file or not os.path.exists(o.file[0]):
+                return self.error(404, 'operation %s has no file' % o.id)
+            data = open(o.file[0], 'rb').read()
+            ctype = 'text/plain; charset=iso-8859-1' if o.file[2] == 'text' else 'application/octet-stream'
+            return self.send(200, data, ctype, [('Content-Disposition', 'attachment; filename="%s"' % o.file[1])])
+        if path == '/api/ftp':
+            if not self.need_token():
+                return
+            return self.send(200, {'ops': [o.json() for o in reversed(list(app.ftp.ops.values()))]})
         return self.error(404, 'no such resource %s' % path)
 
     def post(self, path, q):
@@ -1277,6 +1538,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(202, {'job': j.id, 'title': j.title, 'url': '/api/job/' + j.id})
         if path == '/api/command':
             return self.send(200, app.command(str(d.get('line', ''))[:500]))
+        if path == '/api/ftp':
+            o = app.ftp.start(d)
+            return self.send(202, {'id': o.id, 'url': '/api/ftp/' + o.id})
         if path == '/api/clienterror':
             e = {k: str(d.get(k, ''))[:2000] for k in ('message', 'source', 'line', 'column', 'stack', 'kind')}
             e['time'] = iso(time.time())

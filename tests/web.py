@@ -27,8 +27,17 @@ the end.  Checks, each a PASS/FAIL line:
               nodes would change is refused with the nodes (409, nothing halted); the
               current profile chosen again through the API (a job: arpa use) and the
               topology version seen to move
+  ftp         the file panel's API (POST /api/ftp, GET /api/ftp/ID[/file]): the token
+              needed, bad requests refused (an operation, a name with a blank, a host
+              without an FTP server), then on a TENEX that is up: a text file stored
+              (STOR), listed (LIST), fetched back (RETR) the same, one operation at a
+              time (409 for a second while one runs), the password not in the dialogue
   browser     the page loaded in headless Chromium (tests/webshot.py): no JavaScript
-              errors, none reported to /api/clienterror, the graph drawn
+              errors, none reported to /api/clienterror, the graph drawn; with real
+              input events: the wheel zooms the map, a drag of the background pans
+              it, a node dragged is remembered (localStorage) and RESET LAYOUT forgets
+              it, a click on a node selects it while zoomed, a panel handle dragged
+              resizes the panels; no text darker than 2.5:1 against its background
 
 The terminal, session and log checks need a TENEX that is up; the up/down
 check needs its node's IMP up.  Checks that cannot run say SKIP.
@@ -358,6 +367,9 @@ def run(R, net, url, nodearg, updown, browser):
     # -- profiles
     t_profiles(R, net, C)
 
+    # -- the file panel's FTP
+    t_ftp(R, net, C)
+
     # -- the page in a browser
     if browser:
         do_browser(R, C, url)
@@ -463,6 +475,79 @@ def do_session(R, C, net, tenex):
     R.result('session', not why, '; '.join(why) or 'telnet to %s tty port: opened, banner, closed, window gone' % tenex.name)
 
 
+def t_ftp(R, net, C):
+    why = []
+    code, topo = C.get('/api/topology')
+    if any('pos' not in i for i in topo['imps']) or any('ftp' not in h for h in topo['hosts']):
+        why.append('topology lacks pos/ftp')
+    c1 = C.post('/api/ftp', {'node': 'x', 'op': 'list'}, token=False)[0]
+    c2 = C.get('/api/ftp/f1', token=False)[0]
+    if (c1, c2) != (403, 403):
+        why.append('without token: %s %s' % (c1, c2))
+    servers = [h for h in topo['hosts'] if h.get('ftp')]
+    tenex = None
+    for h in servers:
+        n = C.node(h['id'])
+        if h['config'] == 'active' and (h.get('type') or '').upper() == 'TENEX' and n and n['state'] == 'up':
+            tenex = h
+            break
+    nosrv = [h for h in topo['hosts'] if not h.get('ftp') and h['config'] == 'active']
+    bad = [C.post('/api/ftp', {'node': (tenex or servers[0] if servers else {'id': 'x'})['id'], 'op': 'frob',
+                               'user': 'A', 'password': 'B'})[0],
+           C.post('/api/ftp', {'node': (tenex or (servers[0] if servers else {'id': 'x'}))['id'], 'op': 'list',
+                               'user': 'A B', 'password': 'C'})[0]]
+    if nosrv:
+        bad.append(C.post('/api/ftp', {'node': nosrv[0]['id'], 'op': 'list', 'user': 'A', 'password': 'B'})[0])
+    if any(b != 400 for b in bad):
+        why.append('bad requests: %s' % bad)
+    lx = C.node(topo['linux']) if topo.get('linux') else None
+    if not tenex or not lx or lx['state'] != 'up':
+        if why:
+            return R.result('ftp', False, '; '.join(why))
+        return R.result('ftp', None, 'refusals checked; no TENEX and Linux host up for the transfers')
+    d = tenex['ftp']
+    login = {'node': tenex['id'], 'user': d['user'], 'password': d['password'], 'account': d['account']}
+    token = 'ARPA WEB FTP TEST %d' % int(time.time())
+
+    def run(body, busy=False):
+        code, r = C.post('/api/ftp', dict(login, **body))
+        if code != 202:
+            why.append('%s: %s %s' % (body.get('op'), code, r))
+            return None
+        if busy:
+            c2, r2 = C.post('/api/ftp', dict(login, op='list'))
+            if c2 != 409:
+                why.append('a second operation while one runs: %s' % c2)
+        end = time.time() + 300
+        while time.time() < end:
+            o = C.get(r['url'])[1]
+            if o.get('state') != 'running':
+                return o
+            time.sleep(1)
+        why.append('%s still running' % body.get('op'))
+        return None
+    o1 = run({'op': 'put', 'name': 'WEBTEST.TXT', 'data': token + '\nSECOND LINE\n'}, busy=True)
+    o2 = run({'op': 'list'}) if o1 else None
+    o3 = run({'op': 'get', 'name': 'WEBTEST.TXT'}) if o2 else None
+    for o in (o1, o2, o3):
+        if o and o['state'] != 'done':
+            why.append('%s failed: %s' % (o['op'], o.get('error')))
+        if o and any(d['password'] in l for l in o['lines'] if l.startswith('> PASS')):
+            why.append('password in the dialogue')
+    if o2 and not any(l.startswith('WEBTEST.TXT') for l in o2['result'].get('listing', [])):
+        why.append('WEBTEST.TXT not in the listing: %s' % o2['result'].get('listing'))
+    if o3 and o3.get('file'):
+        code, body = C.get(o3['file']['url'], raw=True)
+        if code != 200 or token.encode() not in body:
+            why.append('fetched back: %s %r' % (code, body[:80]))
+        if C.get(o3['file']['url'], raw=True, token=False)[0] != 403:
+            why.append('the file without token')
+    elif o3:
+        why.append('get: no file')
+    R.result('ftp', not why, '; '.join(why) or '%s: STOR, LIST, RETR of WEBTEST.TXT through %s; refusals and 409 as they should'
+             % (tenex['name'], topo['linux']))
+
+
 def do_browser(R, C, url):
     try:
         import webshot
@@ -470,14 +555,21 @@ def do_browser(R, C, url):
         b = webshot.Browser(1600, 1000)
     except Exception as e:
         return R.result('browser', None, 'no headless browser: %r' % e)
+    mapwhy = []
     try:
         b.open(url)
+        time.sleep(1)
+        b.eval('localStorage.clear(), location.reload()')
         time.sleep(6)
         nodes = b.eval("document.querySelectorAll('#graph .g-node').length")
         rows = b.eval("document.querySelectorAll('#host-table tbody tr').length")
         b.eval("select(S.topo.imps.find(i => i.config === 'active').id)")
         time.sleep(2.5)
         lamps = b.eval("document.querySelectorAll('#imp-body .cell').length")
+        mapwhy = map_input(b)
+        con = b.contrast()
+        if con['bad']:
+            mapwhy.append('low contrast: %s' % ['%(text)s %(colour)s %(ratio)s' % x for x in con['bad'][:4]])
         errs = b.errors()
     finally:
         b.close()
@@ -491,7 +583,78 @@ def do_browser(R, C, url):
         why.append('graph nodes %s, table rows %s' % (nodes, rows))
     if lamps != 9:
         why.append('IMP panel cells %s (want 9)' % lamps)
-    R.result('browser', not why, '; '.join(why) or '%d nodes drawn, %d table rows, IMP panel 9 lamps, no errors' % (nodes, rows))
+    why += mapwhy
+    R.result('browser', not why, '; '.join(why) or '%d nodes drawn, %d table rows, IMP panel 9 lamps, no errors; '
+             'wheel zoom, pan, node drag/reset, click while zoomed, panel handle; contrast ok' % (nodes, rows))
+
+
+def map_input(b):
+    """The map and the panels with real input events (webshot's mouse)."""
+    why = []
+    js = lambda e: b.eval(e)
+    # a host box on the map, its centre on the screen
+    hid = js("(() => { const g = document.querySelector('#graph .g-node[data-drag] .box'); return g && g.parentNode.dataset.id; })()")
+    if not hid:
+        return ['no draggable host on the map']
+    c = b.centre('#graph [data-id="%s"] .box' % hid)
+    under = ("(() => { const v = curView(); const r = document.getElementById('graph').getBoundingClientRect(); "
+             "return [v.x + (%f - r.left) / v.s, v.y + (%f - r.top) / v.s, v.s]; })()" % (c[0], c[1]))
+    u0 = js(under)
+    b.wheel(c[0], c[1], -200)
+    time.sleep(0.5)
+    u1 = js(under)
+    v1 = json.loads(js('JSON.stringify(curView())'))
+    if not u1[2] > u0[2] * 1.2:
+        why.append('wheel: scale %s -> %s' % (u0[2], u1[2]))
+    if abs(u1[0] - u0[0]) > 0.5 or abs(u1[1] - u0[1]) > 0.5:
+        why.append('zoom not around the pointer: map point %s -> %s' % (u0[:2], u1[:2]))
+    # pan: drag the background (a corner of the map panel)
+    r = json.loads(js("JSON.stringify(document.getElementById('graph').getBoundingClientRect())"))
+    x0, y0 = r['left'] + 6, r['top'] + r['height'] - 6
+    hit = js("(() => { const e = document.elementFromPoint(%d, %d); return e && e.closest('[data-id]') ? 'node' : 'bg'; })()" % (x0, y0))
+    if hit == 'bg':
+        b.drag(x0, y0, x0 + 80, y0 + 40)
+        time.sleep(0.3)
+        v2 = json.loads(js('JSON.stringify(curView())'))
+        if abs((v1['x'] - v2['x']) * v2['s'] - 80) > 2 or abs((v1['y'] - v2['y']) * v2['s'] - 40) > 2:
+            why.append('pan: %s -> %s' % (v1, v2))
+    # a click on the node selects it (zoomed)
+    js("select(S.topo.imps.find(i => i.config === 'active').id)")
+    c = b.centre('#graph [data-id="%s"] .box' % hid)
+    b.click(c[0], c[1])
+    time.sleep(0.5)
+    if js('S.sel') != hid:
+        why.append('click on %s while zoomed selected %s' % (hid, js('S.sel')))
+    # drag the node: remembered, then RESET LAYOUT forgets it
+    p0 = json.loads(js('JSON.stringify(G.pos[%s])' % json.dumps(hid)))
+    b.drag(c[0], c[1], c[0] + 60, c[1] + 30)
+    time.sleep(0.5)
+    p1 = json.loads(js('JSON.stringify(G.pos[%s])' % json.dumps(hid)))
+    stored = js("Object.keys(localStorage).filter(k => k.startsWith('arpa-web-layout:')).map(k => localStorage.getItem(k)).join('')")
+    s = js('curView().s')
+    if abs((p1[0] - p0[0]) * s - 60) > 3 or abs((p1[1] - p0[1]) * s - 30) > 3:
+        why.append('node drag: %s -> %s at scale %s' % (p0, p1, s))
+    if hid not in (stored or ''):
+        why.append('the dragged node not in localStorage')
+    if js('S.sel') != hid:
+        why.append('a drag changed the selection')
+    js('resetLayout()')
+    time.sleep(0.3)
+    if js('Object.keys(S.layout.n).length') != 0 or js('G.view') is not None:
+        why.append('reset layout')
+    # a panel handle: the map's height
+    h0 = js("document.getElementById('p-net').offsetHeight")
+    hc = b.centre('[data-split="net"]')
+    b.drag(hc[0], hc[1], hc[0], hc[1] - 60)
+    time.sleep(0.3)
+    h1 = js("document.getElementById('p-net').offsetHeight")
+    if abs(h0 - 60 - h1) > 2:
+        why.append('handle: map %s -> %s px' % (h0, h1))
+    b.click(hc[0], hc[1] - 60, count=2)
+    time.sleep(0.3)
+    if js("PZ.net === undefined && !document.getElementById('screen').classList.contains('sized-net')") is not True:
+        why.append('double-click on the handle did not reset')
+    return why
 
 
 if __name__ == '__main__':
