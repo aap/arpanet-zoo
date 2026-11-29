@@ -89,6 +89,8 @@ class Remote:
                           'text': open(f, encoding='utf-8').read()})
         # the foreign segments' exports, too: the remote must see what we see
         for s in self.net.segments.values():
+            if not os.path.exists(s['file']):
+                continue                        # not received yet: only a warning here, too
             files.append({'path': s['file'], 'rel': None, 'segment': True,
                           'text': open(s['file'], encoding='utf-8').read()})
         r = {'v': 1, 'machine': self.m.name, 'runtime': self.runtime, 'argv': list(argv), 'files': files}
