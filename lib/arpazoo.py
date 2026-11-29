@@ -42,7 +42,9 @@ PORTS = {
     'web':         18000,   # TCP, arpa web (n = k = 0: one per network)
 }
 
-STATES = ('planned', 'offline', 'down', 'starting', 'up', 'halted', 'stopping', 'unknown')
+STATES = ('planned', 'offline', 'down', 'starting', 'up', 'halted', 'stopping', 'unknown', 'unreachable')
+# what can be seen of a foreign segment's nodes from here (doc/design.md)
+FOREIGN_STATES = ('seen', 'silent', 'unknown')
 
 
 def die(msg, code=1):
@@ -120,7 +122,7 @@ def merge(base, over, fname):
                     e['_files'] = [fname]
                     cur.append(e)
                     index[key(e)] = e
-        elif k in ('sources', 'settings', 'cages') and isinstance(v, dict):
+        elif k in ('sources', 'settings', 'cages', 'machines', 'foreign') and isinstance(v, dict):
             d = base.setdefault(k, {})
             for kk, vv in v.items():
                 if isinstance(vv, dict):
@@ -134,13 +136,42 @@ def merge(base, over, fname):
     return base
 
 
+class Machine:
+    """A computer that runs nodes of this network (doc/design.md, Machines).
+    The control machine is where `arpa` and `arpa web` are used; the others
+    are driven over ssh (lib/arparemote.py)."""
+
+    def __init__(self, name, cfg, net):
+        self.name, self.cfg = name, cfg
+        self.control = bool(cfg.get('control'))
+        self.ssh = cfg.get('ssh') or name                 # the ssh destination
+        self.address = cfg.get('address')                 # how other machines reach it (IPv4)
+        self.runtime = cfg.get('runtime')                 # None: the same path as on the control
+        self.repo = cfg.get('repo') or '~/arpanet-zoo'    # the deployed checkout there
+        self.python = cfg.get('python') or 'python3'
+        self._offset = cfg.get('portoffset')
+        self.net = net
+
+    @property
+    def offset(self):
+        return self.net.base_offset if self._offset is None else int(self._offset)
+
+    def __repr__(self):
+        return self.name
+
+
 class Node:
-    """An IMP or a host, with everything derived from the description."""
+    """An IMP or a host, with everything derived from the description.  A
+    foreign node (cfgstate 'foreign') belongs to somebody else's segment: it
+    is known from that segment's export only, and nothing here administers it."""
 
     def __init__(self, net, cfg, kind):
         self.net, self.cfg, self.kind = net, cfg, kind
         self.cfgstate = cfg.get('state', 'active')
         self.local = any(f != net.files[0] for f in cfg.get('_files', [net.files[0]]))
+        self.foreign = cfg.get('segment') if self.cfgstate == 'foreign' else None
+        if self.cfgstate == 'foreign' and not self.foreign:
+            self.foreign = '?'
         if kind == 'imp':
             self.number = cfg['number']
             self.name = cfg.get('name', 'IMP %d' % self.number)
@@ -156,7 +187,28 @@ class Node:
             self.octal = '%o' % self.number
             self.names = {self.id} | {n.lower() for n in cfg.get('nicknames', [])} \
                 | {n.lower() for n in cfg.get('aliases', [])} | {self.octal}
-        self.dir = os.path.join(net.run, 'nodes', self.id)
+        if self.foreign:
+            self.machine = None
+        else:
+            self.machine = cfg.get('machine') or net.control.name
+            if self.machine not in net.machines:
+                die('%s: no machine %r in "machines"' % (self.name, self.machine))
+        # where its files are: its own runtime directory on the machine that
+        # runs it; on the control, a mirror of a remote node's logs
+        self.home = os.path.join(net.run, 'nodes', self.id)     # its directory where it runs
+        if self.here or self.foreign:
+            self.dir = self.home
+        else:
+            self.dir = os.path.join(net.run, 'machines', self.machine, 'nodes', self.id)
+
+    @property
+    def mach(self):
+        return self.net.machines.get(self.machine) if self.machine else None
+
+    @property
+    def here(self):
+        """Runs (if at all) on the machine this arpa runs on."""
+        return self.machine is not None and self.machine == self.net.here.name
 
     def get(self, k, d=None):
         return self.cfg.get(k, d)
@@ -166,9 +218,15 @@ class Node:
         return self.cfgstate == 'active'
 
     def port(self, cls):
+        """The port of class CLS on the machine that binds it: a host's
+        'imp-host' port is its IMP's end (the IMP's machine), all others are
+        on the host's own machine."""
         if self.kind == 'imp':
-            return self.net.port(cls, self.number, 0)
-        return self.net.port(cls, self.imp, self.index)
+            return self.net.port(cls, self.number, 0, self.mach)
+        m = self.mach
+        if cls == 'imp-host' and self.imp in self.net.impnum and not self.net.impnum[self.imp].foreign:
+            m = self.net.impnum[self.imp].mach
+        return self.net.port(cls, self.imp, self.index, m)
 
     def label(self):
         if self.kind == 'imp':
@@ -177,6 +235,22 @@ class Node:
 
     def __repr__(self):
         return self.id
+
+
+SEGMENT_FORMAT = 'arpanet-zoo-segment'
+
+
+def load_segment(name, path):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        die('foreign segment %s: no such file %s (arpa export on their side makes it)' % (name, path))
+    except json.JSONDecodeError as e:
+        die('foreign segment %s: %s: %s' % (name, path, e))
+    if not isinstance(d, dict) or d.get('format') != SEGMENT_FORMAT:
+        die('foreign segment %s: %s is not an arpa export ("format": "%s")' % (name, path, SEGMENT_FORMAT))
+    return d
 
 
 class Net:
@@ -194,39 +268,149 @@ class Net:
         self.d = d
         self.name = d.get('name', 'arpanet')
         off = os.environ.get('ARPA_PORTOFFSET')
-        self.offset = int(off) if off not in (None, '') else int(d.get('portoffset', 0))
-        run = os.environ.get('ARPA_RUN') or d.get('runtime', 'run')
-        self.run = os.path.realpath(os.path.join(REPO, run))
+        self.base_offset = int(off) if off not in (None, '') else int(d.get('portoffset', 0))
+        # machines; without a table, one implicit control machine
+        self.machines = {}
+        for name, c in (d.get('machines') or {}).items():
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,30}', name):
+                die('machine name %r: letters, digits, . _ -' % name)
+            self.machines[name] = Machine(name, c, self)
+        ctl = [m for m in self.machines.values() if m.control]
+        if len(ctl) > 1:
+            die('more than one control machine: %s' % ', '.join(m.name for m in ctl))
+        if not ctl:
+            if 'local' in self.machines:
+                die('machine "local" is the implicit control machine; mark one machine "control": true')
+            self.machines['local'] = Machine('local', {'control': True, 'address': '127.0.0.1'}, self)
+            ctl = [self.machines['local']]
+        self.control = ctl[0]
+        here = os.environ.get('ARPA_MACHINE') or self.control.name
+        if here not in self.machines:
+            die('ARPA_MACHINE=%s: no such machine in "machines"' % here)
+        self.here = self.machines[here]
+        self.offset = self.here.offset
+        run = os.environ.get('ARPA_RUN') or (self.here.runtime if not self.here.control and self.here.runtime
+                                              else d.get('runtime', 'run'))
+        self.run = os.path.realpath(os.path.join(REPO, os.path.expanduser(run)))
         self.ext = os.path.join(self.run, 'ext')
         self.gen = os.path.join(self.run, 'gen')
         self.sources = d.get('sources', {})
         self.settings = d.get('settings', {})
-        self.imps = [Node(self, c, 'imp') for c in d.get('imps', [])]
-        self.impnum = {i.number: i for i in self.imps}
-        self.hosts = [Node(self, c, 'host') for c in d.get('hosts', [])]
+        self.segments = {}
+        imps = list(d.get('imps', []))
+        hosts = list(d.get('hosts', []))
+        self.import_segments(imps, hosts)
+        self.imps = [Node(self, c, 'imp') for c in imps]
+        self.impnum = {}
+        for i in self.imps:
+            if i.number in self.impnum:
+                die('IMP %d twice' % i.number)
+            self.impnum[i.number] = i
+        self.hosts = [Node(self, c, 'host') for c in hosts]
         self.lines = []
         count = {}
         for c in d.get('lines', []):
             a, b = c['imps']
             for n in (a, b):
                 if n not in self.impnum:
-                    die('line %s: no IMP %d' % (c['imps'], n))
+                    die('line %s: no IMP %d (a foreign IMP needs its segment imported, or a placeholder '
+                        '{"number": %d, "state": "foreign"})' % (c['imps'], n, n))
+            fa, fb = self.impnum[a].foreign, self.impnum[b].foreign
+            if fa and fb:
+                die('line %s: both IMPs are foreign: that line is in their description, not ours' % c['imps'])
+            for n in (a, b):
+                if self.impnum[n].foreign:
+                    continue
                 count[n] = count.get(n, 0) + 1
                 if count[n] > 5:
                     die('IMP %d: more than five modem lines' % n)
-            line = {'a': a, 'b': b, 'ka': count[a], 'kb': count[b], 'cfg': c,
-                    'state': c.get('state', 'active'),
+            line = {'a': a, 'b': b, 'ka': None if fa else count[a], 'kb': None if fb else count[b], 'cfg': c,
+                    'state': c.get('state', 'active'), 'border': bool(fa or fb), 'foreign': None, 'far': None,
                     'local': any(f != self.files[0] for f in c.get('_files', [self.files[0]]))}
+            if line['border']:
+                f, o = (a, b) if fa else (b, a)
+                line['far'] = self.border_end(self.impnum[f], o)
             self.lines.append(line)
+        # the foreign segments' own lines, for the map only
+        for seg in self.segments.values():
+            for c in seg['data'].get('lines', []):
+                a, b = c.get('imps', [None, None])
+                if a in self.impnum and b in self.impnum and self.impnum[a].foreign and self.impnum[b].foreign:
+                    self.lines.append({'a': a, 'b': b, 'ka': None, 'kb': None, 'cfg': c, 'state': 'foreign',
+                                       'border': False, 'foreign': seg['name'], 'far': None, 'local': True})
         self.check()
         self._cages = {}
+
+    # -- foreign segments
+    def import_segments(self, imps, hosts):
+        """Put the IMPs and hosts of every imported segment ("foreign":
+        {NAME: {"file": ...}}) into IMPS and HOSTS, as foreign nodes.  A
+        placeholder of ours ("state": "foreign") gives way to the import; any
+        other entry of ours with the same IMP number, host name or address is
+        a conflict between the two segments."""
+        for name, sc in (self.d.get('foreign') or {}).items():
+            if not isinstance(sc, dict) or not sc.get('file'):
+                die('foreign segment %s: give "file" (an arpa export of that segment)' % name)
+            path = os.path.join(os.path.dirname(sc.get('_file') or self.files[0]), os.path.expanduser(sc['file']))
+            data = load_segment(name, path)
+            self.segments[name] = {'name': name, 'file': path, 'data': data, 'cfg': sc}
+            def ours(lst, key, val):
+                for e in lst:
+                    if key(e) == val:
+                        return e
+                return None
+            for e in data.get('imps', []):
+                n = e['number']
+                mine = ours(imps, lambda x: x['number'], n)
+                if mine is not None:
+                    if mine.get('state') != 'foreign' or mine.get('segment', name) != name:
+                        die('IMP %d is ours (%s, %s) and also in segment %s (%s): two segments cannot both '
+                            'have it' % (n, os.path.basename(mine.get('_file', '?')), mine.get('state', 'active'),
+                                         name, path))
+                    imps.remove(mine)
+                imps.append({'number': n, 'name': e.get('name') or 'IMP %d' % n, 'site': e.get('site'),
+                             'state': 'foreign', 'segment': name, 'their_state': e.get('state', 'active'),
+                             'note': e.get('note'), '_file': path, '_files': [path]})
+            for e in data.get('hosts', []):
+                nm = e['name'].upper()
+                mine = ours(hosts, lambda x: x['name'].upper(), nm)
+                if mine is not None:
+                    if mine.get('state') != 'foreign' or mine.get('segment', name) != name:
+                        die('host %s is ours (%s) and also in segment %s (%s)' % (
+                            nm, os.path.basename(mine.get('_file', '?')), name, path))
+                    hosts.remove(mine)
+                for h in hosts:
+                    if h.get('state', 'active') not in ('offline', 'foreign') and \
+                            (h['imp'], h['host']) == (e['imp'], e['host']):
+                        die('address conflict: our %s and %s of segment %s are both host %d on IMP %d' % (
+                            h['name'], nm, name, e['host'], e['imp']))
+                c = {k: e.get(k) for k in ('nicknames', 'type', 'os', 'hardware', 'note')
+                     if e.get(k) is not None}
+                c.update({'name': nm, 'imp': e['imp'], 'host': e['host'], 'state': 'foreign', 'segment': name,
+                          'their_state': e.get('state', 'active'), 'server': e.get('server', True),
+                          'user': e.get('user', True), 'new': e.get('new', True), 'table': e.get('table', True),
+                          '_file': path, '_files': [path]})
+                hosts.append(c)
+
+    def border_end(self, fimp, ours):
+        """(address, port) of the far end of the line from our IMP OURS to
+        the foreign IMP FIMP, from its segment's export; None if they have
+        not declared it."""
+        seg = self.segments.get(fimp.foreign)
+        if not seg:
+            return None
+        for b in seg['data'].get('border', []):
+            if b.get('imps') == [fimp.number, ours] and b.get('address') and b.get('port'):
+                return (b['address'], int(b['port']))
+        return None
 
     def check(self):
         seen = {}
         for n in self.imps + self.hosts:
             for nm in n.names:
                 if nm in seen and seen[nm] is not n:
-                    die('name %r used by %s and %s' % (nm, seen[nm], n))
+                    die('name %r used by %s and %s%s' % (nm, seen[nm], n,
+                        ' (segment %s)' % (n.foreign or seen[nm].foreign) if n.foreign or seen[nm].foreign else ''))
                 seen[nm] = n
         addr = {}
         for h in self.hosts:
@@ -235,22 +419,90 @@ class Net:
             if (h.imp, h.index) in addr:
                 die('%s and %s both at IMP %d host %d' % (addr[(h.imp, h.index)], h, h.imp, h.index))
             addr[(h.imp, h.index)] = h
+            if h.foreign:
+                if h.imp in self.impnum and not self.impnum[h.imp].foreign:
+                    die('%s of segment %s is on our IMP %d' % (h, h.foreign, h.imp))
+                continue
             if h.active and h.imp not in self.impnum:
                 die('%s: no IMP %d in the network' % (h, h.imp))
             if h.active and not self.impnum[h.imp].active:
                 die('%s is active but IMP %d is %s' % (h, h.imp, self.impnum[h.imp].cfgstate))
+        # machines that talk to other machines need an address
+        for ln in self.lines:
+            if ln['foreign'] or not self.line_active(ln) or ln['border']:
+                continue
+            ma, mb = self.impnum[ln['a']].mach, self.impnum[ln['b']].mach
+            if ma is not mb:
+                for m in (ma, mb):
+                    if not m.address:
+                        die('machine %s needs an "address" (line %d-%d crosses machines)' % (m, ln['a'], ln['b']))
+        for h in self.hosts:
+            if h.active and h.mach is not self.impnum[h.imp].mach:
+                for m in (h.mach, self.impnum[h.imp].mach):
+                    if not m.address:
+                        die('machine %s needs an "address" (%s and its IMP are on different machines)' % (m, h))
+        for ln in self.lines:
+            if ln['border'] and self.line_active(ln):
+                o = self.impnum[ln['a']] if not self.impnum[ln['a']].foreign else self.impnum[ln['b']]
+                if not o.mach.address:
+                    die('machine %s needs an "address": its IMP %d has a line to another segment' % (o.mach, o.number))
+        # ports of the foreign segments that live on one of our computers
+        mine = self.udp_ports()
+        for seg in self.segments.values():
+            for a, ports in (seg['data'].get('udp') or {}).items():
+                for m, pm in mine.items():
+                    if self.machines[m].address == a or (a == '127.0.0.1' and self.machines[m].address in (None, '127.0.0.1')):
+                        both = sorted(set(pm) & set(ports))
+                        if both:
+                            die('port conflict with segment %s on %s: UDP %s are used by both (move one of '
+                                'them with "portoffset")' % (seg['name'], a, ', '.join(map(str, both[:8]))))
+
+    def udp_ports(self):
+        """{machine: [UDP ports our nodes bind there]}"""
+        out = {}
+        for ln in self.lines:
+            if ln['foreign'] or not self.line_active(ln):
+                continue
+            for n, k in ((ln['a'], ln['ka']), (ln['b'], ln['kb'])):
+                if k is not None:
+                    imp = self.impnum[n]
+                    out.setdefault(imp.machine, []).append(self.port('modem', n, k, imp.mach))
+        for h in self.hosts:
+            if h.active:
+                out.setdefault(self.impnum[h.imp].machine, []).append(h.port('imp-host'))
+                out.setdefault(h.machine, []).append(h.port('host-imp'))
+        return out
 
     def warnings(self):
         w = []
         up = [i.number for i in self.imps if i.active]
         for h in self.hosts:
-            if h.active and h.index == 0 and h.imp != min(up):
+            if h.active and h.index == 0 and up and h.imp != min(up):
                 w.append('%s is host 0 of IMP %d: with the status-report deposit (3623=0) '
                          'it gets the reports of other IMPs (doc/design.md)' % (h, h.imp))
+        for ln in self.lines:
+            if ln['border'] and ln['state'] == 'active' and ln['far'] is None:
+                f = ln['a'] if self.impnum[ln['a']].foreign else ln['b']
+                w.append('line %d-%d: segment %s has not declared its end (their export has no border '
+                         'line %d-%d yet): the line stays off' % (ln['a'], ln['b'], self.impnum[f].foreign,
+                                                                f, ln['b'] if f == ln['a'] else ln['a']))
         return w
 
-    def port(self, cls, n, k):
-        return PORTS[cls] + 100 * k + n + self.offset
+    def port(self, cls, n, k, machine=None):
+        off = machine.offset if machine is not None else self.offset
+        return PORTS[cls] + 100 * k + n + off
+
+    def addr(self, frm, to):
+        """The address machine FRM sends to, to reach machine TO (names or
+        Machines): loopback on one machine, else TO's address."""
+        frm = frm.name if isinstance(frm, Machine) else frm
+        to = to.name if isinstance(to, Machine) else to
+        if frm == to:
+            return '127.0.0.1'
+        a = self.machines[to].address
+        if not a:
+            die('machine %s has no "address"' % to)
+        return a
 
     def find(self, name):
         name = name.lower()
@@ -267,8 +519,11 @@ class Net:
         return [self.find(n) for n in names]
 
     def lines_of(self, imp):
+        """(k, peer, peer's k or None, line) for IMP's modem lines (ours)."""
         out = []
         for ln in self.lines:
+            if ln['foreign']:
+                continue
             if ln['a'] == imp.number:
                 out.append((ln['ka'], ln['b'], ln['kb'], ln))
             elif ln['b'] == imp.number:
@@ -276,14 +531,27 @@ class Net:
         return out
 
     def line_active(self, ln):
-        return ln['state'] == 'active' and self.impnum[ln['a']].active and self.impnum[ln['b']].active
+        if ln['foreign'] or ln['state'] != 'active':
+            return False
+        for n in (ln['a'], ln['b']):
+            i = self.impnum[n]
+            if i.foreign:
+                if ln['far'] is None:
+                    return False
+            elif not i.active:
+                return False
+        return True
 
     def hosts_on(self, imp):
         return sorted([h for h in self.hosts if h.imp == imp.number and h.cfgstate != 'offline'],
                       key=lambda h: h.index)
 
     def table_hosts(self):
-        return [h for h in self.hosts if h.cfgstate in ('active', 'planned') and h.get('table', True)]
+        """The hosts every system's table gets: ours (active or planned) and
+        the foreign ones, in one order that does not depend on which segment
+        or machine made the table (by host number)."""
+        hs = [h for h in self.hosts if h.cfgstate in ('active', 'planned', 'foreign') and h.get('table', True)]
+        return sorted(hs, key=lambda h: (h.number, h.name))
 
     # -- cages
     def cage(self, node):
@@ -391,6 +659,26 @@ class Tmux:
 
     def kill_window(self, name):
         self.cmd('kill-window', '-t', self.target(name))
+
+    def screen(self, name):
+        """The window's screen: {'lines', 'cursor', 'width', 'height', 'dead',
+        'cursor_visible'} (lines with SGR escapes), or None."""
+        target = self.target(name)
+        info = self.cmd('display-message', '-p', '-t', target,
+                        '#{cursor_x} #{cursor_y} #{pane_width} #{pane_height} #{pane_dead} #{cursor_flag}')
+        if info.returncode:
+            return None
+        w = (info.stdout.split() + ['0'] * 6)[:6]
+        cap = self.cmd('capture-pane', '-p', '-e', '-t', target)
+        if cap.returncode:
+            return None
+        lines = cap.stdout.split('\n')
+        if lines and lines[-1] == '':
+            lines.pop()
+        h = int(w[3] or 0)
+        lines = (lines + [''] * h)[:h] if h else lines
+        return {'lines': lines, 'cursor': [int(w[0]), int(w[1])], 'width': int(w[2]),
+                'height': h, 'dead': w[4] == '1', 'cursor_visible': w[5] == '1'}
 
 
 class Console:
@@ -512,9 +800,9 @@ class Proc:
     """A node's process record: nodes/ID/pid holds 'PID CWD' of the process
     tmux started in the node's window."""
 
-    def __init__(self, node):
+    def __init__(self, node, home=False):
         self.node = node
-        self.file = os.path.join(node.dir, 'pid')
+        self.file = os.path.join(node.home if home else node.dir, 'pid')
 
     def read(self):
         try:
@@ -595,6 +883,25 @@ class CageBase:
     def images(self, op, path):
         return None
 
+    # -- arpa deploy (doc/cages.md): what a node of this cage needs on
+    # another machine when the programs are built here and copied
+    deploy_exclude = ()   # rsync exclude patterns for deploy_files
+
+    def deploy_files(self):
+        """Paths (under the runtime directory) of the programs and files a
+        node of this cage needs to run, as built here."""
+        return []
+
+    def state_files(self, node):
+        """Paths (under the runtime directory) of the node's own state: its
+        disks, which move with it."""
+        return []
+
+    def submodule_sources(self):
+        """{name: checkout} of further git sources the cage fetches itself
+        (sent along by arpa deploy --sources as local mirrors)."""
+        return {}
+
 
 class ShellCage(CageBase):
     """A cage written as a shell script, cage.sh COMMAND, with the node's
@@ -654,15 +961,18 @@ def node_env(net, n):
     """The environment every cage gets for a node (also nodes/ID/env.sh)."""
     e = {'ARPA_NETWORK_NAME': net.name, 'ARPA_RUN': net.run, 'ARPA_EXT': net.ext,
          'ARPA_GEN': net.gen, 'ARPA_NODE': n.id, 'ARPA_NAME': n.name, 'ARPA_NODEDIR': n.dir,
-         'ARPA_PORTOFFSET': net.offset, 'ARPA_REPO': REPO, 'ARPA_NETWORK': ':'.join(net.files)}
+         'ARPA_PORTOFFSET': n.mach.offset if n.mach else net.offset, 'ARPA_REPO': REPO,
+         'ARPA_NETWORK': ':'.join(net.files), 'ARPA_MACHINE': n.machine or ''}
     if n.kind == 'imp':
         e.update({'ARPA_IMP': n.number, 'ARPA_CONSOLEPORT': n.port('imp-console')})
     else:
+        imp = net.impnum.get(n.imp)
+        imphost = net.addr(n.machine, imp.machine) if imp is not None and not imp.foreign and n.machine else '127.0.0.1'
         e.update({'ARPA_IMP': n.imp, 'ARPA_HOSTINDEX': n.index, 'ARPA_HOST': n.number,
                   'ARPA_HOSTOCT': n.octal,
                   'ARPA_IMPPORT': n.port('imp-host'), 'ARPA_HOSTPORT': n.port('host-imp'),
-                  'ARPA_IMPHOST': net.impnum[n.imp].get('machine', '127.0.0.1') if n.imp in net.impnum else '127.0.0.1',
-                  'ARPA_IMPLINK': '%d:%s:%d' % (n.port('host-imp'), '127.0.0.1', n.port('imp-host')),
+                  'ARPA_IMPHOST': imphost,
+                  'ARPA_IMPLINK': '%d:%s:%d' % (n.port('host-imp'), imphost, n.port('imp-host')),
                   'ARPA_TTYPORT': n.port('tty'), 'ARPA_CONSOLEPORT': n.port('console'),
                   'ARPA_SYSTEM': n.get('system') or ''})
         for fmt in ('tenex', 'tops20', 'elf'):
@@ -767,19 +1077,31 @@ def imp_config(net, imp, code_dir):
          IMP_DEPOSITS.rstrip('\n'),
          'set hi1 disabled']
     for k, peer, pk, ln in net.lines_of(imp):
+        p = net.impnum[peer]
         if not net.line_active(ln):
-            o.append('; modem line %d to IMP %d: %s' % (k, peer, ln['state'] if ln['state'] != 'active' else 'IMP %d not active' % peer))
+            why = ln['state'] if ln['state'] != 'active' else \
+                ('segment %s has not declared its end' % p.foreign if p.foreign else 'IMP %d not active' % peer)
+            o.append('; modem line %d to IMP %d: %s' % (k, peer, why))
             continue
-        o.append('; modem line %d to IMP %d (its line %d)' % (k, peer, pk))
+        if p.foreign:
+            addr, port = ln['far']
+            o.append('; modem line %d to IMP %d of segment %s (its end %s:%d, from their export)' % (
+                k, peer, p.foreign, addr, port))
+        else:
+            addr, port = net.addr(imp.machine, p.machine), net.port('modem', peer, pk, p.mach)
+            o.append('; modem line %d to IMP %d (its line %d%s)' % (
+                k, peer, pk, '' if p.machine == imp.machine else ', on machine %s' % p.machine))
         o.append('set mi%d enabled' % k)
-        o.append('attach -u mi%d %d:127.0.0.1:%d' % (k, net.port('modem', imp.number, k), net.port('modem', peer, pk)))
+        o.append('attach -u mi%d %d:%s:%d' % (k, net.port('modem', imp.number, k, imp.mach), addr, port))
     for h in net.hosts_on(imp):
         if not h.active:
             o.append('; host %d: %s (%s)' % (h.index, h.name, h.cfgstate))
             continue
-        o.append('; host %d: %s, host %d = %s octal' % (h.index, h.name, h.number, h.octal))
+        o.append('; host %d: %s, host %d = %s octal%s' % (h.index, h.name, h.number, h.octal,
+                 '' if h.machine == imp.machine else ', on machine %s' % h.machine))
         o.append('set hi%d enabled' % (h.index + 1))
-        o.append('attach -u hi%d %d:127.0.0.1:%d' % (h.index + 1, h.port('imp-host'), h.port('host-imp')))
+        o.append('attach -u hi%d %d:%s:%d' % (h.index + 1, h.port('imp-host'), net.addr(imp.machine, h.machine),
+                                              h.port('host-imp')))
     o.append('go')
     return '\n'.join(o) + '\n'
 
@@ -810,6 +1132,8 @@ def gen(net, quiet=False):
         if imp.active:
             w(os.path.join(net.gen, 'imp%d.simh' % imp.number), imp_config(net, imp, impc.code_dir()))
     for n in net.imps + net.hosts:
+        if n.foreign:
+            continue
         e = node_env(net, n)
         w(os.path.join(n.dir, 'env.sh'), ''.join('%s=%s; export %s\n' % (k, shlex.quote(str(v)), k)
                                                   for k, v in sorted(e.items())))
@@ -830,26 +1154,52 @@ def resolved(net):
     for i in net.imps:
         imps.append({'name': i.name, 'id': i.id, 'number': i.number, 'site': i.get('site'),
                      'config': i.cfgstate, 'local': i.local, 'note': i.get('note'),
-                     'machine': i.get('machine'),
+                     'machine': i.machine, 'segment': i.foreign,
                      'ports': {'console': i.port('imp-console')} if i.active else {}})
     for h in net.hosts:
         hosts.append({'name': h.name, 'id': h.id, 'nicknames': h.get('nicknames', []),
                       'aliases': h.get('aliases', []),
                       'address': {'imp': h.imp, 'host': h.index, 'number': h.number, 'octal': h.octal},
                       'config': h.cfgstate, 'local': h.local, 'cage': h.get('cage'),
-                      'type': h.get('type'), 'os': h.get('os'), 'machine': h.get('machine'),
+                      'type': h.get('type'), 'os': h.get('os'), 'hardware': h.get('hardware'),
+                      'machine': h.machine, 'segment': h.foreign,
                       'server': h.get('server', True), 'user': h.get('user', True),
                       'new': h.get('new', True), 'table': h.get('table', True), 'note': h.get('note'),
                       'ports': {'imp': h.port('imp-host'), 'host': h.port('host-imp'),
                                 'tty': h.port('tty'), 'console': h.port('console')}
-                      if h.cfgstate != 'offline' else {}})
+                      if h.cfgstate not in ('offline', 'foreign') else {}})
     for ln in net.lines:
-        lines.append({'imps': [ln['a'], ln['b']], 'mi': [ln['ka'], ln['kb']],
-                      'ports': [net.port('modem', ln['a'], ln['ka']), net.port('modem', ln['b'], ln['kb'])],
-                      'config': ln['state'] if net.line_active(ln) or ln['state'] != 'active' else 'inactive',
+        a, b = net.impnum[ln['a']], net.impnum[ln['b']]
+        ports = [None if ln['ka'] is None else net.port('modem', ln['a'], ln['ka'], a.mach),
+                 None if ln['kb'] is None else net.port('modem', ln['b'], ln['kb'], b.mach)]
+        if ln['border'] and ln['far']:
+            ports[0 if a.foreign else 1] = ln['far'][1]
+        if ln['foreign']:
+            cfg = 'foreign'
+        elif ln['border'] and ln['state'] == 'active' and ln['far'] is None:
+            cfg = 'unjoined'
+        else:
+            cfg = ln['state'] if net.line_active(ln) or ln['state'] != 'active' else 'inactive'
+        lines.append({'imps': [ln['a'], ln['b']], 'mi': [ln['ka'], ln['kb']], 'ports': ports,
+                      'config': cfg, 'border': ln['border'], 'segment': ln['foreign'] or
+                      (a.foreign or b.foreign if ln['border'] else None),
+                      'machines': [a.machine, b.machine],
+                      'far': list(ln['far']) if ln['far'] else None,
                       'local': ln['local'], 'note': ln['cfg'].get('note')})
+    machines = [{'name': m.name, 'control': m.control, 'ssh': m.ssh if not m.control else None,
+                 'address': m.address, 'portoffset': m.offset, 'here': m is net.here,
+                 'runtime': m.runtime or net.run if not m.control else net.run,
+                 'nodes': [n.id for n in net.imps + net.hosts if n.machine == m.name and n.cfgstate != 'offline']}
+                for m in net.machines.values()]
+    segments = [{'name': s['name'], 'file': s['file'], 'segment': s['data'].get('segment'),
+                 'exported': s['data'].get('exported'), 'contact': s['data'].get('contact'),
+                 'imps': [e['number'] for e in s['data'].get('imps', [])],
+                 'hosts': [e['name'].upper() for e in s['data'].get('hosts', [])]}
+                for s in net.segments.values()]
     return {'name': net.name, 'description': net.d.get('description'), 'portoffset': net.offset,
-            'runtime': net.run, 'files': net.files, 'imps': imps, 'hosts': hosts, 'lines': lines}
+            'runtime': net.run, 'files': net.files, 'machines': machines, 'here': net.here.name,
+            'control': net.control.name, 'segments': segments,
+            'imps': imps, 'hosts': hosts, 'lines': lines}
 
 
 # ---------------------------------------------------------------------------
@@ -922,15 +1272,35 @@ def node_status(net, n):
 
 
 def network_status(net, nodes=None):
+    """The state of NODES (default all) and of every line.  Nodes of this
+    machine are judged here; those of another machine by its agent (one ssh
+    call per machine, in parallel); foreign nodes from what our IMPs see of
+    them."""
     nodes = nodes or (net.imps + net.hosts)
     st = {}
+    machines = {}
     threads = []
     def one(n):
         st[n.id] = node_status(net, n)
+        st[n.id]['machine'] = n.machine
+    remote = {}
     for n in nodes:
-        t = threading.Thread(target=one, args=(n,))
+        if n.foreign:
+            continue
+        if n.here or not n.active:
+            threads.append(threading.Thread(target=one, args=(n,)))
+        else:
+            remote.setdefault(n.machine, []).append(n)
+    def far(m, ns):
+        import arparemote
+        t0 = time.time()
+        res, err = arparemote.remote_status(net, m, ns)
+        st.update(res)
+        machines[m] = {'reachable': err is None, 'error': err, 'took': round(time.time() - t0, 1)}
+    for m, ns in remote.items():
+        threads.append(threading.Thread(target=far, args=(m, ns)))
+    for t in threads:
         t.start()
-        threads.append(t)
     for t in threads:
         t.join()
     lines = []
@@ -938,30 +1308,90 @@ def network_status(net, nodes=None):
         a, b = net.impnum[ln['a']], net.impnum[ln['b']]
         e = {'imps': [ln['a'], ln['b']], 'state': ln['state'] if ln['state'] != 'active' else 'down',
              'evidence': []}
-        if net.line_active(ln):
+        if ln['border']:
+            e['segment'] = a.foreign or b.foreign
+        if ln['foreign']:
+            e.update({'state': 'foreign', 'segment': ln['foreign'],
+                      'evidence': ['a line of segment %s: not seen from here' % ln['foreign']]})
+        elif net.line_active(ln):
             ends = []
             for imp, k in ((a, ln['ka']), (b, ln['kb'])):
+                if imp.foreign:
+                    continue
                 s = st.get(imp.id, {})
                 li = (s.get('lines') or {}).get(k)
                 ends.append(li)
                 if li is not None:
                     e['evidence'].append('IMP %d mi%d: %s' % (imp.number, k, li))
             got = [x for x in ends if x is not None]
-            if len(got) == 2 and all(x.startswith('receiving') for x in got):
+            recv = [x for x in got if x.startswith('receiving')]
+            if ln['border']:
+                # only our end can be seen: it receives, or it does not
+                if recv:
+                    e['state'] = 'up'
+                    e['evidence'].append('our end receives from segment %s' % e['segment'])
+                elif any(st.get(i.id, {}).get('state') == 'unreachable' for i in (a, b) if not i.foreign):
+                    e['state'] = 'unreachable'
+                else:
+                    e['state'] = 'down'
+            elif len(got) == 2 and len(recv) == 2:
                 e['state'] = 'up'
-            elif any(x and x.startswith('receiving') for x in got):
+            elif recv:
                 e['state'] = 'half'
+            elif any(st.get(i.id, {}).get('state') == 'unreachable' for i in (a, b)):
+                e['state'] = 'unreachable'
             elif any(st.get(i.id, {}).get('state') == 'up' for i in (a, b)):
                 e['state'] = 'down'
+        elif ln['border'] and ln['state'] == 'active' and ln['far'] is None:
+            e['state'] = 'unjoined'
+            e['evidence'].append('segment %s has not declared its end of this line' % e['segment'])
         elif ln['state'] == 'active':
             e['state'] = 'inactive'
         lines.append(e)
+    # foreign nodes: what our IMPs see of them
+    want = {n.id for n in nodes}
+    for n in net.imps + net.hosts:
+        if not n.foreign or n.id not in want:
+            continue
+        st[n.id] = foreign_status(net, n, lines)
     return {'network': net.name, 'time': datetime.datetime.now().isoformat(timespec='seconds'),
-            'portoffset': net.offset, 'runtime': net.run,
-            'tmux': os.path.join(net.run, 'tmux.sock'),
+            'portoffset': net.offset, 'runtime': net.run, 'machine': net.here.name,
+            'tmux': os.path.join(net.run, 'tmux.sock'), 'machines': machines,
             'imps': [st[i.id] for i in net.imps if i.id in st],
             'hosts': [st[h.id] for h in net.hosts if h.id in st],
             'lines': lines}
+
+
+def foreign_status(net, n, lines):
+    """A foreign node: 'seen' when one of our IMPs receives on its line to
+    the node's IMP, 'silent' when our IMP runs and hears nothing, else
+    'unknown'.  A host is judged by its IMP: whether the host itself
+    answers is not looked at (doc/design.md)."""
+    imp = n.number if n.kind == 'imp' else n.imp
+    r = {'id': n.id, 'name': n.name, 'kind': n.kind, 'config': 'foreign', 'segment': n.foreign,
+         'state': 'unknown', 'net': None, 'pid': None, 'since': None, 'machine': None, 'evidence': []}
+    if n.kind == 'host':
+        r['address'] = {'imp': n.imp, 'host': n.index, 'number': n.number, 'octal': n.octal}
+    seg = net.segments.get(n.foreign)
+    r['evidence'].append('segment %s%s' % (n.foreign, ' (%s)' % os.path.basename(seg['file']) if seg else
+                                           ': not imported'))
+    for ln, e in zip(net.lines, lines):
+        if not ln['border'] or imp not in (ln['a'], ln['b']):
+            continue
+        ours = ln['b'] if ln['a'] == imp else ln['a']
+        if e['state'] == 'up':
+            r['state'] = 'seen'
+            r['evidence'].append('IMP %d receives on its line from IMP %d' % (ours, imp))
+        elif e['state'] == 'down' and r['state'] != 'seen':
+            r['state'] = 'silent'
+            r['evidence'].append('IMP %d hears nothing on its line from IMP %d' % (ours, imp))
+        elif r['state'] == 'unknown':
+            r['evidence'].append('line %d-%d %s' % (ln['a'], ln['b'], e['state']))
+    if r['state'] == 'unknown' and len(r['evidence']) == 1:
+        r['evidence'].append('no line of ours to IMP %d' % imp)
+    if n.kind == 'host':
+        r['evidence'].append('the host itself is not probed')
+    return r
 
 
 # ---------------------------------------------------------------------------
@@ -1228,3 +1658,100 @@ def cmd_follow(path, base):
         return b
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     stamp_stream(read, base)
+
+
+# ---------------------------------------------------------------------------
+# arpa probe: UDP datagrams both ways on the ports of the links that cross
+# between two machines.
+
+def udp_probe(peer, spec, secs):
+    """Bind each LOCAL port of SPEC ("local:remote,..."), send a datagram to
+    PEER:remote every 0.3 s for SECS seconds and count what arrives."""
+    import select as _select
+    socks, out = {}, {}
+    for pr in spec.split(','):
+        lp, rp = (int(x) for x in pr.split(':'))
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.bind(('0.0.0.0', lp))
+        except OSError as e:
+            out[str(lp)] = {'error': 'port %d: %s' % (lp, e.strerror)}
+            s.close()
+            continue
+        s.setblocking(False)
+        socks[s] = (lp, rp)
+        out[str(lp)] = {'received': 0, 'from': []}
+    end = time.time() + secs
+    nxt = 0
+    while time.time() < end:
+        if time.time() >= nxt:
+            for s, (lp, rp) in socks.items():
+                try:
+                    s.sendto(b'arpa-probe %s %d' % (socket.gethostname().encode(), lp), (peer, rp))
+                except OSError:
+                    pass
+            nxt = time.time() + 0.3
+        r, _, _ = _select.select(list(socks), [], [], 0.1)
+        for s in r:
+            try:
+                b, a = s.recvfrom(2048)
+            except OSError:
+                continue
+            if b.startswith(b'arpa-probe'):
+                e = out[str(socks[s][0])]
+                e['received'] += 1
+                if '%s:%d' % a not in e['from']:
+                    e['from'].append('%s:%d' % a)
+    for s in socks:
+        s.close()
+    out['clock'] = time.time()
+    return out
+
+
+# ---------------------------------------------------------------------------
+# arpa export: this segment, as another segment imports it ("foreign").
+
+def export(net, contact=None):
+    """What a peer needs to know of this segment: its IMPs and hosts (the
+    host-table facts), its own lines (for their map), the far ends of the
+    lines that join it to other segments (address and UDP port of our end:
+    the peer's IMP sends there), and the UDP ports it binds per address (so
+    that the peer can detect a clash).  Nothing about how to administer it."""
+    ours = lambda n: not n.foreign and n.cfgstate in ('active', 'planned')
+    imps = [{'number': i.number, 'name': i.name, 'site': i.get('site'), 'state': i.cfgstate}
+            for i in net.imps if ours(i)]
+    hosts = []
+    for h in net.hosts:
+        if not ours(h) or not h.get('table', True):
+            continue
+        e = {'name': h.name, 'imp': h.imp, 'host': h.index, 'state': h.cfgstate}
+        for k in ('nicknames', 'type', 'os', 'hardware'):
+            if h.get(k):
+                e[k] = h.get(k)
+        for k in ('server', 'user', 'new'):
+            e[k] = h.get(k, True)
+        hosts.append(e)
+    lines, border = [], []
+    for ln in net.lines:
+        if ln['foreign']:
+            continue
+        a, b = net.impnum[ln['a']], net.impnum[ln['b']]
+        if not ln['border']:
+            if ours(a) and ours(b):
+                lines.append({'imps': [a.number, b.number], 'state': ln['state']})
+            continue
+        o, k = (b, ln['kb']) if a.foreign else (a, ln['ka'])
+        f = a if a.foreign else b
+        if ln['state'] != 'active' or not o.active:
+            continue
+        if not o.mach.address:
+            die('machine %s has no "address": a peer could not reach IMP %d' % (o.mach, o.number))
+        border.append({'imps': [o.number, f.number], 'address': o.mach.address,
+                       'port': net.port('modem', o.number, k, o.mach), 'mi': k})
+    udp = {}
+    for m, ports in net.udp_ports().items():
+        a = net.machines[m].address or '127.0.0.1'
+        udp.setdefault(a, []).extend(sorted(set(ports)))
+    return {'format': SEGMENT_FORMAT, 'segment': net.name, 'description': net.d.get('description'),
+            'contact': contact, 'exported': datetime.datetime.now().isoformat(timespec='seconds'),
+            'imps': imps, 'hosts': hosts, 'lines': lines, 'border': border, 'udp': udp}

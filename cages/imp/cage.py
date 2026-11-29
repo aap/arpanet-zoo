@@ -23,6 +23,9 @@ class Cage(CageBase):
     def h316(self):
         return os.path.join(self.net.ext, 'open-simh', 'BIN', 'h316')
 
+    def deploy_files(self):
+        return [self.h316(), self.code_dir()]
+
     def installed(self, node):
         return os.access(self.h316(), os.X_OK) and os.path.exists(os.path.join(self.code_dir(), 'impcode.simh'))
 

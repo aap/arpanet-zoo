@@ -110,7 +110,7 @@ class Pty(Session):
 class Tcp(Session):
     def __init__(self, port, log):
         super().__init__(log)
-        self.s = socket.create_connection(('127.0.0.1', port), timeout=10)
+        self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
 
     def _read(self, t):
         r, _, _ = select.select([self.s], [], [], t)

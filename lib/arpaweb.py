@@ -41,6 +41,7 @@ import time
 import urllib.parse
 
 import arpazoo as Z
+import arparemote as RM
 
 WEB = os.path.join(Z.REPO, 'web')
 STATIC = {'/': ('index.html', 'text/html; charset=utf-8'),
@@ -61,6 +62,17 @@ class Conflict(Exception):
 
 class BadRequest(Exception):
     pass
+
+
+class Forbidden(Exception):
+    """An admin action on a foreign node (somebody else's segment)."""
+    pass
+
+
+def no_admin(n, what):
+    if n.foreign:
+        raise Forbidden('%s belongs to segment %s: no %s here (it is somebody else\'s to run; '
+                        'what can be seen of it is in its status)' % (n.name, n.foreign, what))
 
 
 def lookup(net, name):
@@ -105,6 +117,10 @@ class NetHolder:
         self.version = 0
         self.get()
 
+    @staticmethod
+    def watched(net):
+        return list(net.files) + [sg['file'] for sg in net.segments.values()]
+
     def _stamp(self, files):
         out = []
         for f in files:
@@ -116,12 +132,12 @@ class NetHolder:
 
     def get(self):
         with self.lock:
-            files = self.net.files if self.net else Z.default_files()
+            files = self.watched(self.net) if self.net else Z.default_files()
             st = self._stamp(files)
             if self.net is None or st != self.stamp:
                 try:
                     net = Z.Net()
-                    self.net, self.stamp, self.error = net, self._stamp(net.files), None
+                    self.net, self.stamp, self.error = net, self._stamp(self.watched(net)), None
                     self.version += 1
                 except SystemExit:
                     # Z.die printed why on stderr; keep the last good one
@@ -314,9 +330,10 @@ class Term:
         self.queue = collections.deque()
         self.qlock = threading.Lock()
         self.sending = False
+        self.machine = None            # a console on another machine: through its agent
 
     def json(self, alive=None):
-        return {'id': self.id, 'kind': self.kind, 'node': self.node, 'window': self.window,
+        return {'id': self.id, 'kind': self.kind, 'node': self.node, 'window': self.window, 'machine': self.machine,
                 'title': self.title, 'closable': self.closable, 'route': self.route,
                 'simh': bool(self.simh and self.wru), 'wru': '%03o' % self.wru[0] if self.wru else None,
                 'created': iso(self.created), 'ended': iso(self.ended) if self.ended else None,
@@ -330,6 +347,7 @@ class Terminals:
         self.sessions = {}             # id -> Term (web sessions only)
         self.consoles = {}             # id -> Term (consoles, made on demand)
         self.n = 0
+        self.poller = None             # set by App: remote consoles exist when their node runs
         threading.Thread(target=self._reaper, daemon=True, name='reaper').start()
 
     @property
@@ -353,6 +371,7 @@ class Terminals:
                          wru=getattr(c, 'wru', b'\034') if c else b'\034',
                          simh=getattr(c, 'simulator', True) if c else False)
                 self.consoles[tid] = t
+            t.machine = None if node.here else node.machine
             return t
 
     def find(self, tid):
@@ -365,13 +384,28 @@ class Terminals:
             raise NoSuchNode(tid)
         return t
 
+    def remote_running(self, n):
+        """A remote node's window is there: its machine's agent saw its
+        process at the last status."""
+        st = self.poller.status if self.poller else None
+        if not st:
+            return False
+        for x in st['imps'] + st['hosts']:
+            if x['id'] == n.id:
+                return bool(x.get('pid'))
+        return False
+
     def list(self):
         w = self.windows()
         net = self.holder.get()
         out = []
         for n in net.imps + net.hosts:
-            if n.id in w:
+            if n.foreign:
+                continue
+            if n.here and n.id in w:
                 out.append(self.console(n).json(alive=not w[n.id][1]))
+            elif not n.here and n.active and self.remote_running(n):
+                out.append(self.console(n).json(alive=True))
         with self.lock:
             for t in self.sessions.values():
                 out.append(t.json())
@@ -391,7 +425,7 @@ class Terminals:
             port = c.tty(node) if c else None
             if not port:
                 raise BadRequest('%s has no terminal lines' % node.name)
-            argv = ['telnet', '127.0.0.1', str(int(port))]
+            argv = ['telnet', net.addr(net.here, node.machine), str(int(port))]
             title = '%s terminal line (port %d)' % (node.name, port)
             route = None
         else:
@@ -451,25 +485,27 @@ class Terminals:
 
     # -- screens and keys
     def capture(self, t):
-        tm = self.tmux
-        target = tm.target(t.window)
-        info = tm.cmd('display-message', '-p', '-t', target,
-                      '#{cursor_x} #{cursor_y} #{pane_width} #{pane_height} #{pane_dead} #{cursor_flag}')
-        if info.returncode:
-            return None
-        w = (info.stdout.split() + ['0'] * 6)[:6]
-        cap = tm.cmd('capture-pane', '-p', '-e', '-t', target)
-        if cap.returncode:
-            return None
-        lines = cap.stdout.split('\n')
-        if lines and lines[-1] == '':
-            lines.pop()
-        h = int(w[3] or 0)
-        lines = (lines + [''] * h)[:h] if h else lines
-        return {'lines': lines, 'cursor': [int(w[0]), int(w[1])], 'width': int(w[2]),
-                'height': h, 'dead': w[4] == '1', 'cursor_visible': w[5] == '1'}
+        return self.tmux.screen(t.window)
+
+    def remote(self, t):
+        net = self.holder.get()
+        return RM.Remote(net, t.machine)
+
+    def remote_screen(self, t, known, wait):
+        try:
+            s = self.remote(t).json(['_screen', t.window, known or '-', '%.1f' % min(max(wait, 0), 15)],
+                                    timeout=30)
+        except RM.Unreachable as e:
+            s = {'lines': ['[arpa web: %s]' % e], 'cursor': [0, 0], 'width': 80, 'height': 1, 'missing': True,
+                 'rhash': 'unreachable'}
+        s['ended'] = False
+        s['hash'] = s.pop('rhash', None)
+        s['term'] = t.json()
+        return s
 
     def screen(self, t, known=None, wait=0):
+        if t.machine:
+            return self.remote_screen(t, known, wait)
         end = time.time() + min(max(wait, 0), 20)
         while True:
             if t.ended is not None:
@@ -508,6 +544,19 @@ class Terminals:
     def _sender(self, t):
         tm = self.tmux
         delay = KEY_DELAY if t.kind == 'console' else 0.005
+        if t.machine:
+            # everything queued so far in one call; the agent types it with the delay
+            while True:
+                with t.qlock:
+                    if not t.queue:
+                        t.sending = False
+                        return
+                    data = bytes(t.queue)
+                    t.queue.clear()
+                try:
+                    self.remote(t).json(['_keys', t.window, data.hex(), str(delay)], timeout=30 + len(data) * delay)
+                except RM.Unreachable as e:
+                    print('arpa web: keys to %s: %s' % (t.title, e), file=sys.stderr)
         while True:
             with t.qlock:
                 if not t.queue:
@@ -520,6 +569,9 @@ class Terminals:
     def simh_break(self, t):
         if not t.wru or not t.simh:
             raise BadRequest('%s is not a simulator console' % t.title)
+        if t.machine:
+            self.remote(t).json(['_keys', t.window, t.wru.hex(), '0'], timeout=30)
+            return
         self.tmux.send(t.window, t.wru)
 
 
@@ -610,6 +662,32 @@ class LogTail(threading.Thread):
                 self.cond.wait(max(0.05, end - time.time()))
 
 
+class RemoteLogs(threading.Thread):
+    """Every few seconds, the logs (and IMP status files) of the nodes on
+    other machines into their mirror directories here, for LogTail and the
+    IMP panel; a machine the last status found unreachable is skipped."""
+
+    def __init__(self, holder, poller, interval=3):
+        super().__init__(daemon=True, name='remote-logs')
+        self.holder, self.poller, self.interval = holder, poller, interval
+
+    def run(self):
+        while True:
+            try:
+                net = self.holder.get()
+                far = {}
+                for n in net.imps + net.hosts:
+                    if n.active and not n.here:
+                        far.setdefault(n.machine, []).append(n)
+                ms = (self.poller.status or {}).get('machines', {})
+                for m, ns in far.items():
+                    if ms.get(m, {}).get('reachable', True):
+                        RM.Remote(net, m).sync_logs(ns, timeout=10)
+            except Exception as e:
+                print('arpa web: remote logs: %r' % e, file=sys.stderr)
+            time.sleep(self.interval)
+
+
 # ---------------------------------------------------------------------------
 # The IMPs' interfaces, from their status files (patches/h316-status.patch).
 
@@ -654,12 +732,22 @@ class ImpView:
 
     def get(self, imp):
         net = self.holder.get()
-        pid = Z.Proc(imp).alive()
+        if imp.foreign:
+            pid = None
+        elif imp.here:
+            pid = Z.Proc(imp).alive()
+        else:
+            pid = None
+            st = self.poller.status if getattr(self, 'poller', None) else None
+            for x in (st or {}).get('imps', []):
+                if x['id'] == imp.id:
+                    pid = x.get('pid')
         d, mtime, t = self.read(imp)
         age = time.time() - mtime if mtime else None
         fresh = bool(pid) and age is not None and age < 20
         r = {'imp': imp.number, 'id': imp.id, 'name': imp.name, 'site': imp.get('site'),
-             'config': imp.cfgstate, 'running': bool(pid), 'pid': pid,
+             'config': imp.cfgstate, 'running': bool(pid), 'pid': pid, 'machine': imp.machine,
+             'segment': imp.foreign,
              'ready': fresh,
              'status_file': os.path.join(imp.dir, 'status'),
              'status_age': round(age, 1) if age is not None else None,
@@ -720,6 +808,9 @@ class App:
         self.terms = Terminals(self.holder)
         self.log = LogTail(self.holder)
         self.imps = ImpView(self.holder)
+        self.imps.poller = self.poller
+        self.terms.poller = self.poller
+        self.sync = RemoteLogs(self.holder, self.poller)
         self.client_errors = collections.deque(maxlen=200)
         self.started = time.time()
         self.loopback = is_loopback(bind)
@@ -739,9 +830,11 @@ class App:
             h['tty'] = c.tty(n) if c else None
             h['simh'] = bool(c is not None and getattr(c, 'simulator', True))
             h['wru'] = '%03o' % c.wru[0] if c else None
-            h['telnet'] = bool(linux and n.active and n.id != linux.id and h.get('server', True))
+            h['telnet'] = bool(linux and (n.active or n.foreign) and n.id != linux.id and h.get('server', True))
+            h['admin'] = not n.foreign
         for i in r['imps']:
             i['wru'] = '005'
+            i['admin'] = not i.get('segment')
         r['linux'] = linux.id if linux else None
         r['version'] = self.holder.version
         r['warnings'] = net.warnings()
@@ -760,6 +853,7 @@ class App:
                 'net_error': self.holder.error, 'topology_version': self.holder.version,
                 'busy': self.jobs.busy_map(), 'jobs': self.jobs.list()[:12],
                 'terminals': self.terms.list(), 'log_seq': self.log.seq,
+                'machines': (st or {}).get('machines', {}),
                 'server': {'started': iso(self.started), 'bind': self.bind, 'port': self.port,
                            'time': iso(time.time())}}
 
@@ -769,13 +863,14 @@ class App:
         n = lookup(net, name)
         if action not in ('up', 'down'):
             raise BadRequest('no action %r (up, down)' % action)
+        no_admin(n, 'boot' if action == 'up' else 'halt')
         if action == 'up' and not n.active:
             raise BadRequest('%s is %s in the description: an overlay can make it active' % (n.name, n.cfgstate))
         if action == 'up':
             c = cage_of(net, n)
-            if c is None or not c.installed(n):
+            if n.here and (c is None or not c.installed(n)):
                 raise BadRequest('%s is not installed: arpa install %s' % (n.name, n.id))
-            if Z.Proc(n).alive():
+            if (n.here and Z.Proc(n).alive()) or (not n.here and self.terms.remote_running(n)):
                 raise Conflict('%s is already running' % n.name)
         title = '%s %s' % ('boot' if action == 'up' else 'halt', n.name)
         return self.jobs.start(action, [n.id], [action, n.id], title)
@@ -794,20 +889,25 @@ class App:
         net = self.net
         n = lookup(net, name)
         if kind == 'console':
-            if n.id not in self.terms.windows():
+            no_admin(n, 'console')
+            if n.here and n.id not in self.terms.windows() or not n.here and not self.terms.remote_running(n):
                 raise BadRequest('%s has no console window: it is not running (boot it)' % n.name)
             return self.terms.console(n)
         if kind in ('telnet', 'ftp'):
             lx = self.linux()
             if lx is None:
                 raise BadRequest('no Linux NCP host in the network')
+            if not lx.here:
+                raise BadRequest('%s runs on %s: TELNET and FTP from the page need it on this machine '
+                                 '(arpa telnet NODE works)' % (lx.name, lx.machine))
             if not Z.Proc(lx).alive():
                 raise BadRequest('%s is not up: boot it first' % lx.name)
             if n.kind != 'host' or n.id == lx.id:
                 raise BadRequest('%s from %s: no' % (kind.upper(), lx.name))
             return self.terms.open_session(kind, n, lx)
         if kind == 'tty':
-            if n.kind != 'host' or not Z.Proc(n).alive():
+            no_admin(n, 'terminal line')
+            if n.kind != 'host' or not (Z.Proc(n).alive() if n.here else self.terms.remote_running(n)):
                 raise BadRequest('%s is not running' % n.name)
             return self.terms.open_session('tty', n)
         raise BadRequest('no terminal kind %r (console, tty, telnet, ftp)' % kind)
@@ -967,6 +1067,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.error(404, 'no node or terminal %r' % str(e))
         except Conflict as e:
             self.error(409, str(e))
+        except Forbidden as e:
+            self.error(403, str(e))
         except BadRequest as e:
             self.error(400, str(e))
         except (BrokenPipeError, ConnectionResetError):
@@ -1120,6 +1222,8 @@ def serve(port, bind='127.0.0.1', quiet=False):
     app.port = port = httpd.server_address[1]
     app.poller.start()
     app.log.start()
+    if len(app.net.machines) > 1:
+        app.sync.start()
     host = bind if bind not in ('0.0.0.0', '::', '') else '127.0.0.1'
     if ':' in host:
         host = '[%s]' % host

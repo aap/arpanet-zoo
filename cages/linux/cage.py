@@ -25,6 +25,9 @@ class Cage(CageBase):
             ok = ok and r.returncode == 0
         return ok and self.installed(None)
 
+    def deploy_files(self):
+        return [os.path.join(self.tree(), p) for p in ('src/ncpd', 'apps/ncp-telnet', 'apps/ncp-ftp', 'apps/ncp-mailsrv')]
+
     def installed(self, node):
         return all(os.access(os.path.join(self.tree(), p), os.X_OK)
                    for p in ('src/ncpd', 'apps/ncp-telnet', 'apps/ncp-ftp', 'apps/ncp-mailsrv'))

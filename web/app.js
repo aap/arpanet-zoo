@@ -92,8 +92,19 @@ function consoleOf(id) {
 
 const WORDS = {
   up: 'UP', starting: 'BOOTING', halted: 'HALTED', down: 'DOWN', planned: 'PLANNED',
-  offline: 'OFFLINE', unknown: 'UNKNOWN', stopping: 'HALTING',
+  offline: 'OFFLINE', unknown: 'UNKNOWN', stopping: 'HALTING', unreachable: 'UNREACHABLE',
+  foreign: 'FOREIGN', seen: 'SEEN', silent: 'SILENT',
 };
+// on the map: our active nodes and the foreign ones (somebody else's segment)
+const onMap = (n) => n.config === 'active' || n.config === 'foreign';
+const lineOn = (l) => l.config === 'active' || l.config === 'foreign';
+const multi = () => !!(S.topo && (S.topo.machines.length > 1 || S.topo.segments.length));
+// where a node is: its machine, or [segment] for a foreign one
+function whereOf(n) {
+  if (!n) return '';
+  if (n.segment) return '[' + n.segment + ']';
+  return multi() && n.config === 'active' ? n.machine || '' : '';
+}
 // what a node is, as colour class and word
 function view(id) {
   const t = topoNode(id);
@@ -110,6 +121,11 @@ function view(id) {
   if (state === 'up' && s && s.kind === 'host' && s.net === 'off') { cls = 'warn'; word = 'UP, NET OFF'; }
   if (state === 'down' && s && s.installed === false) word = 'NOT INSTALLED';
   if (!s && !(t && t.config !== 'active')) cls = 'unknown';
+  if (t && t.config === 'foreign') {
+    // only what our IMPs see of it
+    cls = state === 'seen' ? 'seen' : state === 'silent' ? 'down' : 'foreign';
+    word = s ? (state === 'unknown' ? 'FOREIGN' : WORDS[state] || state.toUpperCase()) : 'FOREIGN';
+  }
   return { state, cls, word, s, t, busy: b };
 }
 
@@ -118,7 +134,7 @@ function shortOs(h) {
   return (h.os || h.type || '').replace(/\s*\(.*$/, '');
 }
 function shortMachine(h) {
-  return (h.machine || '').replace(/\s*\(.*$/, '').split(',')[0];
+  return (h.hardware || '').replace(/\s*\(.*$/, '').split(',')[0];
 }
 function fit(s, n) {
   s = String(s || '');
@@ -148,7 +164,7 @@ function impOrder(active, lines) {
   const adj = {};
   active.forEach((i) => { adj[i.number] = []; });
   lines.forEach((l) => {
-    if (l.config === 'active' && adj[l.imps[0]] && adj[l.imps[1]]) {
+    if (lineOn(l) && adj[l.imps[0]] && adj[l.imps[1]]) {
       adj[l.imps[0]].push(l.imps[1]);
       adj[l.imps[1]].push(l.imps[0]);
     }
@@ -186,7 +202,7 @@ function impPath(a, b) {
   while (q.length) {
     const n = q.shift();
     for (const l of S.topo.lines) {
-      if (l.config !== 'active') continue;
+      if (!lineOn(l)) continue;
       let m = null;
       if (l.imps[0] === n) m = l.imps[1];
       else if (l.imps[1] === n) m = l.imps[0];
@@ -231,12 +247,12 @@ function drawGraph() {
   const T = S.topo;
   const Wpanel = Math.max(600, wrap.clientWidth);
   const Hpanel = Math.max(200, wrap.clientHeight - (emp.hidden ? 0 : emp.offsetHeight + 8));
-  const active = T.imps.filter((i) => i.config === 'active');
+  const active = T.imps.filter(onMap);
   const order = impOrder(active, T.lines);
   const impBy = {};
   T.imps.forEach((i) => { impBy[i.number] = i; });
   const hostsOf = (n) => T.hosts.filter((h) => h.address.imp === n && h.config !== 'offline')
-    .sort((a, b) => ((a.config !== 'active') - (b.config !== 'active')) || (a.address.host - b.address.host));
+    .sort((a, b) => ((!onMap(a)) - (!onMap(b))) || (a.address.host - b.address.host));
   const cols = order.map((n) => {
     const hs = hostsOf(n);
     const k = Math.ceil(hs.length / 2);
@@ -320,7 +336,8 @@ function drawGraph() {
     const cx = Math.round(h._x + BW / 2);
     const xi = ximp[h.address.imp];
     let cls = 'wire';
-    if (h.config !== 'active') cls += ' planned';
+    if (h.config === 'foreign') cls += ' foreign';
+    else if (h.config !== 'active') cls += ' planned';
     else if (v.s && v.s.imp_sees_ready) cls += ' ready';
     if (routeHosts.has(h.id)) cls += ' route';
     const d = above
@@ -346,7 +363,8 @@ function drawGraph() {
   const lineWord = (l) => {
     const s = lineStatus(l.imps[0], l.imps[1]);
     const st = s ? s.state : (l.config === 'active' ? 'unknown' : l.config);
-    return { st, word: ({ up: 'UP', half: 'HALF', down: 'DOWN', planned: 'PLANNED', inactive: 'INACTIVE' })[st] || '…' };
+    return { st, word: ({ up: 'UP', half: 'HALF', down: 'DOWN', planned: 'PLANNED', inactive: 'INACTIVE',
+      unreachable: 'UNREACHABLE', unjoined: 'NOT JOINED', foreign: 'THEIRS' })[st] || '…' };
   };
   busEdges.forEach((l) => {
     const [a, b] = l.imps;
@@ -357,14 +375,19 @@ function drawGraph() {
     wires.push(`<path class="ln l-${lw.st}${rt ? ' route' : ''}" d="M${x1 + 9} ${yBus} H${x2 - 9}"/>`);
     const mid = (x1 + x2) / 2;
     const room = Math.floor((x2 - x1 - 30) / CW[11]);
-    let text = 'modem line ' + lw.word;
+    const ia = impBy[a]; const ib = impBy[b];
+    const across = l.border ? ' (to ' + (ia.segment || ib.segment) + ')'
+      : (multi() && l.machines && l.machines[0] !== l.machines[1] ? ' (LAN)' : '');
+    let text = 'modem line ' + lw.word + across;
     if (rt) text = routeLabels[ekey(l)] + ' · ' + lw.word;
     if (text.length > room) text = rt ? fit(routeLabels[ekey(l)], room) : fit(lw.word, room);
     const tw = text.length * CW[11];
     labels.push(`<rect class="lbl-bg" x="${mid - tw / 2 - 4}" y="${yBus - 20}" width="${tw + 8}" height="14"/>`);
     labels.push(`<text class="stw ${rt ? 'f-accent' : 'f-' + (lw.st === 'half' ? 'warn' : lw.st === 'inactive' ? 'planned' : lw.st)}" x="${mid}" y="${yBus - 9}" text-anchor="middle">${esc(text)}</text>`);
-    labels.push(`<text class="small" x="${x1 + 17}" y="${yBus + 13}">mi${l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 0 : 1]}</text>`);
-    labels.push(`<text class="small" x="${x2 - 17}" y="${yBus + 13}" text-anchor="end">mi${l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 1 : 0]}</text>`);
+    const mL = l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 0 : 1];
+    const mR = l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 1 : 0];
+    if (mL !== null) labels.push(`<text class="small" x="${x1 + 17}" y="${yBus + 13}">mi${mL}</text>`);
+    if (mR !== null) labels.push(`<text class="small" x="${x2 - 17}" y="${yBus + 13}" text-anchor="end">mi${mR}</text>`);
   });
   lanes.forEach((l, i) => {
     const [a, b] = l.imps;
@@ -385,9 +408,11 @@ function drawGraph() {
   const hostBox = (h, w, h4) => {
     const v = view(h.id);
     const sel = S.sel === h.id;
-    const planned = h.config !== 'active';
+    const foreign = h.config === 'foreign';
+    const planned = h.config !== 'active' && !foreign;
     let bcls = 'box';
-    if (planned) bcls += ' ' + h.config;
+    if (foreign) bcls += ' foreign';
+    else if (planned) bcls += ' ' + h.config;
     else if (!v.s || !v.s.pid) bcls += ' down';
     if (v.busy && (v.busy.action === 'up' || v.busy.action === 'down')) bcls += ' busy';
     if (sel) bcls += ' sel';
@@ -403,7 +428,8 @@ function drawGraph() {
     if (addr.length > nchar) addr = `host ${h.address.number} = ${h.address.octal}₈`;
     p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 38}">${esc(addr)}</text>`);
     if (h4 > 50) {
-      p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 53}">${esc(fit(shortMachine(h) || '—', nchar))}</text>`);
+      const wh = foreign ? `segment ${h.segment} · not ours` : whereOf(h) ? `on ${whereOf(h)} · ${shortMachine(h) || '—'}` : shortMachine(h) || '—';
+      p.push(`<text class="det${planned ? ' dim' : ''}${foreign ? ' f-foreign' : ''}" x="${tx}" y="${h._y + 53}">${esc(fit(wh, nchar))}</text>`);
       p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 68}">${esc(fit(shortOs(h), nchar))}</text>`);
     }
     if (v.s && v.s.net && v.state === 'up' && v.cls !== 'warn') {
@@ -424,10 +450,14 @@ function drawGraph() {
     const p = [`<g class="g-node" data-id="${esc(imp.id)}"><title>${esc(imp.name)}: ${esc(v.word)}${v.s ? ' — ' + esc(v.s.evidence.join('; ')) : ''}</title>`];
     p.push(`<rect x="${cx - 16}" y="${cy - 16}" width="32" height="32" fill="transparent"/>`);
     if (sel) p.push(`<rect class="imp-sel" x="${cx - 13}" y="${cy - 13}" width="26" height="26"/>`);
-    p.push(`<rect class="imp-sq s-${v.cls === 'warn' ? 'up' : v.cls}" x="${cx - 9}" y="${cy - 9}" width="18" height="18"/>`);
-    const label = `IMP ${imp.number}${imp.site ? ' (' + imp.site + ')' : ''}`;
-    if (labelRight) {
-      p.push(`<text class="name${sel ? ' sel' : ''}${imp.config !== 'active' ? ' dim' : ''}" x="${cx + 14}" y="${cy + 26}" font-size="13">${esc(label)}</text>`);
+    p.push(`<rect class="imp-sq s-${v.cls === 'warn' ? 'up' : v.cls}${imp.segment ? ' foreign' : ''}" x="${cx - 9}" y="${cy - 9}" width="18" height="18"/>`);
+    const label = `IMP ${imp.number}${imp.site ? ' (' + imp.site + ')' : ''}${whereOf(imp) ? ' · ' + whereOf(imp) : ''}`;
+    if (labelRight && cx + 14 + label.length * CW[13] > svgW - 4) {
+      // the last IMP on the right: its label to the left of it
+      p.push(`<text class="name${sel ? ' sel' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx - 14}" y="${cy + 26}" font-size="13" text-anchor="end">${esc(label)}</text>`);
+      p.push(`<text class="stw f-${v.cls}" x="${cx - 14}" y="${cy + 42}" text-anchor="end">${esc(v.word)}</text>`);
+    } else if (labelRight) {
+      p.push(`<text class="name${sel ? ' sel' : ''}${!onMap(imp) ? ' dim' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx + 14}" y="${cy + 26}" font-size="13">${esc(label)}</text>`);
       p.push(`<text class="stw f-${v.cls}" x="${cx + 14}" y="${cy + 42}">${esc(v.word)}</text>`);
     } else {
       p.push(`<text class="det${sel ? ' f-accent' : ''}" x="${cx}" y="${cy + 26}" text-anchor="middle">${esc(label)}</text>`);
@@ -438,6 +468,7 @@ function drawGraph() {
   };
 
   const nodes = [];
+  const svgW = W;
   cols.forEach((c) => {
     c.above.concat(c.below).forEach((h) => nodes.push(hostBox(h, BW, BH)));
     nodes.push(impMark(c.imp, ximp[c.n], yBus, true));
@@ -451,9 +482,9 @@ function drawGraph() {
   });
 
   // the band below: planned IMPs with their hosts; hosts not on the net
-  const planned = T.imps.filter((i) => i.config !== 'active');
+  const planned = T.imps.filter((i) => !onMap(i));
   const lost = T.hosts.filter((h) => h.config === 'offline' || !impBy[h.address.imp]
-    || (impBy[h.address.imp].config !== 'active' && !planned.includes(impBy[h.address.imp])));
+    || (!onMap(impBy[h.address.imp]) && !planned.includes(impBy[h.address.imp])));
   const band = [];
   if (planned.length || lost.length) {
     let by = bottom + 34;
@@ -512,15 +543,25 @@ function drawGraph() {
 function drawHeader() {
   const T = S.topo;
   const st = S.st && S.st.status;
-  if (T) $('netname').textContent = `${T.name} · port offset ${T.portoffset}`;
+  if (T) {
+    let nm = `${T.name} · port offset ${T.portoffset}`;
+    if (T.machines.length > 1) nm += ` · machines ${T.machines.map((m) => m.name + (m.control ? ' (control)' : '')).join(', ')}`;
+    if (T.segments.length) nm += ` · foreign ${T.segments.map((g) => g.name).join(', ')}`;
+    $('netname').textContent = nm;
+  }
   if (!st) return;
   const all = st.imps.concat(st.hosts);
   const c = {};
   all.forEach((n) => { const v = view(n.id); c[v.cls] = (c[v.cls] || 0) + 1; });
   const parts = [];
   [['up', 'up'], ['warn', 'net off'], ['starting', 'booting'], ['stopping', 'halting'], ['halted', 'halted'],
-    ['down', 'down'], ['unknown', 'unknown'], ['planned', 'planned'], ['offline', 'offline']].forEach(([k, w]) => {
+    ['down', 'down'], ['unreachable', 'unreachable'], ['unknown', 'unknown'], ['planned', 'planned'],
+    ['offline', 'offline'], ['seen', 'foreign seen'], ['foreign', 'foreign']].forEach(([k, w]) => {
     if (c[k]) parts.push(`<b class="st-${k}">${c[k]} ${w}</b>`);
+  });
+  const ms = S.st.machines || {};
+  Object.keys(ms).filter((m) => !ms[m].reachable).forEach((m) => {
+    parts.push(`<b class="st-unreachable" title="${esc(ms[m].error || '')}">machine ${esc(m)} unreachable</b>`);
   });
   $('summary').innerHTML = parts.join(' · ');
   const busy = S.st.busy || {};
@@ -536,19 +577,19 @@ function drawTable() {
   if (!T) return;
   const rows = [];
   const hosts = T.hosts.slice().sort((a, b) => {
-    const r = (h) => (h.config === 'active' ? 0 : h.config === 'planned' ? 1 : 2);
+    const r = (h) => (h.config === 'active' ? 0 : h.config === 'foreign' ? 1 : h.config === 'planned' ? 2 : 3);
     return r(a) - r(b);
   });
   hosts.forEach((h) => {
     const v = view(h.id);
     const cls = [h.config !== 'active' ? h.config : '', S.sel === h.id ? 'sel' : ''].join(' ');
     const ih = h.config === 'offline' ? '—' : `${h.address.imp}/${h.address.host}`;
-    rows.push(`<tr class="${cls}" data-id="${esc(h.id)}" title="${esc(h.os || '')}"><td>${esc(h.name)}${h.local ? ' *' : ''}</td><td>${h.address.number}</td><td>${h.address.octal}</td><td>${ih}</td><td>${esc(shortOs(h) || '—')}</td><td><span class="state st-${v.cls}">${esc(v.word)}</span></td></tr>`);
+    rows.push(`<tr class="${cls}" data-id="${esc(h.id)}" title="${esc(h.os || '')}"><td>${esc(h.name)}${h.local && !h.segment ? ' *' : ''}${whereOf(h) ? ` <span class="where">${esc(whereOf(h))}</span>` : ''}</td><td>${h.address.number}</td><td>${h.address.octal}</td><td>${ih}</td><td>${esc(shortOs(h) || '—')}</td><td><span class="state st-${v.cls}">${esc(v.word)}</span></td></tr>`);
   });
   T.imps.forEach((i) => {
     const v = view(i.id);
     const cls = ['improw', i.config !== 'active' ? i.config : '', S.sel === i.id ? 'sel' : ''].join(' ');
-    rows.push(`<tr class="${cls}" data-id="${esc(i.id)}"><td>IMP ${i.number}</td><td></td><td></td><td>${esc(i.site || '')}</td><td>H316 IMP</td><td><span class="state st-${v.cls}">${esc(v.word)}</span></td></tr>`);
+    rows.push(`<tr class="${cls}" data-id="${esc(i.id)}"><td>IMP ${i.number}${whereOf(i) ? ` <span class="where">${esc(whereOf(i))}</span>` : ''}</td><td></td><td></td><td>${esc(i.site || '')}</td><td>H316 IMP</td><td><span class="state st-${v.cls}">${esc(v.word)}</span></td></tr>`);
   });
   $('host-table').tBodies[0].innerHTML = rows.join('');
 }
@@ -580,31 +621,40 @@ function drawSelected() {
   const busy = !!v.busy;
   const con = consoleOf(id);
   const facts = [];
+  const foreign = t.config === 'foreign';
+  if (foreign) {
+    const sg = S.topo.segments.find((g) => g.name === t.segment);
+    facts.push(['segment', `<span class="f-foreign">${esc(t.segment)}</span> — somebody else's: seen only, no admin here`
+      + (sg ? ` · ${esc(sg.file)}${sg.exported ? ', exported ' + esc(sg.exported) : ''}${sg.contact ? ', ' + esc(sg.contact) : ''}` : '')]);
+  } else if (multi()) {
+    const m = S.topo.machines.find((x) => x.name === t.machine);
+    facts.push(['on', esc(t.machine) + (m && m.control ? ' (the control machine)' : m ? ` (ssh ${esc(m.ssh)}, ${esc(m.address || '')})` : '')]);
+  }
   if (isImp) {
-    facts.push(['site', esc(t.site || '—') + (t.local ? ' (local overlay)' : '')]);
+    facts.push(['site', esc(t.site || '—') + (t.local && !foreign ? ' (local overlay)' : '')]);
     const ls = S.topo.lines.filter((l) => l.imps.includes(t.number)).map((l) => {
       const me = l.imps[0] === t.number ? 0 : 1;
       const peer = l.imps[1 - me];
       const lst = lineStatus(l.imps[0], l.imps[1]);
       const w = lst ? lst.state : l.config;
-      return `mi${l.mi[me]} → IMP ${peer} <span class="st-${w === 'half' ? 'warn' : w}">${esc(w)}</span>`;
+      return `${l.mi[me] !== null ? 'mi' + l.mi[me] : 'line'} → IMP ${peer} <span class="st-${w === 'half' ? 'warn' : w}">${esc(w)}</span>`;
     });
     facts.push(['lines', ls.join(' · ') || '—']);
     const hs = S.topo.hosts.filter((h) => h.address.imp === t.number && h.config !== 'offline')
       .map((h) => `h${h.address.host} ${esc(h.name)}${h.config !== 'active' ? ' (' + h.config + ')' : ''}`);
     facts.push(['hosts', hs.join(' · ') || '—']);
     facts.push(['machine', 'Honeywell H316, IMP program of Sep 1973 (Open SIMH h316)']);
-    facts.push(['console', `window ${esc(t.id)} · simulator break ^E`]);
+    if (!foreign) facts.push(['console', `window ${esc(t.id)} · simulator break ^E`]);
   } else {
     facts.push(['address', `${t.address.number} = ${t.address.octal} octal, IMP ${t.address.imp} host ${t.address.host}`]);
     if (t.nicknames && t.nicknames.length) facts.push(['names', esc(t.nicknames.join(', '))]);
-    facts.push(['machine', esc(t.machine || '—')]);
+    facts.push(['hardware', esc(t.hardware || '—')]);
     facts.push(['system', esc(t.os || '—')]);
     const ports = [];
     if (t.tty) ports.push(`terminal lines on TCP ${t.tty}`);
     if (t.simh) ports.push(`console: tmux window ${esc(t.id)}`);
     else if (t.cage) ports.push(`window ${esc(t.id)}`);
-    facts.push(['cage', esc(t.cage || 'none') + (t.local ? ' (local overlay)' : '') + (ports.length ? ' · ' + ports.join(' · ') : '')]);
+    if (!foreign) facts.push(['cage', esc(t.cage || 'none') + (t.local ? ' (local overlay)' : '') + (ports.length ? ' · ' + ports.join(' · ') : '')]);
     if (s && running) {
       const netw = s.net ? `<span class="${s.net === 'on' ? 'st-up' : 'st-warn'}">${s.net}</span>` : '—';
       const rd = s.imp_sees_ready === true ? `IMP ${t.address.imp} sees it ready` : s.imp_sees_ready === false ? `<span class="st-warn">IMP ${t.address.imp} sees it not ready</span>` : '';
@@ -630,6 +680,20 @@ function drawSelected() {
     : running ? 'running' : busy ? 'busy' : s && s.installed === false ? `not installed: arpa install ${t.id}`
       : v.state === 'unknown' ? 'its cage could not be judged (see the evidence)' : 'arpa up ' + t.id;
   const btns = [];
+  if (foreign) {
+    const why = `${t.name} belongs to segment ${t.segment}: no admin here`;
+    if (!isImp) {
+      const ok = t.telnet && lxUp;
+      const w2 = !t.telnet ? 'not a server' : !lxUp ? 'the Linux NCP host is not up' : '';
+      btns.push(button('TELNET', 'telnet', { disabled: !ok, title: w2 || `arpa telnet ${t.id}: from ${S.topo.linux} over the ARPANET` }));
+      btns.push(button('FTP', 'ftp', { disabled: !ok, title: w2 || `arpa ftp ${t.id}: from ${S.topo.linux} over the ARPANET` }));
+    }
+    body.innerHTML = `<div class="sel-head"><strong>${esc(isImp ? `IMP ${t.number}${t.site ? ' (' + t.site + ')' : ''}` : t.name)}</strong><span class="state st-${v.cls}">${esc(v.word)}</span></div>`
+      + `<dl class="facts">${facts.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`
+      + `<div class="evidence" title="what can be seen of it from here">${ev.map((e) => `<div>${esc(e)}</div>`).join('')}</div>`
+      + `<div class="actions"><span class="lock" title="${esc(why)}">NOT OURS: no boot, halt or console</span>${btns.join('')}</div>`;
+    return;
+  }
   btns.push(button('BOOT', 'up', { disabled: !canBoot, title: bootWhy }));
   btns.push(button('HALT', 'down', { disabled: !running || busy, title: running ? 'arpa down ' + t.id + ': halt it properly' : 'not running', cls: 'danger' }));
   btns.push(button('CONSOLE', 'console', { disabled: !con, cls: con ? 'primary' : '', title: con ? 'the simulator console in the terminal panel' : 'no console window: not running' }));

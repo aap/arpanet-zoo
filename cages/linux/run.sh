@@ -8,7 +8,7 @@ cd "$ARPA_NODEDIR" || exit 1
 rm -f ncp.sock client.*
 mkdir -p mail
 NCP=$PWD/ncp.sock; export NCP
-"$LINUXNCP/src/ncpd" 127.0.0.1 "$ARPA_IMPPORT" "$ARPA_HOSTPORT" 2>> ncpd.log &
+"$LINUXNCP/src/ncpd" "${ARPA_IMPHOST:-127.0.0.1}" "$ARPA_IMPPORT" "$ARPA_HOSTPORT" 2>> ncpd.log &
 N=$!
 trap 'kill $N 2>/dev/null; wait $N; echo "ncpd stopped"; exit 0' INT TERM HUP
 i=0; while [ ! -S ncp.sock ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done

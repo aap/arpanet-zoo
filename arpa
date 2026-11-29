@@ -7,6 +7,7 @@
   arpa gen                         write IMP configs, host tables, node environments (run/gen)
   arpa build [SOURCE|CAGE...]      fetch and build simulators and tools (run/ext)
   arpa install NODE...             install a system afresh (its disks; uses the host table)
+  arpa hosts [--force] [NODE...]   the generated host table into running systems (restarts them)
   arpa up [NODE...|all]            start nodes (IMPs first), each in a window of our tmux
   arpa down [--force] [NODE...|all]  halt the systems properly, then the IMPs
   arpa console NODE                attach to the node's simulator console (C-b d detaches)
@@ -17,7 +18,17 @@
   arpa images pack|unpack DIR      ready-to-run disk images of the cages that have them
   arpa test [CHECK...]             the network test, PASS/FAIL lines
   arpa test --web [--url URL] [--node NODE]   the web interface's API test (tests/web.py)
+  arpa test --multi [--url URL] [CHECK...]    several machines, foreign segments (tests/multi.py)
   arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md)
+
+Several machines (doc/design.md, Machines; "machines" in the description):
+  arpa machines                    the machines, whether ssh reaches them, what is deployed there
+  arpa deploy MACHINE [--sources] [--disks] [--dry-run]
+                                   copy this checkout and what its nodes need there
+  arpa probe MACHINE               do UDP datagrams get through between here and there?
+  arpa remote MACHINE COMMAND...   any arpa command, run there by its agent
+Other people's segments (doc/design.md, Foreign segments):
+  arpa export                      this segment's description for a peer (JSON on stdout)
 
 The network is network.json, then network.local.json if it exists (never
 committed), or the files in ARPA_NETWORK=file[:file...].  ARPA_PORTOFFSET
@@ -26,12 +37,57 @@ shifts every port, ARPA_RUN moves the runtime directory.  README.md has more.
 
 import json
 import os
+import shlex
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib'))
 import arpazoo as Z  # noqa: E402
+import arparemote as R  # noqa: E402
+
+
+def no_admin(nodes, what):
+    """Refuse WHAT on foreign nodes: they belong to somebody else."""
+    for n in nodes:
+        if n.foreign:
+            Z.die('%s belongs to segment %s: no %s here (it is somebody else\'s to run; '
+                  'arpa status %s shows what can be seen of it)' % (n.name, n.foreign, what, n.id), 2)
+
+
+def by_machine(net, nodes):
+    """(nodes here, {machine: [nodes]} elsewhere)"""
+    here, far = [], {}
+    for n in nodes:
+        if n.here:
+            here.append(n)
+        else:
+            far.setdefault(n.machine, []).append(n)
+    return here, far
+
+
+def remote_all(net, far, argv_of, results):
+    """Run `arpa ARGV` on each machine of FAR in parallel, output prefixed
+    with the machine; RESULTS[machine] = exit status."""
+    lock = threading.Lock()
+    class Out:
+        def write(self, s):
+            with lock:
+                sys.stdout.write(s)
+        def flush(self):
+            sys.stdout.flush()
+    def one(m, ns):
+        rc = R.Remote(net, m).stream(argv_of(ns), prefix='[%s] ' % m, out=Out())
+        if rc == 255:
+            with lock:
+                print('[%s] UNREACHABLE: ssh %s failed (arpa machines)' % (m, net.machines[m].ssh))
+        results[m] = rc
+    ts = [threading.Thread(target=one, args=(m, ns)) for m, ns in far.items()]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
 
 
 def opts(args, *flags):
@@ -60,20 +116,53 @@ def c_list(net, args):
         print(json.dumps(r, indent=1))
         return
     print('%s: port offset %d, runtime %s' % (net.name, net.offset, net.run))
+    multi = len(net.machines) > 1
+    if multi:
+        for m in net.machines.values():
+            print('machine %-10s %s%s, address %s, port offset %d%s' % (
+                m.name, 'control' if m.control else 'ssh ' + m.ssh, ' (here)' if m is net.here else '',
+                m.address or '-', m.offset, '' if m.control else ', runtime %s' % (m.runtime or net.run)))
+    for sg in net.segments.values():
+        d = sg['data']
+        print('segment %-10s foreign, from %s (exported %s by %s)' % (sg['name'], sg['file'], d.get('exported', '?'),
+                                                                 d.get('segment', '?')))
     print()
-    print('%-12s %-7s %-11s %-8s %-9s %s' % ('NODE', 'ADDRESS', 'CONFIG', 'CAGE', 'PORTS', 'WHAT'))
+    def where(n):
+        if n.foreign:
+            return '[' + n.foreign + ']'
+        return n.machine if multi else ''
+    print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % ('NODE', 'ADDRESS', 'CONFIG', 'CAGE', 'PORTS', 'WHERE', 'WHAT'))
     for i in net.imps:
-        print('%-12s %-7s %-11s %-8s %-9s %s' % (i.name, i.number, i.cfgstate + ('*' if i.local else ''), 'imp',
-              'con %d' % i.port('imp-console') if i.active else '', i.get('site', '')))
+        print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % (i.name, i.number, i.cfgstate + ('*' if i.local and not i.foreign else ''),
+              'imp' if not i.foreign else '-',
+              'con %d' % i.port('imp-console') if i.active else '', where(i), i.get('site') or ''))
     for h in net.hosts:
-        print('%-12s %-7s %-11s %-8s %-9s %s' % (h.name, '%d/%d' % (h.imp, h.index), h.cfgstate + ('*' if h.local else ''),
-              (h.get('cage') or '-')[:8], 'tty %d' % net.cage(h).tty(h) if h.active and net.cage(h).tty(h) else '',
-              '%d = %s octal; %s' % (h.number, h.octal, h.get('os', ''))))
+        c = net.cage(h) if h.active else None
+        tty = c.tty(h) if c else None
+        print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % (h.name, '%d/%d' % (h.imp, h.index),
+              h.cfgstate + ('*' if h.local and not h.foreign else ''),
+              (h.get('cage') or '-')[:8] if not h.foreign else '-', 'tty %d' % tty if tty else '', where(h),
+              '%d = %s octal; %s' % (h.number, h.octal, h.get('os') or '')))
     print()
     for ln in net.lines:
-        print('line IMP %d mi%d <-> IMP %d mi%d   UDP %d/%d   %s%s' % (
-            ln['a'], ln['ka'], ln['b'], ln['kb'], net.port('modem', ln['a'], ln['ka']),
-            net.port('modem', ln['b'], ln['kb']), ln['state'], '*' if ln['local'] else ''))
+        a, b = net.impnum[ln['a']], net.impnum[ln['b']]
+        def end(imp, k):
+            if imp.foreign:
+                return 'IMP %d [%s]' % (imp.number, imp.foreign)
+            return 'IMP %d mi%d' % (imp.number, k)
+        def port(imp, k):
+            if imp.foreign:
+                return '%s:%d' % ln['far'] if ln['far'] else '?'
+            p = net.port('modem', imp.number, k, imp.mach)
+            return '%s:%d' % (imp.machine, p) if multi or ln['border'] else str(p)
+        if ln['foreign']:
+            print('line IMP %d <-> IMP %d   of segment %s' % (ln['a'], ln['b'], ln['foreign']))
+            continue
+        st = ln['state']
+        if ln['border'] and st == 'active' and ln['far'] is None:
+            st = 'unjoined (their export has no end for it)'
+        print('line %s <-> %s   UDP %s/%s   %s%s' % (end(a, ln['ka']), end(b, ln['kb']), port(a, ln['ka']),
+              port(b, ln['kb']), st, '*' if ln['local'] else ''))
     if any(n.local for n in net.imps + net.hosts):
         print('\n* from a local overlay (%s)' % ', '.join(os.path.basename(f) for f in net.files[1:]))
 
@@ -85,11 +174,19 @@ def c_status(net, args):
     if o['--json']:
         print(json.dumps(st, indent=1))
         return
-    print('%-12s %-6s %-9s %-4s %-7s %s' % ('NODE', 'ADDR', 'STATE', 'NET', 'PID', 'EVIDENCE'))
+    multi = len(net.machines) > 1 or net.segments
+    w = 80 if not multi else 70
+    print('%-12s %-6s %-11s %-4s %-7s %s%s' % ('NODE', 'ADDR', 'STATE', 'NET', 'PID', 'WHERE     ' if multi else '',
+                                            'EVIDENCE'))
     for s in st['imps'] + st['hosts']:
         a = s['address']['octal'] if 'address' in s else ''
-        print('%-12s %-6s %-9s %-4s %-7s %s' % (s['name'], a, s['state'], s['net'] or '-',
-              s['pid'] or '-', short(s['evidence'][1:] if s['pid'] else s['evidence'], 80)))
+        where = ('[%s]' % s['segment'] if s.get('segment') else s.get('machine') or '') if multi else None
+        print('%-12s %-6s %-11s %-4s %-7s %s%s' % (s['name'], a, s['state'], s['net'] or '-',
+              s['pid'] or '-', '%-10s' % where if multi else '',
+              short(s['evidence'][1:] if s['pid'] else s['evidence'], w)))
+    for m, x in sorted(st.get('machines', {}).items()):
+        if not x['reachable']:
+            print('machine %s UNREACHABLE: %s' % (m, x['error']))
     if not nodes:
         for ln in st['lines']:
             print('line %-7s %-9s %s' % ('%d-%d' % tuple(ln['imps']), ln['state'], short(ln['evidence'], 80)))
@@ -160,7 +257,7 @@ def c_build(net, args):
         # what the active nodes' cages need
         need, cages = [], []
         for n in net.imps + net.hosts:
-            if n.active:
+            if n.active and n.here:
                 c = net.cage(n)
                 if c and c not in cages:
                     cages.append(c)
@@ -188,8 +285,11 @@ def c_install(net, args):
     o, rest = opts(args, '--yes')
     if not rest:
         Z.die('install which node?')
+    nodes = net.select(rest)
+    no_admin(nodes, 'install')
     Z.gen(net, quiet=True)
-    for n in net.select(rest):
+    here, far = by_machine(net, nodes)
+    for n in here:
         if Z.Proc(n).alive():
             Z.die('%s is running: arpa down %s first' % (n, n.id))
         c = net.cage(n)
@@ -199,61 +299,134 @@ def c_install(net, args):
         print('%s: install %s after %d s' % (n, 'done' if ok else 'FAILED', time.time() - t0))
         if not ok:
             sys.exit(1)
+    res = {}
+    remote_all(net, far, lambda ns: ['install'] + [n.id for n in ns], res)
+    if any(res.values()):
+        sys.exit(1)
 
 
 def c_up(net, args):
     nodes = net.select(args)
+    no_admin(nodes, 'boot')
     for n in nodes:
         if not n.active:
             Z.die('%s is %s: change its state in an overlay first' % (n, n.cfgstate))
     Z.gen(net, quiet=True)
-    imps = [n for n in nodes if n.kind == 'imp']
-    hosts = [n for n in nodes if n.kind == 'host']
-    for n in imps + hosts:
-        c = net.cage(n)
-        if not c.installed(n):
-            print('%-10s not installed: arpa install %s' % (n.id, n.id))
-            continue
-        ok, msg = Z.start_node(net, n)
-        print('%-10s %s' % (n.id, msg))
-        if n.kind == 'imp':
-            time.sleep(0.5)
-    print('arpa status: states; arpa console NODE: a console (tmux socket %s)' % net.tmux.sock)
+    bad = 0
+    # IMPs first (on every machine), then the hosts
+    for kind in ('imp', 'host'):
+        group = [n for n in nodes if n.kind == kind]
+        here, far = by_machine(net, group)
+        res = {}
+        t = threading.Thread(target=remote_all, args=(net, far, lambda ns: ['up'] + [n.id for n in ns], res))
+        t.start()
+        for n in here:
+            c = net.cage(n)
+            if not c.installed(n):
+                print('%-10s not installed: arpa install %s' % (n.id, n.id))
+                continue
+            ok, msg = Z.start_node(net, n)
+            print('%-10s %s' % (n.id, msg), flush=True)
+            if n.kind == 'imp':
+                time.sleep(0.5)
+        t.join()
+        bad += sum(1 for rc in res.values() if rc)
+    if net.here.control:
+        print('arpa status: states; arpa console NODE: a console (tmux socket %s)' % net.tmux.sock)
+    if bad:
+        sys.exit(1)
 
 
 def c_down(net, args):
     o, rest = opts(args, '--force')
     nodes = net.select(rest)
-    hosts = [n for n in nodes if n.kind == 'host' and Z.Proc(n).alive()]
-    imps = [n for n in nodes if n.kind == 'imp' and Z.Proc(n).alive()]
+    no_admin(nodes, 'halt')
     bad = 0
-    for group in (hosts, imps):
-        if not group:
-            continue
-        for n in group:
-            print('%-10s stopping' % n.id)
-        res = Z.run_parallel(group, lambda n: Z.stop_node(net, n, o['--force']))
-        for n in group:
-            ok, msg = res[n.id]
-            print('%-10s %s: %s' % (n.id, {True: 'stopped', False: 'NOT STOPPED', None: 'TERMINATED'}[ok], msg))
-            if ok is False:
-                bad += 1
-    if not hosts and not imps:
+    ran = False
+    for kind in ('host', 'imp'):
+        group = [n for n in nodes if n.kind == kind]
+        here, far = by_machine(net, group)
+        here = [n for n in here if Z.Proc(n).alive()]
+        res = {}
+        t = threading.Thread(target=remote_all, args=(
+            net, far, lambda ns: ['down'] + (['--force'] if o['--force'] else []) + [n.id for n in ns], res))
+        t.start()
+        if here:
+            ran = True
+            for n in here:
+                print('%-10s stopping' % n.id, flush=True)
+            res2 = Z.run_parallel(here, lambda n: Z.stop_node(net, n, o['--force']))
+            for n in here:
+                ok, msg = res2[n.id]
+                print('%-10s %s: %s' % (n.id, {True: 'stopped', False: 'NOT STOPPED', None: 'TERMINATED'}[ok], msg),
+                      flush=True)
+                if ok is False:
+                    bad += 1
+        t.join()
+        if far:
+            ran = True
+        bad += sum(1 for rc in res.values() if rc)
+    if not ran:
         print('nothing running')
     if bad:
-        print('%d node(s) could not be stopped cleanly: see arpa console NODE; '
+        print('%d node(s) or machine(s) could not be stopped cleanly: see arpa console NODE; '
               'arpa down --force NODE sends SIGTERM' % bad)
         sys.exit(1)
-    if not any(Z.Proc(n).alive() for n in net.imps + net.hosts) and net.tmux.alive():
+    if not any(Z.Proc(n).alive() for n in net.imps + net.hosts if n.here) and net.tmux.alive():
         w = net.tmux.windows()
         if all(k == '_' or v[1] for k, v in w.items()):
             net.tmux.cmd('kill-server')
+
+
+def c_hosts(net, args):
+    """The generated host table into running systems, without reinstalling."""
+    o, rest = opts(args, '--force')
+    nodes = [n for n in net.select(rest) if n.kind == 'host']
+    no_admin(nodes, 'host table update')
+    Z.gen(net, quiet=True)
+    here, far = by_machine(net, nodes)
+    bad = 0
+    for n in here:
+        c = net.cage(n)
+        if not hasattr(c, 'update_hosts'):
+            print('%-10s its table is part of its install: arpa install %s' % (n.id, n.id))
+            continue
+        if not Z.Proc(n).alive():
+            print('%-10s not running: arpa up %s first (the table goes into the running system)' % (n.id, n.id))
+            bad += 1
+            continue
+        ev = c.status(n, Z.Console(net, n)).get('evidence', [])
+        if not o['--force'] and not any('host table changed' in e for e in ev):
+            print('%-10s host table up to date' % n.id)
+            continue
+        t0 = time.time()
+        ok, msg = c.update_hosts(n, Z.Console(net, n))
+        print('%-10s %s (%d s)' % (n.id, msg, time.time() - t0), flush=True)
+        if not ok:
+            bad += 1
+            continue
+        ok, msg = Z.stop_node(net, n)
+        print('%-10s %s' % (n.id, msg), flush=True)
+        if ok:
+            ok, msg = Z.start_node(net, n)
+            print('%-10s restarted: %s' % (n.id, msg), flush=True)
+    res = {}
+    remote_all(net, far, lambda ns: ['hosts'] + (['--force'] if o['--force'] else []) + [n.id for n in ns], res)
+    if bad or any(res.values()):
+        sys.exit(1)
 
 
 def c_console(net, args):
     if len(args) != 1:
         Z.die('usage: arpa console NODE')
     n = net.find(args[0])
+    no_admin([n], 'console')
+    if not n.here:
+        r = R.Remote(net, n.machine)
+        sock = os.path.join(r.runtime, 'tmux.sock')
+        print('%s on %s: control-B d detaches; the simulator stays.' % (n, n.machine), flush=True)
+        r.exec_tty('tmux -S %s select-window -t %s \\; attach -t %s' % (
+            shlex.quote(sock), shlex.quote('arpa:=' + n.id), shlex.quote('arpa:=' + n.id)))
     if not net.tmux.alive() or n.id not in net.tmux.windows():
         Z.die('%s has no window (arpa up %s)' % (n, n.id))
     print('%s: control-B d detaches; the simulator stays.' % n)
@@ -265,10 +438,11 @@ def c_tty(net, args):
     if len(args) != 1:
         Z.die('usage: arpa tty NODE')
     n = net.find(args[0])
+    no_admin([n], 'terminal line (its terminals are for its own users: arpa telnet %s)' % n.id)
     p = net.cage(n).tty(n)
     if not p:
         Z.die('%s has no terminal lines (arpa console %s)' % (n, n.id))
-    os.execvp('telnet', ['telnet', '127.0.0.1', str(p)])
+    os.execvp('telnet', ['telnet', net.addr(net.here, n.machine), str(p)])
 
 
 def linux_node(net):
@@ -282,7 +456,13 @@ def c_telnet(net, args, prog='ncp-telnet'):
     if len(args) < 1:
         Z.die('usage: arpa %s HOST' % ('telnet' if prog == 'ncp-telnet' else 'ftp'))
     target = net.find(args[-1])
+    if target.kind != 'host':
+        Z.die('%s is not a host' % target)
     lx = linux_node(net)
+    if not lx.here:
+        # the Linux NCP host runs elsewhere: the client runs there, with this terminal
+        R.Remote(net, lx.machine).exec_tty(R.Remote(net, lx.machine).agent_cmd(
+            ['telnet' if prog == 'ncp-telnet' else 'ftp'] + args))
     if not Z.Proc(lx).alive():
         Z.die('%s is not up (arpa up %s)' % (lx, lx.id))
     c = net.cage(lx)
@@ -297,7 +477,15 @@ def c_ftp(net, args):
 def c_log(net, args):
     o, rest = opts(args, '-f', '-n', '--raw')
     n = o['-n'] or 40
-    nodes = net.select(rest, include_inactive=False)
+    nodes = [x for x in net.select(rest, include_inactive=False) if not x.foreign]
+    _, far = by_machine(net, nodes)
+    def sync():
+        for m, ns in far.items():
+            try:
+                R.Remote(net, m).sync_logs(ns)
+            except R.Unreachable:
+                pass
+    sync()
     def collect():
         out = []
         for node in nodes:
@@ -318,6 +506,8 @@ def c_log(net, args):
     seen = len(lines)
     while o['-f']:
         time.sleep(1)
+        if far:
+            sync()
         lines = collect()
         for t, nm, lab, txt in lines[seen:]:
             print('%s %-10s %-7s %s' % (t[11:], nm, lab[:7], txt))
@@ -331,7 +521,7 @@ def c_images(net, args):
     os.makedirs(d, exist_ok=True)
     done = []
     for n in net.hosts:
-        if not n.active or not n.get('cage'):
+        if not n.active or not n.get('cage') or not n.here:
             continue
         if Z.Proc(n).alive():
             Z.die('%s is running: arpa down first' % n)
@@ -349,6 +539,9 @@ def c_test(net, args):
     if '--web' in args:
         import web as webtest
         sys.exit(webtest.main(net, [a for a in args if a != '--web']))
+    if '--multi' in args:
+        import multi
+        sys.exit(multi.main(net, [a for a in args if a != '--multi']))
     import nettest
     sys.exit(nettest.main(net, args))
 
@@ -381,10 +574,324 @@ def c__expect(net, args):
     sys.exit(0 if m else 1)
 
 
+# ---------------------------------------------------------------------------
+# Machines.
+
+def c_machines(net, args):
+    o, _ = opts(args, '--json')
+    out = []
+    for m in net.machines.values():
+        nodes = [n for n in net.imps + net.hosts if n.machine == m.name and n.active]
+        e = {'name': m.name, 'control': m.control, 'here': m is net.here, 'ssh': m.ssh, 'address': m.address,
+             'portoffset': m.offset, 'nodes': [n.id for n in nodes]}
+        if m is not net.here:
+            r = R.Remote(net, m)
+            t0 = time.time()
+            try:
+                x = r.shell('cd %s 2>/dev/null && test -x arpa && echo deployed; test -d %s && echo runtime; '
+                            'uname -srm; %s -V; for p in tmux rsync nc xz git gcc make; do command -v $p >/dev/null '
+                            '&& printf "%%s " $p; done; echo' % (r.repo(), shlex.quote(r.runtime), m.python), timeout=15)
+                e['reachable'] = x.returncode != 255
+                e['ssh_ms'] = int((time.time() - t0) * 1000)
+                lines = x.stdout.splitlines()
+                e['deployed'] = 'deployed' in lines
+                e['runtime'] = r.runtime if 'runtime' in lines else None
+                rest = [l for l in lines if l not in ('deployed', 'runtime')]
+                e['system'] = rest[0] if rest else None
+                e['python'] = rest[1] if len(rest) > 1 else None
+                e['programs'] = rest[2].split() if len(rest) > 2 else []
+                if x.returncode == 255:
+                    e['error'] = x.stderr.strip()[-200:]
+            except R.Unreachable as err:
+                e['reachable'], e['error'] = False, str(err)
+        out.append(e)
+    if o['--json']:
+        print(json.dumps(out, indent=1))
+        return
+    for e in out:
+        print('%-10s %s%s  address %s, port offset %d; nodes: %s' % (
+            e['name'], 'control' if e['control'] else 'ssh ' + e['ssh'], ' (here)' if e['here'] else '',
+            e['address'] or '-', e['portoffset'], ', '.join(e['nodes']) or '-'))
+        if not e['here']:
+            if not e.get('reachable'):
+                print('           UNREACHABLE: %s' % e.get('error'))
+            else:
+                print('           reachable (%d ms), %s, %s; %s; programs: %s' % (
+                    e['ssh_ms'], e['system'], e['python'],
+                    'deployed' if e['deployed'] else 'NOT deployed (arpa deploy %s)' % e['name'],
+                    ' '.join(e['programs'])))
+
+
+def deploy_plan(net, m, sources):
+    """What `arpa deploy` copies for the nodes of machine M: [(cage, [paths
+    under the runtime], [excludes], [state paths])]."""
+    plan = []
+    nodes = [n for n in net.imps + net.hosts if n.machine == m.name and n.active]
+    done = {}
+    for n in nodes:
+        c = net.cage(n)
+        if c is None:
+            continue
+        if c.spec not in done:
+            done[c.spec] = (c, [] if sources else list(c.deploy_files()), list(c.deploy_exclude), [], [])
+        done[c.spec][3].extend(c.state_files(n))
+        done[c.spec][4].append(n)
+    return nodes, list(done.values())
+
+
+def c_deploy(net, args):
+    o, rest = opts(args, '--sources', '--disks', '--dry-run', '--no-build')
+    if len(rest) != 1 or rest[0] not in net.machines:
+        Z.die('usage: arpa deploy MACHINE [--sources] [--disks] [--dry-run]  (machines: %s)' % ', '.join(net.machines))
+    m = net.machines[rest[0]]
+    if m is net.here:
+        Z.die('%s is this machine' % m)
+    r = R.Remote(net, m)
+    dry = ['--dry-run'] if o['--dry-run'] else []
+    x = r.shell('mkdir -p %s %s/net && cd %s && pwd' % (r.repo(), shlex.quote(r.runtime), r.repo()), timeout=20)
+    if x.returncode:
+        Z.die('%s: %s' % (m, (x.stderr or x.stdout).strip()))
+    rrepo = x.stdout.strip()
+    t0 = time.time()
+    # 1. the checkout: tracked files and new ones, not the ignored
+    files = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard'], cwd=Z.REPO, capture_output=True,
+                           text=True).stdout
+    print('%s: checkout -> %s:%s' % (m, m.ssh, rrepo), flush=True)
+    p = subprocess.run(['rsync', '-e', r.rsync_e(), '-a', '--files-from=-', '--stats'] + dry + [Z.REPO + '/',
+                        r.dest(rrepo + '/')], input=files, capture_output=True, text=True)
+    if p.returncode:
+        Z.die('rsync of the checkout: %s' % p.stderr.strip())
+    nodes, plan = deploy_plan(net, m, o['--sources'])
+    print('%s: nodes there: %s' % (m, ', '.join(n.id for n in nodes) or 'none'))
+    own = {'note': 'written by arpa deploy on %s: this machine\'s own paths' % net.here.name}
+    if o['--sources']:
+        # 2a. the sources as local mirrors there: their git directories
+        need = []
+        for c, _, _, _, _ in plan:
+            for sname in c.sources:
+                if sname not in need:
+                    need.append(sname)
+        mirrors = {}
+        subs = {}
+        def push(d, rev, dst, what):
+            """the commit REV of the checkout D, with its history, into a bare
+            repository DST there (git push over our ssh connection: objects
+            borrowed from alternates here go along)"""
+            sha = subprocess.run(['git', 'rev-parse', rev + '^{commit}'], cwd=d, capture_output=True, text=True)
+            if sha.returncode:
+                Z.die('%s: no commit %s in %s (arpa build first)' % (what, rev, d))
+            print('%s: %s %s -> %s' % (m, what, sha.stdout.strip()[:12], dst), flush=True)
+            if o['--dry-run']:
+                return
+            q = r.shell('git init -q --bare %s' % shlex.quote(dst))
+            if q.returncode:
+                Z.die('%s: git init: %s' % (m, q.stderr.strip()))
+            env = dict(os.environ, GIT_SSH_COMMAND=r.rsync_e())
+            q = subprocess.run(['git', 'push', '-q', '-f', 'ssh://%s%s' % (m.ssh, dst),
+                                '%s:refs/heads/arpa' % sha.stdout.strip()], cwd=d, env=env)
+            if q.returncode:
+                Z.die('%s: git push of %s failed' % (m, what))
+        for sname in need:
+            d = os.path.join(net.ext, sname)
+            if not os.path.isdir(d):
+                Z.die('%s: no checkout here to send (arpa build %s first)' % (sname, sname))
+            dst = os.path.join(r.runtime, 'mirrors', sname + '.git')
+            push(d, net.sources[sname]['ref'], dst, 'source ' + sname)
+            mirrors[sname] = {'mirror': dst}
+        for c, _, _, _, _ in plan:
+            for sub, path in c.submodule_sources().items():
+                dst = os.path.join(r.runtime, 'mirrors', '%s-%s.git' % (c.spec, sub))
+                push(path, 'HEAD', dst, '%s submodule %s' % (c.spec, sub))
+                subs.setdefault(c.spec, {})[sub] = dst
+        own['sources'] = mirrors
+        own['settings'] = {spec: {'submodule-mirrors': d} for spec, d in subs.items()}
+    else:
+        # 2b. the programs built here
+        for c, paths, excl, _, _ in plan:
+            if not paths:
+                continue
+            rel = [os.path.relpath(pth, net.run) for pth in paths]
+            print('%s: cage %s: %s' % (m, c.spec, ', '.join(rel)), flush=True)
+            args2 = ['-aS', '-R', '--stats'] + dry + ['--exclude=' + e for e in excl] + \
+                [os.path.join(net.run, '.', x) for x in rel] + [r.dest(r.runtime + '/')]
+            q = r.rsync(args2, quiet=True)
+            if q.returncode:
+                Z.die('rsync for cage %s failed: %s' % (c.spec, q.stderr.strip()))
+            st = [l for l in q.stdout.splitlines() if 'Total transferred file size' in l]
+            print('%s: cage %s: %s' % (m, c.spec, st[0] if st else 'done'))
+    if not o['--dry-run']:
+        tmp = os.path.join(net.run, 'tmp', 'machine-%s.json' % m.name)
+        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        old = {}
+        q = r.shell('cat %s/net/machine.json 2>/dev/null' % shlex.quote(r.runtime))
+        try:
+            old = json.loads(q.stdout) if q.stdout.strip() else {}
+        except ValueError:
+            old = {}
+        if not o['--sources']:
+            own = dict(old, note=own['note'])
+        json.dump(own, open(tmp, 'w'), indent=1)
+        r.rsync([tmp, r.dest(os.path.join(r.runtime, 'net', 'machine.json'))])
+    # 3. the disks of its nodes: when there are none there yet, or --disks
+    for c, _, _, states, ns in plan:
+        for path in states:
+            rel = os.path.relpath(path, net.run)
+            have = r.shell('test -e %s && echo yes' % shlex.quote(os.path.join(r.runtime, rel))).stdout.strip()
+            if have and not o['--disks']:
+                print('%s: %s is there already: kept (--disks copies it again)' % (m, rel))
+                continue
+            busy = [n for n in ns if Z.Proc(n, home=True).alive()]
+            if busy:
+                print('%s: %s NOT copied: %s still runs here (arpa down %s with the description it was '
+                      'started with, then deploy again)' % (m, rel, busy[0], busy[0].id))
+                continue
+            print('%s: disks %s' % (m, rel), flush=True)
+            q = r.rsync(['-aS', '-R', '--stats'] + dry + [os.path.join(net.run, '.', rel), r.dest(r.runtime + '/')],
+                        quiet=True)
+            if q.returncode:
+                Z.die('rsync of %s failed: %s' % (rel, q.stderr.strip()))
+    if o['--sources'] and not o['--no-build'] and not o['--dry-run']:
+        print('%s: arpa build there (its own compiler)' % m, flush=True)
+        rc = r.stream(['build'], prefix='[%s] ' % m)
+        if rc:
+            Z.die('arpa build on %s failed (rc %d)' % (m, rc))
+    print('%s: deployed in %d s' % (m, time.time() - t0))
+
+
+def c_remote(net, args):
+    if len(args) < 2 or args[0] not in net.machines:
+        Z.die('usage: arpa remote MACHINE COMMAND...')
+    m = net.machines[args[0]]
+    if m is net.here:
+        Z.die('%s is this machine' % m)
+    rc = R.Remote(net, m).stream(args[1:])
+    sys.exit(rc)
+
+
+def c_probe(net, args):
+    """UDP both ways between here and MACHINE on the ports of the lines and
+    links that cross between them (the nodes must be down)."""
+    if len(args) != 1 or args[0] not in net.machines:
+        Z.die('usage: arpa probe MACHINE')
+    m = net.machines[args[0]]
+    r = R.Remote(net, m)
+    pairs = []       # (here port, there port, what)
+    for ln in net.lines:
+        if not net.line_active(ln) or ln['border']:
+            continue
+        a, b = net.impnum[ln['a']], net.impnum[ln['b']]
+        for x, kx, y, ky in ((a, ln['ka'], b, ln['kb']), (b, ln['kb'], a, ln['ka'])):
+            if x.here and y.machine == m.name:
+                pairs.append((net.port('modem', x.number, kx, x.mach), net.port('modem', y.number, ky, y.mach),
+                              'line %d-%d' % (ln['a'], ln['b'])))
+    for h in net.hosts:
+        if not h.active:
+            continue
+        imp = net.impnum[h.imp]
+        if imp.here and h.machine == m.name:
+            pairs.append((h.port('imp-host'), h.port('host-imp'), '%s - IMP %d' % (h.name, h.imp)))
+        elif h.here and imp.machine == m.name:
+            pairs.append((h.port('host-imp'), h.port('imp-host'), '%s - IMP %d' % (h.name, h.imp)))
+    if not pairs:
+        print('no line or host link crosses between %s and %s' % (net.here, m))
+        return
+    secs = 6
+    mine = net.here.address or '127.0.0.1'
+    spec_here = ','.join('%d:%d' % (a, b) for a, b, _ in pairs)
+    spec_there = ','.join('%d:%d' % (b, a) for a, b, _ in pairs)
+    res = {}
+    def there():
+        try:
+            res['there'] = r.json(['_udp', mine, spec_there, str(secs)], timeout=secs + 25)
+        except R.Unreachable as e:
+            res['there'] = {'error': str(e)}
+    t = threading.Thread(target=there)
+    t.start()
+    time.sleep(1.5)
+    res['here'] = Z.udp_probe(m.address, spec_here, secs)
+    t.join()
+    th = res['there']
+    if 'error' in th:
+        Z.die('the probe on %s did not run: %s' % (m, th['error']))
+    bad = 0
+    print('UDP between %s (%s) and %s (%s), %d s each way:' % (net.here, mine, m, m.address, secs))
+    for a, b, what in pairs:
+        h = res['here'].get(str(a), {})
+        x = th.get(str(b), {})
+        def word(e, frm):
+            if e.get('error'):
+                return 'not tested (%s)' % e['error']
+            return 'OK (%d datagrams)' % e['received'] if e.get('received') else 'NOTHING ARRIVED'
+        w1, w2 = word(x, net.here), word(h, m)
+        if 'NOTHING' in w1 or 'NOTHING' in w2 or 'not tested' in w1 or 'not tested' in w2:
+            bad += 1
+        print('  %-22s %s:%d -> %s:%d  %s' % (what, net.here, a, m, b, w1))
+        print('  %-22s %s:%d -> %s:%d  %s' % ('', m, b, net.here, a, w2))
+    if 'clock' in th:
+        print('clock: %s is %+.2f s from here' % (m, th['clock'] - res['here'].get('clock', th['clock'])))
+    if bad:
+        print('\nSome directions failed.  If datagrams to %s do not arrive, its firewall may block them: on %s,\n'
+              '  sudo firewall-cmd --add-port=%d-%d/udp      (and with --permanent to keep it)\n'
+              'The ports above must also be free (the nodes down) to be tested.' % (
+                  m, m, min(b for _, b, _ in pairs), max(b for _, b, _ in pairs)))
+        sys.exit(1)
+    print('all directions OK')
+
+
+def c__udp(net, args):
+    print(json.dumps(Z.udp_probe(args[0], args[1], float(args[2]))))
+
+
+def c_export(net, args):
+    o, rest = opts(args, '--contact')
+    print(json.dumps(Z.export(net, contact=rest[0] if o['--contact'] and rest else None), indent=1))
+
+
+# the agent's verbs (lib/arparemote.py): JSON on stdout
+def c__status(net, args):
+    nodes = [net.find(a) for a in args]
+    for n in nodes:
+        if not n.here:
+            Z.die('_status: %s is not on this machine (%s)' % (n, net.here))
+    st = Z.network_status(net, nodes)
+    print(json.dumps(st['imps'] + st['hosts']))
+
+
+def c__screen(net, args):
+    n = net.find(args[0])
+    known = args[1] if len(args) > 1 and args[1] != '-' else None
+    wait = min(float(args[2]) if len(args) > 2 else 0, 20)
+    end = time.time() + wait
+    import hashlib
+    while True:
+        s = net.tmux.screen(n.id) if net.tmux.alive() else None
+        if s is None:
+            s = {'lines': [], 'cursor': [0, 0], 'width': 80, 'height': 0, 'missing': True}
+        h = hashlib.sha1(json.dumps(s, sort_keys=True).encode()).hexdigest()[:16]
+        if h != known or time.time() >= end:
+            s['rhash'] = h
+            print(json.dumps(s))
+            return
+        time.sleep(0.12)
+
+
+def c__keys(net, args):
+    n = net.find(args[0])
+    data = bytes.fromhex(args[1])
+    delay = float(args[2]) if len(args) > 2 else 0.025
+    for b in data:
+        net.tmux.send(n.id, bytes([b]))
+        if delay:
+            time.sleep(delay)
+    print(json.dumps({'sent': len(data)}))
+
+
 CMDS = {'list': c_list, 'status': c_status, 'graph': c_graph, 'gen': c_gen, 'build': c_build,
         'install': c_install, 'up': c_up, 'down': c_down, 'console': c_console, 'tty': c_tty,
         'telnet': c_telnet, 'ftp': c_ftp, 'log': c_log, 'images': c_images, 'test': c_test, 'web': c_web,
-        '_send': c__send, '_expect': c__expect}
+        'hosts': c_hosts, 'machines': c_machines, 'deploy': c_deploy, 'remote': c_remote, 'probe': c_probe, 'export': c_export,
+        '_send': c__send, '_expect': c__expect, '_status': c__status, '_screen': c__screen, '_keys': c__keys,
+        '_udp': c__udp}
 
 
 def main():
@@ -396,6 +903,8 @@ def main():
         return Z.cmd_stamp(a[1])
     if a[0] == '_follow':
         return Z.cmd_follow(a[1], a[2])
+    if a[0] == '_agent':
+        return R.agent(a[1])
     if a[0] not in CMDS:
         Z.die('no command %r (arpa help)' % a[0])
     CMDS[a[0]](Z.Net(), a[1:])

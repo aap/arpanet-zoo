@@ -56,6 +56,26 @@ class Cage(CageBase):
             subprocess.run(['cp', src, os.path.join(z, 'images.sh')])
         return r.returncode == 0
 
+    # arpa deploy: the simulators, and tenex-zoo without the sources of the
+    # monitors (ext/tenex: only for rebuilding them) and without the disks
+    # (state_files: those of the node that goes there)
+    # (state_files: those of the node that goes there); of build-tenex and
+    # the IMSSS tape only what the tapes are made of (mkmedia.sh, mktape.sh)
+    deploy_exclude = ('/ext/tenex-zoo/ext/tenex/', '/ext/tenex-zoo/ext/ka10-simh/', '/ext/tenex-zoo/ext/open-simh/',
+                      '/ext/tenex-zoo/*/media/', '.git', '/ext/tenex-zoo/ext/build-tenex/media/',
+                      '/ext/tenex-zoo/ext/build-tenex/t20v3/', '/ext/tenex-zoo/ext/imsss/*.tap',
+                      '/ext/tenex-zoo/ext/imsss/*.jpg')
+
+    def deploy_files(self):
+        b = os.path.join(self.net.ext, 'ka10-simh', 'BIN')
+        return [os.path.join(b, 'pdp10-ka'), os.path.join(b, 'pdp10-ki'), self.zoo()]
+
+    def state_files(self, node):
+        return [self.media(node), os.path.join(node.home, 'installed-hosts')]
+
+    def submodule_sources(self):
+        return {s: os.path.join(self.zoo(), 'ext', s) for s in ('tenex', 'imsss', 'build-tenex', 'tools')}
+
     def media(self, node):
         return os.path.join(self.workdir(node), 'media')
 
@@ -136,20 +156,11 @@ class Cage(CageBase):
             pass
         return {'state': st, 'net': netst, 'evidence': ev}
 
-    # -- halting TENEX properly from whatever the console is doing
-    def stop(self, node, con):
+    def operator(self, node, con):
+        """Bring the console to an enabled OPERATOR's "!" (from the EXEC, a
+        running program, or a job of somebody else); (ok, message)."""
         def at(rx, n=120):
             return re.search(rx, con.tail(n).rstrip(' \n'))
-        def quit_simh(why):
-            if not con.simh_prompt(self.wru):
-                return False, why + '; no sim> prompt'
-            con.send('q\r')
-            return True, why
-        if at(r'sim> ?$'):
-            con.send('q\r')
-            return True, 'was at sim>; simulator left'
-        if 'HALT TENEX' in con.text(since=0) and at(r'\n\.$'):
-            return quit_simh('TENEX was halted')
         if not at(r'\n!$'):
             got = False
             for i in range(4):
@@ -188,6 +199,88 @@ class Cage(CageBase):
             con.send('ENABLE OPERATOR\r')
             if not con.wait(r'\n!$', 10, since=m) and not at(r'!$'):
                 return False, 'ENABLE OPERATOR gave no !'
+        return True, 'at ! as OPERATOR'
+
+    # -- the host table in place (arpa hosts NODE): a DUMPER tape with the
+    # generated table, loaded and renamed as the install does it
+    # (userland/install.do); the monitor reads it at its next start
+    def hosts_tape(self, node):
+        z = self.zoo()
+        tools = os.path.join(z, 'ext', 'tools')
+        w = os.path.join(node.dir, 'hosts-tape')
+        subprocess.run(['rm', '-rf', w])
+        os.makedirs(os.path.join(w, 'system'))
+        import shutil
+        shutil.copy(self.env(node)['HOSTS'], os.path.join(w, 'system', 'HOSTS.TXT'))
+        r = subprocess.run([os.path.join(tools, 'mini-dumper'), '-c0f', '../hosts.dmp', 'system/HOSTS.TXT'],
+                           cwd=w, capture_output=True, text=True)
+        if r.returncode:
+            return None, 'mini-dumper: %s' % (r.stderr or r.stdout).strip()
+        tap = os.path.join(node.dir, 'hosts.tap')
+        with open(tap, 'wb') as f:
+            r = subprocess.run([os.path.join(tools, 'cat36'), '-Wtape', '-Xtape7', os.path.join(node.dir, 'hosts.dmp')],
+                               stdout=f, stdin=subprocess.DEVNULL)
+        if r.returncode:
+            return None, 'cat36 failed'
+        return tap, None
+
+    def update_hosts(self, node, con):
+        """With the system up: load the generated host table into
+        <SYSTEM>HOST-NAME/DESCRIPTOR-FILE.TXT (a new version) from a magtape;
+        (ok, message).  The caller restarts the system."""
+        tap, why = self.hosts_tape(node)
+        if not tap:
+            return False, why
+        ok, msg = self.operator(node, con)
+        if not ok:
+            return False, msg
+        con.quiet(1, 5)
+        if not con.simh_prompt(self.wru):
+            return False, 'no sim> prompt'
+        m = con.mark()
+        con.send('attach -r mta0 %s\r' % tap)
+        con.wait(r'sim> ', 5, since=m)
+        con.send('c\r')
+        con.quiet(1, 5)
+        steps = [('DUMPER\r', r'DUMP, LOAD, CHECK, OR SINGLE\?'), ('L', r'SPECIFIC USERS\?'),
+                 ('N', r'INTO SAME DIRECTORY\(S\)\?'), ('Y', r'TYPE MAG TAPE UNIT NUMBER:'),
+                 ('0', r'TYPE N IF NO MORE:'), ('N', r'\n!$'),
+                 ('RENAME <SYSTEM>HOSTS.TXT <SYSTEM>HOST-NAME\026/DESCRIPTOR-FILE.TXT\r', r'DESCRIPTOR-FILE.TXT \['),
+                 ('\r', r'\n!$')]
+        for keys, rx in steps:
+            m = con.mark()
+            con.send(keys)
+            if not con.wait(rx, 60, since=m):
+                return False, 'no %r after %r (arpa console %s)' % (rx, keys, node.id)
+            con.quiet(1, 5)
+        m = con.mark()
+        con.send('LOGOUT\r')
+        con.wait(r'KILLED JOB|USED', 20, since=m)
+        con.quiet(1, 5)
+        if con.simh_prompt(self.wru):
+            con.send('detach mta0\r')
+            con.quiet(1, 3)
+            con.send('c\r')
+        open(os.path.join(node.dir, 'installed-hosts'), 'w').write((sha(self.env(node)['HOSTS']) or '') + '\n')
+        return True, 'host table loaded into <SYSTEM>HOST-NAME/DESCRIPTOR-FILE.TXT'
+
+    # -- halting TENEX properly from whatever the console is doing
+    def stop(self, node, con):
+        def at(rx, n=120):
+            return re.search(rx, con.tail(n).rstrip(' \n'))
+        def quit_simh(why):
+            if not con.simh_prompt(self.wru):
+                return False, why + '; no sim> prompt'
+            con.send('q\r')
+            return True, why
+        if at(r'sim> ?$'):
+            con.send('q\r')
+            return True, 'was at sim>; simulator left'
+        if 'HALT TENEX' in con.text(since=0) and at(r'\n\.$'):
+            return quit_simh('TENEX was halted')
+        ok, msg = self.operator(node, con)
+        if not ok:
+            return False, msg
         con.quiet(1, 5)
         m = con.mark()
         con.send('QUIT\r')

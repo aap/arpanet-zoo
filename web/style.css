@@ -495,3 +495,24 @@ dialog p { font-size: 13px; line-height: 19px; margin: 0 0 16px; white-space: pr
   .top { flex-wrap: wrap; height: auto; padding-bottom: 6px; }
   .command { grid-template-columns: minmax(0, 1fr); height: auto; padding: 6px 12px; }
 }
+
+/* several machines, foreign segments (doc/design.md) */
+:root { --foreign: #b9a6e0; }
+.st-unreachable { color: var(--red); }
+.st-seen { color: var(--foreign); }
+.st-foreign, .st-silent { color: #8f84a8; }
+.state.st-foreign::before { background: none; border: 1px dashed currentColor; }
+.where { font-size: 11px; color: var(--dim); }
+.lock { font-size: 11px; color: var(--foreign); border: 1px dashed #6d5f8c; padding: 3px 8px; margin-right: 8px; }
+#graph .f-unreachable { fill: var(--red); }
+#graph .f-seen, #graph .f-foreign { fill: var(--foreign); }
+#graph .det.f-foreign { fill: #9a8cbb; }
+#graph .box.foreign { fill: #14121b; stroke: #6d5f8c; stroke-dasharray: 6 3; }
+#graph .wire.foreign { stroke: #6d5f8c; stroke-dasharray: 4 3; }
+#graph .imp-sq.foreign { stroke-dasharray: 3 2; }
+#graph .imp-sq.s-seen { fill: #2a2440; stroke: var(--foreign); }
+#graph .imp-sq.s-foreign { fill: none; stroke: #8f84a8; }
+#graph .imp-sq.s-unreachable { fill: #2a1616; stroke: var(--red); stroke-dasharray: 2 2; }
+#graph .ln.l-unreachable { stroke: var(--red); stroke-dasharray: 2 4; }
+#graph .ln.l-foreign { stroke: #6d5f8c; stroke-width: 1.4; stroke-dasharray: 5 3; }
+#graph .ln.l-unjoined { stroke: #6d5f8c; stroke-width: 1.2; stroke-dasharray: 1 4; }
