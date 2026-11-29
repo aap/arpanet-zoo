@@ -1,0 +1,291 @@
+# arpanet-zoo
+
+A small ARPANET of the 1970s under emulation, described in one file and run
+with one command.  Three IMPs (the original IMP program on simulated
+Honeywell 316s) joined by modem lines carry five hosts of four kinds:
+
+| Host | Address | System | Machine |
+|---|---|---|---|
+| BBN-TENEX (BBN-SYSTEM-C, BBNC) | IMP 49 host 3 = 241 = 361 octal | BBN TENEX 1.34.0 (1975) | KA10 with BBN pager, SA-10 and 3330s |
+| SRI-AI | IMP 2 host 1 = 66 = 102 octal | SRI-AIC TENEX 1.33.23 (1975) | KA10, RP10 and RP02s |
+| UTAH-20 | IMP 4 host 3 = 196 = 304 octal | TOPS-20AN Release 4 (1980) | KL10 model B, RP06, AN20 |
+| ELF | IMP 49 host 1 = 113 = 161 octal | ELF-I, ISI VOICE (1974) | PDP-11/45 with an ISI IMP interface |
+| LINUX | IMP 49 host 2 = 177 = 261 octal | this computer: linux-ncp | — |
+
+`network.json` is the description: IMPs, the lines between them, hosts with
+their addresses and what they are, where their software comes from.  `arpa`
+derives everything else from it — ports, IMP configurations, host tables in
+each system's format — starts and stops the nodes in a tmux server of its
+own, tells their state from evidence, and gets you onto their consoles and
+terminals.  Each family of systems is a *cage* that knows how to build,
+install, run and halt itself (`cages/`, doc/cages.md); TENEX is the cage
+around [tenex-zoo](https://github.com/aap/tenex-zoo).
+
+`arpa graph` (here with everything up):
+
+    arpanet-zoo   (=== line up, --- line down, ... planned; port offset 400)
+
+    IMP 49  BBN    up
+      |  mi1 ======= IMP 2   (up)
+      |  mi2 ....... IMP 5   (planned)
+      +-- h1 ELF           161  up net on  ELF-I, ISI VOICE configuration (1974)
+      +-- h2 LINUX         261  up net on  this Linux machine: linux-ncp's ncpd, nc
+      `-- h3 BBN-TENEX     361  up net on  BBN TENEX 1.34.0, BBN-SYSTEM-C (Dec 1975
+
+    IMP 2   SRI    up
+      |  mi1 ======= IMP 49   (up)
+      |  mi2 ======= IMP 4   (up)
+      |  mi3 ....... IMP 5   (planned)
+      `-- h1 SRI-AI        102  up net on  SRI-AIC TENEX 1.33.23 (May 1975)
+
+    IMP 4   UTAH   up
+      |  mi1 ======= IMP 2   (up)
+      +-- h1 UTAH-10       104  planned    UTAH TENEX 1.28.03 (1972), from the 1.28
+      `-- h3 UTAH-20       304  up net on  TOPS-20AN Release 4, Monitor 4(3247) (19
+
+    IMP 5   BBN    planned
+      |  mi1 ....... IMP 49   (planned)
+      |  mi2 ....... IMP 2   (planned)
+      +-- h1 BBN-TENEXA    105  planned    BBN TENEX 1.29 (1972), System A
+      `-- h2 BBN-TENEXB    205  planned    BBN TENEX 1.29 (1972), System B
+
+    IMP 50  BBN    planned
+      `-- h1 BBN-TENEXD    162  planned    BBN TENEX (1975)
+
+    (SUMEX-AIM, 56 = 70 octal, offline: runs in tenex-zoo (sumex/run.sh), not networked)
+
+`arpa graph --dot | dot -Tsvg > net.svg` draws it with Graphviz.
+
+## Quick start
+
+Needs Linux, Python 3, git, a C compiler and make, tmux, telnet; libpcre2,
+libpng, zlib, SDL2 for the simulators.
+
+    ./arpa build                 # clone and build: simulators, tenex-zoo, linux-ncp, macro11, ELF sources (run/ext)
+    ./arpa install bbn-tenex     # about a minute each: fresh disks with this network's host table
+    ./arpa install sri-ai
+    ./arpa install elf           # assembles ELF with the host table (seconds)
+    ./arpa install utah-20       # needs DEC's tapes: see "What each cage needs"
+    ./arpa up all                # IMPs first, then the hosts, each in a window
+    ./arpa status                # what runs, and why arpa thinks so
+    ./arpa telnet sri-ai         # TELNET over the ARPANET from the Linux host (^] leaves)
+    ./arpa test                  # the network test, PASS/FAIL, about 4 minutes
+    ./arpa down all              # halts every system properly, then the IMPs
+
+Systems that boot need a minute or two before they are on the net (`arpa
+status`: `net on`).  The first TELNET or FTP after a start may fail with
+`host is disconnected` or time out; try again.
+
+| Command | |
+|---|---|
+| `arpa list [--json]` | the nodes, addresses, ports (static) |
+| `arpa status [--json] [NODE...]` | state of each node and line, with the evidence |
+| `arpa graph [--dot]` | the picture above |
+| `arpa gen` | writes run/gen: IMP configs, host tables, node environments (`up` and `install` do it too) |
+| `arpa build [SOURCE\|NODE...]` | fetch, patch and build (again only when a recipe changed) |
+| `arpa install NODE` | fresh disks (the host table goes onto them here) |
+| `arpa up [NODE...\|all]`, `arpa down [--force] [NODE...\|all]` | start, halt properly |
+| `arpa console NODE` | the simulator console (tmux; control-B d detaches) |
+| `arpa tty NODE` | a terminal line of the host (telnet to its port) |
+| `arpa telnet HOST`, `arpa ftp HOST` | from the Linux host over the net (FTP commands: `login`, `put`, `get`, `dir`, `bye` ...) |
+| `arpa log [-n N] [-f] [NODE...]` | consoles and operator logs, merged, with times |
+| `arpa images pack\|unpack DIR` | ready-to-run disks (TENEX packs, the TOPS-20 RP06) |
+| `arpa test [CHECK...]` | `arpa test --list` shows the checks |
+
+Logins: TENEX `LOGIN GUEST SECRET 1` (OPERATOR/OPERATOR), TOPS-20 `LOGIN
+GUEST SECRET`.  Halting by hand: TENEX `ENABLE OPERATOR`, `QUIT`, `H`, `.`;
+TOPS-20 as OPERATOR `ENABLE`, `^ECEASE +0:0:1`; then the simulator's
+control-\ (IMP, ELF: control-E) and `q`.  `arpa down` does exactly that, from
+whatever state the console is in.
+
+## Where things are
+
+    arpa                    the program (standard-library Python)
+    lib/arpazoo.py          its library: description, ports, gen, tmux, status, start/stop, build
+    network.json            the network
+    network.local.json      your local overlay (gitignored; see below)
+    cages/imp               IMP program on the H316 (configs generated)
+    cages/tenex             tenex-zoo's System C, SRI-AI (and SUMEX)
+    cages/tops-20           TOPS-20AN V4 on the KL10 (scripts; DEC's files from you)
+    cages/elf               ELF-I: build from the SAIL sources, run on the PDP-11
+    cages/linux             linux-ncp's ncpd and mail server
+    patches/                to the simulators, tenex-zoo, linux-ncp (below)
+    tests/nettest.py        arpa test; tests/dummy-cage + dummy-overlay.json: the cage interface's test
+    doc/design.md           decisions, states, the --json schema for a web view
+    doc/cages.md            how to write a cage
+    run -> runtime          (gitignored) clones and builds (ext/), generated files (gen/),
+                            per node (nodes/ID/: console.raw/.log, pid, env.sh, disks of TOPS-20 and ELF),
+                            tmux socket, test transcripts
+
+`run` is a symlink (here to `/var/tmp/arpanet-zoo`) or a directory;
+`ARPA_RUN=dir` or `"runtime"` in an overlay puts it elsewhere.
+
+## network.json
+
+    {
+      "name": "...", "description": "...",
+      "portoffset": 0,                      every port + this (ARPA_PORTOFFSET overrides)
+      "runtime": "run",                     relative to the repository
+      "sources": {NAME: {"git": URL, "ref": COMMIT, "am": [patches], "apply": [patches],
+                         "make": [targets], "makeargs": [...], "mirror": LOCAL-REPO}},
+      "settings": {CAGE: {...}},           per-cage settings (DEC's tape paths ...), for overlays
+      "cages": {NAME: {"path": DIR}},      a cage name for a directory elsewhere
+      "imps":  [{"number": 49, "site": "BBN", "state": "active|planned|offline",
+                 "machine": "...", "note": "..."}],
+      "lines": [{"imps": [49, 2], "state": "...", "note": "..."}],
+      "hosts": [{"name": "BBN-TENEX", "nicknames": [...], "aliases": [...],
+                 "imp": 49, "host": 3,      the address: IMP and host interface 0-3
+                 "cage": "tenex", "system": "system-c",   cage, and what the cage needs
+                 "type": "TENEX|TOPS20|ELF|DEC|ITS|...", "server": true, "user": true,
+                 "new": true,               the host table's NEW flag (below)
+                 "table": true,             in the generated host tables
+                 "state": "active|planned|offline",
+                 "os": "...", "machine": "...", "needs": "...", "note": "..."}]
+    }
+
+Derived, never stored: the host number (`64*host + imp`, decimal and octal),
+the modem line numbers (each IMP numbers its lines in the order of
+`"lines"`), every port (`class base + 100*k + n + offset`, doc/design.md).
+`aliases` are names for arpa only; `nicknames` go into the host tables.
+`"machine"` is reserved for hosts on other computers (not implemented).
+
+**The NEW flag**: every entry gets `NEW`, also for hosts that only speak the
+old protocols: TENEX takes a host without it for one that does not know the
+NCP's resynchronisation commands and, at every interface reset from its
+IMP, declares it dead and kills its connections (tenex-zoo
+`userland/README.md`).  **Host 0**: with the IMP patch that drops the
+status reports (see `cages/imp`, run/gen/impN.simh), each IMP reports to
+host 0 of the lowest-numbered other IMP that is up: keep host 0 free there
+(`arpa gen` warns).
+
+## Adding a host
+
+1. Add an entry to `hosts` (or to your overlay): a free address on an IMP,
+   a cage, the flags.  `arpa list` shows the derived number and ports.
+2. `arpa gen`: the IMP's configuration gets the interface, every host table
+   gets the entry.
+3. Systems that keep their table on disk need `arpa install NODE` (TENEX,
+   TOPS-20, ELF's table is in its source); `arpa status` says
+   `host table changed since the install` until then.  Then restart the IMP
+   (`arpa down imp49; arpa up imp49`) and start the new host.
+
+## Local machines (not in the repository)
+
+Some machines may not be published — BBN's 1972 systems A and B come from a
+private tape.  They join a local network through an **overlay** and a
+**cage of their own**, outside the repository:
+
+* `network.local.json` next to `network.json` is read after it when it
+  exists, and is gitignored; or name the files: `ARPA_NETWORK=a.json:b.json`.
+* Merge rule: scalars replace; `sources`, `settings`, `cages` merge per key;
+  IMPs merge by number, hosts by name, lines by their two IMPs.  An entry
+  that exists already takes the overlay's fields — `"state": "active"`
+  turns a planned IMP, line or host on — and new ones are added at the end.
+  Paths in an overlay are relative to the overlay file.
+* Everything generated from it (host tables, IMP configurations,
+  environments) goes to `run/`, never into committed files; `arpa list`
+  marks overlay entries with `*`.
+
+For systems A and B (they are listed as planned on IMP 5 here), an overlay
+like this, with your own paths:
+
+    {
+      "imps":  [{"number": 5, "state": "active"}],
+      "lines": [{"imps": [49, 5], "state": "active"}, {"imps": [5, 2], "state": "active"}],
+      "hosts": [
+        {"name": "BBN-TENEXA", "state": "active", "cage": "/home/you/tenex129/cage", "system": "a"},
+        {"name": "BBN-TENEXB", "state": "active", "cage": "/home/you/tenex129/cage", "system": "b"}
+      ]
+    }
+
+and a cage — a directory with a `cage.sh` (doc/cages.md has the interface;
+`tests/dummy-cage/cage.sh` is a complete small one).  For the 1.29 systems
+of `fable-run/` it would look like this; their `run.sh` takes `PORTOFFSET`
+but computes its own ports, so it needs the same small change tenex-zoo got
+(take `DCPORT` and `IMPLINK` from the environment when they are set):
+
+    #!/bin/sh
+    # cage.sh for BBN TENEX 1.29, systems A and B (fable-run): local only
+    F=/home/you/fable-run                      # where run.sh is
+    case "$ARPA_NAME" in BBN-TENEXA) L=lite;; *) L=;; esac
+    case "$1" in
+    start)  cd $F && DCPORT=$ARPA_TTYPORT IMPLINK=$ARPA_IMPLINK exec ./run.sh $L restart net ;;
+    stop)   # EXEC 1.28: plain ENABLE; then QUIT, H, . at the mini-exec
+            "$ARPA" _send $ARPA_NODE '\003' 0; sleep 3
+            "$ARPA" _send $ARPA_NODE 'LOGIN OPERATOR OPERATOR 1\r'; sleep 5
+            "$ARPA" _send $ARPA_NODE 'ENABLE\r'; sleep 2
+            "$ARPA" _send $ARPA_NODE 'QUIT\r'; sleep 3
+            "$ARPA" _send $ARPA_NODE 'H.' 0.3
+            "$ARPA" _expect $ARPA_NODE 'HALT TENEX' 30 || exit 1
+            sleep 3; "$ARPA" _send $ARPA_NODE '\034' 0; sleep 2; "$ARPA" _send $ARPA_NODE 'q\r' ;;
+    status) if grep -aq 'HALT TENEX' console.raw; then echo halted -
+            elif grep -aq 'NETWORK ON, IMP ON' console.raw; then echo up on
+            elif grep -aq 'IN OPERATION' console.raw; then echo up off
+            else echo starting -; fi ;;
+    tty)    echo $ARPA_TTYPORT ;;
+    *)      exit 3 ;;
+    esac
+
+(They ask for the date and time at the start: the cage's `start` or the
+do-files must answer.  The host table on their disks is the 1972 one; to
+have them know the others, install `$ARPA_HOSTS_TENEX` the way their
+install does.)  `arpa test dummy-cage` checks the mechanism with a dummy
+host from `tests/dummy-overlay.json`.
+
+## What each cage needs
+
+* **imp** — Open SIMH's H316 (`open-simh`, ref 87eb7d5) with
+  `patches/h316-udp.patch` (UDP errors not fatal; the IMP repeats its ready
+  line), `h316-eom.patch` (end of message with the last word, except for a
+  message of exactly 32 bits — see below), `h316-status.patch` (the
+  interfaces' state in a file, for `arpa status`).  The IMP program and its
+  generic configuration (`impcode.simh`, `impconfig.simh`, from
+  github.com/obsolescence/arpanet) are still taken from the tenex-zoo
+  checkout's `net/`; they should move into this cage.  The three deposits
+  into the IMP program are written, with their reasons, into each
+  `run/gen/impN.simh`.
+* **tenex** — a tenex-zoo checkout (`run/ext/tenex-zoo`, at b2f1202 plus
+  `patches/tenex-zoo.diff`), its own `setup.sh` for its submodules and
+  tools, and the KA10 simulator (`ka10-simh`, aap's `fable/imp` at 5bd68975
+  plus the four KL10 commits as `patches/000[1-4]`, which also gives
+  `pdp10-ki` and `pdp10-kl`).  The packs live in the checkout
+  (`system-c/media`, `sri-ai/media`).
+* **tops-20** — `pdp10-kl` (same tree) and **DEC's files, which you must
+  supply** (licence: they are not in this repository and must not be):
+  TOPS-20AN V4 installation tape `BB-5254D-BM.tap` and the front-end loaders
+  `mtboot.exb` and `boot.exb` (`cages/tops-20/files/tapes-README.md` has
+  sizes and MD5s; Richard Cornwell's TOPS-20 V4 kit has them).  Tell arpa
+  where they are in `network.local.json`:
+
+      "settings": {"tops-20": {"tape": "/path/BB-5254D-BM.tap",
+                               "mtboot": "/path/mtboot.exb", "boot": "/path/boot.exb"}}
+
+  The installed RP06 (`run/nodes/utah-20/media/ps.rp06`) holds DEC's
+  software too: keep it out of public places.
+* **elf** — `pdp11` from the same Open SIMH tree with `patches/pdp11-ii.patch`
+  (the ISI/ANTS IMP interface), Rhialto's `macro11`, the ELF sources
+  (github.com/pdp11/elf-operating-system); `cages/elf/tools` has the SAIL
+  text converter and the linker, `elf-src.diff` the MACN11-dialect edits.
+  On its console, `CO` `BBN-TENEX`⏎ connects, control-@ returns to ELF's
+  `#`, `CL` closes; ELF ends lines with a bare CR, so type control-J after
+  RETURN when talking to TENEX.
+* **linux** — linux-ncp (`f76665b` + `patches/linux-ncp.patch`, the TENEX
+  work's changes, + `linux-ncp-ready.patch`).
+
+`arpa build` clones from the URLs in `network.json`.  On a machine that has
+local copies, an overlay can point each source at one (`"sources":
+{"tenex-zoo": {"mirror": "/path/to/clone"}}`, and for tenex-zoo's submodules
+`"settings": {"tenex": {"submodule-mirrors": {"tenex": "/path", ...}}}`).
+
+## The patches
+
+| Patch | For | What |
+|---|---|---|
+| `tenex-zoo.diff` | tenex-zoo (upstream candidate) | run.sh takes `DCPORT`, `IMPLINK`, `HOSTS`, `PDP10KA` (`PDP10KI` for SUMEX) from the environment; mkmedia/mktape use `HOSTS`; setup.sh skips building its own simulators when `PDP10KA`/`H316` are given; the fixed `net/h316-eom.patch` and its README text.  All backwards compatible. |
+| `h316-eom.patch` | the H316 | as tenex-zoo's, fixed: a message of exactly two words (a leader only, as the NOPs of ELF and ncpd) gets its end of message in the following empty transfer, because the IMP reads the leader in one two-word transfer and takes an end right after it as "less than 32 bits" (error in leader, `HISHRT`); before the fix every NOP of ELF and of ncpd was answered with an error. |
+| `h316-status.patch` | the H316 | `H316_STATUS=file`: host and modem interfaces' state, four times a simulated second |
+| `h316-udp.patch` | the H316 | tenex-zoo's, unchanged |
+| `pdp11-ii.patch` | the PDP-11 | ELF's IMP interface (findings 27) |
+| `0001`-`0004` | ka10-simh | the TOPS-20 work's KL10 fixes and the AN20 (findings 28) |
+| `linux-ncp.patch` | linux-ncp | the Linux-host work's changes (branch `tenex`, 2cf13ca) |
+| `linux-ncp-ready.patch` | linux-ncp | ncpd takes the IMP's ready line also from a datagram that carries nothing else.  Needed with the fixed eom patch: before, the IMP's error replies to ncpd's NOPs were what told ncpd that the IMP was up. |

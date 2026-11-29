@@ -74,8 +74,11 @@ class Cage(CageBase):
             old = json.load(open(sf))
         except (OSError, ValueError):
             old = {}
+        pid = open(os.path.join(node.dir, 'pid')).read().split()[0]
+        if old.get('pid') != pid:
+            old = {}             # from an earlier run of the simulator
         def sample(d, ver):
-            x = {'t': time.time(), 'ver': list(ver)}
+            x = {'t': time.time(), 'ver': list(ver), 'pid': pid}
             for k, _ in mls:
                 x['mi%d' % k] = d.get('mi%d' % k, {}).get('rx')
             return x

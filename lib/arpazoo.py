@@ -606,6 +606,8 @@ class ShellCage(CageBase):
             env.update({k: str(v) for k, v in node_env(self.net, node).items()})
         env['ARPA'] = ARPA
         env['ARPA_CAGE'] = self.path
+        if node is not None:
+            os.makedirs(node.dir, exist_ok=True)
         return subprocess.run([os.path.join(self.path, 'cage.sh'), what], env=env,
                               cwd=node.dir if node is not None else self.path,
                               capture_output=capture, text=True, timeout=timeout)
@@ -659,7 +661,8 @@ def node_env(net, n):
                   'ARPA_IMPPORT': n.port('imp-host'), 'ARPA_HOSTPORT': n.port('host-imp'),
                   'ARPA_IMPHOST': net.impnum[n.imp].get('machine', '127.0.0.1') if n.imp in net.impnum else '127.0.0.1',
                   'ARPA_IMPLINK': '%d:%s:%d' % (n.port('host-imp'), '127.0.0.1', n.port('imp-host')),
-                  'ARPA_TTYPORT': n.port('tty'), 'ARPA_CONSOLEPORT': n.port('console')})
+                  'ARPA_TTYPORT': n.port('tty'), 'ARPA_CONSOLEPORT': n.port('console'),
+                  'ARPA_SYSTEM': n.get('system') or ''})
         for fmt in ('tenex', 'tops20', 'elf'):
             e['ARPA_HOSTS_' + fmt.upper()] = os.path.join(net.gen, HOSTFILES[fmt])
     return e

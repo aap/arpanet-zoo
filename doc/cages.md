@@ -1,0 +1,115 @@
+# Cages: how arpa runs a kind of system
+
+A *cage* is a directory that knows how to build, install, start, stop and
+judge one family of systems.  `arpa` knows nothing about TENEX, TOPS-20 or
+ELF itself: every system-specific step is in a cage.  The repository has
+five (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`); a cage can also live
+anywhere on disk, which is how machines that cannot be published (BBN's 1972
+systems A and B) join a local network (README, "Local machines").
+
+## Where a host's cage is found
+
+The host entry's `"cage"`:
+
+* a bare name (`"tenex"`): `cages/tenex` of the repository, unless the
+  network's `"cages"` section maps the name to a path
+  (`"cages": {"tenex129": {"path": "../fable-run/cage"}}`, relative to the
+  file that says it);
+* a path (anything with a `/`: `"./my-cage"`, `"/home/me/cages/bbn129"`):
+  relative to the network file that defines the host.
+
+The directory holds `cage.py` (a Python class, the full interface) or
+`cage.sh` (a shell script, the small interface).  Both are only *called* by
+arpa; they run with the node's environment (below) and must not write
+anything into the repository: their working files go to the node's
+directory `run/nodes/ID/` or to their own trees under `run/ext/`.
+
+## The node's environment
+
+Every command a cage runs gets these (also written to `run/nodes/ID/env.sh`
+by `arpa gen`):
+
+| Variable | Meaning |
+|---|---|
+| `ARPA_NODE`, `ARPA_NAME` | the node's id (window name, lower case) and name (`BBN-TENEXA`) |
+| `ARPA_NODEDIR` | `run/nodes/ID`: the node's own directory (console log, pid, its files) |
+| `ARPA_RUN`, `ARPA_EXT`, `ARPA_GEN`, `ARPA_REPO` | runtime directory, built sources, generated files, the repository |
+| `ARPA_NETWORK` | the network files in use (for calling `$ARPA` back) |
+| `ARPA_IMP`, `ARPA_HOSTINDEX` | the address: IMP number and host interface (0-3) |
+| `ARPA_HOST`, `ARPA_HOSTOCT` | the host number, decimal and octal (`ARPA_HOST = 64*index + IMP`) |
+| `ARPA_IMPPORT`, `ARPA_HOSTPORT` | UDP ports of the link to the IMP: the IMP's end and the host's |
+| `ARPA_IMPLINK` | the same as simh wants it: `HOSTPORT:127.0.0.1:IMPPORT` (`attach -u imp $ARPA_IMPLINK` on the KA10) |
+| `ARPA_SYSTEM` | the host entry's `"system"` (which system of the cage), or empty |
+| `ARPA_TTYPORT` | a TCP port for the host's terminal lines (DC10 etc.), if it has any |
+| `ARPA_CONSOLEPORT` | a TCP port reserved for the simulator's console, if wanted |
+| `ARPA_HOSTS_TENEX` | the host table in TENEX's format (`HOST-NAME/DESCRIPTOR-FILE.TXT`, CRLF) |
+| `ARPA_HOSTS_TOPS20` | the same for TOPS-20 (`HSTNAM.TXT`, LF, type `TOPS20`) |
+| `ARPA_HOSTS_ELF` | ELF-I's tables as MACRO-11 source (`elftbl.m11`'s `$DFH`/`$DFDIR` lists) |
+| `ARPA_PORTOFFSET` | the network's port offset |
+| `ARPA` | (shell cages) the arpa program, for `$ARPA _send` / `$ARPA _expect` |
+
+The host tables list every active and planned host of the network (not the
+`offline` ones, nor those with `"table": false`), with each nickname on a
+line of its own; a cage that keeps its table on the system's disk has to put
+it there at `install` and should say in its status when the table changed
+since (the TENEX and TOPS-20 cages do).
+
+## The shell interface: cage.sh
+
+`cage.sh COMMAND`, run in `$ARPA_NODEDIR` with the environment above.
+Exit status 3 means "not supported: do the default".
+
+| Command | Called by | Must |
+|---|---|---|
+| `start` | `arpa up` | run the system **in the foreground** (it becomes the process of the node's tmux window; use `exec`).  Its terminal is the node's console: `arpa console`, and what it prints goes to `console.raw` / `console.log`. |
+| `stop` | `arpa down` | halt the system properly, typing into the console with `"$ARPA" _send "$ARPA_NODE" 'TEXT\r' [DELAY]` and waiting with `"$ARPA" _expect "$ARPA_NODE" REGEX [SECONDS]` (both on `console.raw`; `_expect` looks at everything since the start).  Exit 0 when the system is down and its process is ending; non-zero (and a message) when not.  Default: simh's control-\ then `q`. |
+| `status` | `arpa status` (only while the process lives) | print one line `STATE [on\|off\|-] [evidence...]`: STATE one of `starting up halted unknown`, then the network state as the system sees it.  Default: `up`. |
+| `installed` | `arpa up` | exit 0 when the system can boot (its disks exist). |
+| `install` | `arpa install` | make the system's disks afresh (it may start the system itself). |
+| `build` | `arpa build` | fetch and build what the cage needs (no node environment). |
+| `tty` | `arpa tty` | print the TCP port of a terminal line, if any. |
+
+`tests/dummy-cage/cage.sh` is a complete (trivial) example, used by
+`arpa test dummy-cage` through `tests/dummy-overlay.json`.
+
+## The Python interface: cage.py
+
+`cage.py` defines `class Cage(arpazoo.CageBase)`; arpa makes one per cage
+with `Cage(net, path)`.  Everything is optional except `command`; the
+defaults are in `lib/arpazoo.py` (`CageBase`).
+
+| Member | |
+|---|---|
+| `sources` | names of `network.json` `"sources"` that `arpa build` must fetch for it |
+| `tables` | host-table formats it uses (documentation; all are always generated) |
+| `wru` | the simulator's WRU character (b'\034' = control-\; the H316 and PDP-11 use control-E) |
+| `workdir(node)` | where its process runs (the pid's cwd is checked against it); default the node's directory |
+| `command(node)` | the shell command for the node's window (`exec ./run.sh net`) |
+| `install_command(node)` | the same for an install that runs in the window |
+| `env(node)` | the environment (start from `super().env(node)` = the table above) |
+| `build()` | after the sources are fetched: build tools, prepare trees |
+| `installed(node)` / `install(node)` | whether it can boot; make its disks.  `arpazoo.start_node(net, node, mode='install')` runs `install_command` in the window, `Console` waits on it, `stop_node` halts it. |
+| `after_start(node, con)` | something to type once the system runs (ELF: a RETURN to get its herald) |
+| `stop(node, con)` | halt properly; return `(ok, message)`.  `con` is a `Console`: `mark()`, `wait(regex, timeout, since=None)`, `quiet(secs)`, `tail(n)`, `text(since)`, `send(text, delay)`, `simh_prompt(wru)` |
+| `status(node, con)` | `{'state': ..., 'net': 'on'\|'off'\|None, 'evidence': [strings]}` (and, for IMPs, `lines`/`interfaces`) |
+| `oplogs(node)` | `[(label, path)]`: files the system writes its operator's log to; arpa follows them into `run/nodes/ID/LABEL.log` with times (`arpa log`) |
+| `tty(node)` | the TCP port of a terminal line, or None |
+| `images(op, dir)` | `'pack'`/`'unpack'` ready-to-run disks into/from `dir`; a message, or None if it has none |
+
+What arpa does around the cage: it writes the node's pid (the window's
+process) to `run/nodes/ID/pid` and judges "alive" by `/proc/PID` with the
+cwd check; it pipes the window through `arpa _stamp` (raw console and
+time-stamped lines); it waits for the process to end after `stop`; it never
+kills a simulator itself, except `arpa down --force`, which sends SIGTERM
+(never SIGKILL) to the node's own process tree after a failed stop.
+
+## Rules for a cage
+
+* Halt systems the way their operators did; `stop` must cope with a console
+  that is logged in, inside a program, or already halted, and say so when
+  it cannot.
+* Never kill by name; never touch processes outside the node's own tree.
+* Runtime state (disks, logs, copies of scripts) under `run/`; nothing
+  generated, local or licensed (DEC's tapes) in the repository.
+* Report state from evidence (the console, the operator's log, the IMP's
+  view) and say in `evidence` what it was.

@@ -206,5 +206,6 @@ class Cage(CageBase):
         f = os.path.join(d, 'tenex-images.tar.xz')
         if op == 'unpack' and not os.path.exists(f):
             return None
-        r = subprocess.run(['./images.sh', op, f], cwd=self.zoo(), capture_output=True, text=True)
+        e = dict(os.environ, PDP10KA=os.path.join(self.net.ext, 'ka10-simh', 'BIN', 'pdp10-ka'))
+        r = subprocess.run(['./images.sh', op, f], cwd=self.zoo(), capture_output=True, text=True, env=e)
         return (r.stdout + r.stderr).strip().replace('\n', '; ')

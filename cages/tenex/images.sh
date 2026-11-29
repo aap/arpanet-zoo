@@ -26,7 +26,7 @@ pack)
     ls -l "$F" ;;
 unpack)
     F=${2:?usage: images.sh unpack FILE}
-    [ -x ext/ka10-simh/BIN/pdp10-ka ] || { echo "run ./setup.sh first"; exit 1; }
+    [ -x "${PDP10KA:-ext/ka10-simh/BIN/pdp10-ka}" ] || { echo "run ./setup.sh first"; exit 1; }
     xz -dc "$F" | tar -xSf - || exit 1
     for s in $SYSTEMS; do
         ls $s/media/pack0.* > /dev/null 2>&1 || continue
