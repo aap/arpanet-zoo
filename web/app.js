@@ -757,8 +757,7 @@ function drawSelected() {
       else {
         const w = b.state === 'direct' ? 'up' : b.state === 'relayed' ? 'warn' : 'down';
         const c = b.counters || {};
-        const fam = b.state === 'direct' && b.family ? ` (IPv${b.family})` : '';
-        x += `<span class="st-${w}">${esc((b.state || '?').toUpperCase())}${fam}</span> ${esc(b.detail || '')}`
+        x += `<span class="st-${w}">${esc((b.state || '?').toUpperCase())}</span> ${esc(b.detail || '')}`
           + ((b.public || b.public6) ? ` · we are ${esc([b.public6, b.public].filter(Boolean).join(', '))} to the server` : '')
           + (b.peer ? ` · peer ${esc(b.peer)}` : '')
           + ` · out ${(c.peer_tx || 0) + (c.relay_tx || 0)}, in ${(c.peer_rx || 0) + (c.relay_rx || 0)}`

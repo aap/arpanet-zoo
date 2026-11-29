@@ -242,9 +242,77 @@ directly.  No port needs to be opened on your router, and nothing in
 UDP port, no server is needed: that side runs `arpa link new 12-6 --listen
 PORT`, the other `arpa link add TOKEN --connect=ADDRESS:PORT`.
 
-What does not work: both of us behind symmetric NAT (`arpa link test`
-says "SYMMETRIC NAT") without the relay.  The wifi aap tested from (Nov 2026)
-*is* such a NAT; so the relay is on for his lines.
+What does not work over IPv4: both of us behind symmetric NAT (`arpa link
+test` says "SYMMETRIC NAT") without the relay, and one symmetric NAT with
+an ordinary home router likewise.  The wifi aap tested from (Nov 2026)
+*is* such a NAT.  Over **IPv6** that does not matter (next section).
+
+### Over IPv6 (when IPv4 punching fails)
+
+IPv6 has no NAT: your router passes your machine's own address and port
+unchanged and only keeps a stateful firewall (replies only), which both
+of us sending at the same time opens.  The bridges do it by themselves
+when both machines have IPv6; nothing to configure beyond giving the
+server's IPv6 address (its name has no AAAA record).  Below VPS is the
+server's name, VPS6 its IPv6 address, both from aap.
+
+1. **Have you IPv6?**
+
+       ip -6 addr | grep 'scope global'      # macOS/BSD: ifconfig | grep inet6
+
+   One line or more with an address that does not start with `fe80` or
+   `fd`/`fc` (those are local only): yes.  (`temporary` ones are privacy
+   addresses; fine.)
+
+2. **Both of us**, with your IMP 6 down:
+
+       ./arpa link test --server VPS:4004 --server '[VPS6]:4004'
+
+   It reports per family.  What we want for IPv6: `ANSWERS`, "address NOT
+   translated", "ports preserved"; "a datagram from a server port we
+   never sent to was dropped" is normal (your router's firewall; the
+   punching opens it); "GOT IN" means no firewall at all, also fine.
+
+3. **aap** makes the line with both server addresses (instead of the
+   tokens of the IPv4 section; `arpa link forget ID` the old one first):
+
+       ./arpa link new 12-6 --rendezvous VPS:4004 --rendezvous '[VPS6]:4004'
+
+   and sends you the `arpa link add azlink1:...` line.  **You**:
+
+       ./arpa link add azlink1:...
+       ./arpa link test 6-12        # at the same time as aap's ./arpa link test 12-6 (or his IMP 12 running)
+
+   It lists the candidates of the other end it tried, which answered, and
+   ends with `RESULT: ... DIRECTLY over IPv6`.  Then `arpa up all`;
+   `arpa status` says `direct: over IPv6 to [2a02:...]:...`, the page
+   `UP, IPv6` on the line.
+
+**If it does not work**:
+
+* "no global IPv6 address" or "no IPv6 route": your network gives no
+  IPv6; then only IPv4 (and its relay) is left.  `RESULT: NO COMMON
+  ADDRESS FAMILY` says the same when one of us has only IPv6 and the
+  other only IPv4.
+* IPv6 server `NO ANSWER` although you have addresses: something drops
+  even the replies: the router's IPv6 firewall set to "block all" or
+  "high" (look for "IPv6 firewall" / "allow incoming IPv6 for a device"
+  in its pages), or a firewall on your machine that does more than pass
+  established UDP (most desktop defaults pass it).
+* the server answers, but the line test says the IPv6 candidates were
+  tried and none answered: one of the two routers drops our punching
+  too.  Allowing UDP in to your machine's IPv6 address on the line's
+  port in the router (`arpa link show` names it; 16000 + 100*line +
+  IMP + your offset) fixes it; then even `--listen` works without any
+  server: you `./arpa link new 6-12 --listen PORT`, aap `arpa link add
+  TOKEN --connect='[YOUR-IPV6-ADDRESS]:PORT'`.
+* `conflict`: the server saw two bridges register as the same end of
+  the line (both of us think we have the higher - or the lower - IMP
+  number of it): check `arpa link show` on both sides; side 0 is IMP 6.
+
+Over IPv6 aap and the server see your machine's real IPv6 address (no
+NAT hides it); with privacy addresses one that changes daily.  The line's
+traffic is authenticated as before, not encrypted.
 
 The host links (ITS to IMP 6) and the terminal ports stay on your machine.
 

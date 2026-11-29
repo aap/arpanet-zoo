@@ -1734,13 +1734,13 @@ def run_test(cfg, secs, fw=False, fams=None):
 # Alone (next to rendezvous.py, on a machine without arpanet-zoo): a test peer.
 
 def main(argv):
-    """python3 arpalink.py test TOKEN --imp N [--secs S] [--simulate-firewall] [--ipv4-only|--ipv6-only]
+    """python3 arpalink.py test TOKEN|@FILE --imp N [--secs S] [--simulate-firewall] [--ipv4-only|--ipv6-only]
     [--port P]: the end of IMP N of the link in TOKEN (arpa link new's), as
     arpa link test runs it.  Only for tests: it has no IMP."""
     if len(argv) < 2 or argv[0] != 'test':
         print(main.__doc__)
         return 2
-    e = read_token(argv[1])
+    e = read_token(open(argv[1][1:]).read() if argv[1].startswith('@') else argv[1])
     imp, secs, fw, fams, port = None, 60.0, False, None, 0
     it = iter(argv[2:])
     for a in it:
