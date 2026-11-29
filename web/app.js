@@ -46,6 +46,20 @@ async function api(method, path, body) {
   return d;
 }
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+// innerHTML only when it changed (the periodic refresh): tooltips stay up,
+// and a focused button keeps the focus (found again by its data-act/-term)
+function setHTML(el, html) {
+  if (el._html === html) return;
+  const a = document.activeElement;
+  const key = a && el.contains(a) ? ['data-act', 'data-term', 'data-tact', 'data-job', 'data-ftp'].find((k) => a.hasAttribute(k)) : null;
+  const val = key ? a.getAttribute(key) : null;
+  el.innerHTML = html;
+  el._html = html;
+  if (key) {
+    const b = [...el.querySelectorAll(`[${key}]`)].find((x) => x.getAttribute(key) === val);
+    if (b) b.focus({ preventScroll: true });
+  }
+}
 
 // --- state of the page
 const S = {
@@ -69,6 +83,44 @@ try {
 } catch (x) { /* storage not available */ }
 function save() {
   try { localStorage.setItem('arpa-web', JSON.stringify({ sel: S.sel })); } catch (x) { /* ignore */ }
+}
+
+// --- the map's view (zoom and pan) and the positions dragged by hand
+// view: null = fit the whole network into the panel (follows resizes and
+// refreshes); else {x, y, s}: the map point at the panel's top left corner
+// and the scale (screen pixels per map unit).  ref: the panel size the
+// automatic layout is computed for: the live one while the view fits and
+// nothing was moved, else frozen, so that a zoomed or hand-placed map does
+// not reflow under the reader's eyes.
+const G = {
+  view: null, ref: null, lastRef: [600, 300], content: { x0: 0, y0: 0, x1: 600, y1: 300 },
+  html: '', key: null, pos: {}, geo: null, dragIds: null,
+};
+// S.layout: {ref: [w, h], n: {node id: [x, y]}} of the current profile
+// (host: its box's top left corner; IMP: its centre), in localStorage
+S.layout = { ref: null, n: {} };
+function layoutKey() {
+  const P = S.profiles;
+  const prof = P ? (P.current || (P.arpa_network ? 'env:' + P.arpa_network : '')) : '';
+  return 'arpa-web-layout:' + (S.topo ? S.topo.name : '') + ':' + prof;
+}
+function loadLayout() {
+  const k = layoutKey();
+  if (k === G.key) return;
+  G.key = k;
+  G.view = null;            // another profile: the whole of it in view
+  G.ref = null;
+  S.layout = { ref: null, n: {} };
+  try {
+    const l = JSON.parse(localStorage.getItem(k) || 'null');
+    if (l && l.n && typeof l.n === 'object') S.layout = { ref: Array.isArray(l.ref) ? l.ref : null, n: l.n };
+  } catch (x) { /* storage not available */ }
+}
+function saveLayout() {
+  try {
+    if (Object.keys(S.layout.n).length) localStorage.setItem(G.key || layoutKey(), JSON.stringify(S.layout));
+    else localStorage.removeItem(G.key || layoutKey());
+  } catch (x) { /* ignore */ }
 }
 
 // --- the description and the status, joined
@@ -161,6 +213,12 @@ function ago(iso) {
 // below.  Each IMP's hosts hang above it, the second half below.  Planned
 // IMPs with their hosts, and hosts not on the net, stand in a band below.
 const CW = { 14: 8.4, 11.5: 6.9, 11: 6.6, 10: 6.0, 13: 7.8 };   // char widths of the mono font
+// the fill classes of states that style.css defines: anything else (a state
+// word added later) is drawn as UNKNOWN is, never in SVG's default black
+const FCLS = new Set(['up', 'starting', 'warn', 'halted', 'stopping', 'unknown', 'down', 'planned', 'offline',
+  'inactive', 'accent', 'unreachable', 'seen', 'foreign', 'silent', 'unjoined']);
+const fcls = (st) => 'f-' + (st === 'half' ? 'warn' : FCLS.has(st) ? st : 'unknown');
+const miTitle = (imp, k, peer) => `<title>mi${k}: modem interface ${k} of IMP ${imp}${peer !== undefined ? ', its line to IMP ' + peer : ''}</title>`;
 
 function impOrder(active, lines) {
   const adj = {};
@@ -247,8 +305,12 @@ function drawGraph() {
     }
   }
   const T = S.topo;
-  const Wpanel = Math.max(600, wrap.clientWidth);
-  const Hpanel = Math.max(200, wrap.clientHeight - (emp.hidden ? 0 : emp.offsetHeight + 8));
+  // the panel's size, and the size the layout is made for (see G)
+  G.lastRef = [Math.max(600, wrap.clientWidth), Math.max(200, wrap.clientHeight - (emp.hidden ? 0 : emp.offsetHeight + 8))];
+  const moved = Object.keys(S.layout.n).length > 0;
+  const ref = (moved && S.layout.ref) || G.ref || G.lastRef;
+  const Wpanel = ref[0];
+  const Hpanel = ref[1];
   const active = T.imps.filter(onMap);
   const order = impOrder(active, T.lines);
   const impBy = {};
@@ -311,12 +373,12 @@ function drawGraph() {
       + (anyBand ? 50 : 0);
     return { rows, MX, BW: bw, W: w, scale: Math.min(1, Wpanel / w, Hpanel / h) };
   };
-  let G = geometry(1);
+  let GM = geometry(1);
   for (let k = 2; k <= Math.min(3, cols.length); k++) {
     const g = geometry(k);
-    if (g.scale > G.scale * 1.06) G = g;
+    if (g.scale > GM.scale * 1.06) GM = g;
   }
-  const { rows, MX, BW, W } = G;
+  const { rows, MX, BW, W } = GM;
   const rowOf = {};
   rows.forEach((r, ri) => r.forEach((c) => { rowOf[c.n] = ri; }));
 
@@ -372,6 +434,40 @@ function drawGraph() {
   });
   let bottom = rows.length ? rows[rows.length - 1][0].g.bottom : 100;
 
+  // positions dragged by hand (S.layout) replace the automatic ones; what
+  // touches a moved node is drawn freely (straight lines, elbow wires)
+  const L = S.layout.n;
+  const movedImp = {};
+  G.pos = {};
+  G.hostsOn = {};
+  cols.forEach((c) => {
+    const o = L[c.imp.id];
+    if (o) { ximp[c.n] = o[0]; yimp[c.n] = o[1]; movedImp[c.n] = true; }
+    G.pos[c.imp.id] = [ximp[c.n], yimp[c.n]];
+    G.hostsOn[c.imp.id] = [];
+    c.above.concat(c.below).forEach((h) => {
+      h._moved = false;
+      const oh = L[h.id];
+      if (oh) { h._x = oh[0]; h._y = oh[1]; h._moved = true; }
+      G.pos[h.id] = [h._x, h._y];
+      G.hostsOn[c.imp.id].push(h.id);
+    });
+  });
+  const freeLine = (l) => !!(movedImp[l.imps[0]] || movedImp[l.imps[1]]);
+  const ext = { x0: 0, y0: 0, x1: W, y1: bottom };
+  cols.forEach((c) => {
+    c.above.concat(c.below).filter((h) => h._moved).forEach((h) => {
+      ext.x0 = Math.min(ext.x0, h._x - 4); ext.x1 = Math.max(ext.x1, h._x + BW + 4);
+      ext.y0 = Math.min(ext.y0, h._y - 4); ext.y1 = Math.max(ext.y1, h._y + h._h + 16);
+    });
+    if (movedImp[c.n]) {
+      ext.x0 = Math.min(ext.x0, ximp[c.n] - 90); ext.x1 = Math.max(ext.x1, ximp[c.n] + 150);
+      ext.y0 = Math.min(ext.y0, yimp[c.n] - 20); ext.y1 = Math.max(ext.y1, yimp[c.n] + 62);
+    }
+  });
+  if (moved) bottom = Math.max(bottom, ext.y1);
+  G.geo = { BW, BH, PBH, GAPX, MX, W, Wpanel, Hpanel, cols, hb };
+
   const rts = routes();
   const routeHosts = new Set();
   const routeEdges = new Set();
@@ -407,16 +503,36 @@ function drawGraph() {
     else if (h.config !== 'active') cls += ' planned';
     else if (v.s && v.s.imp_sees_ready) cls += ' ready';
     if (routeHosts.has(h.id)) cls += ' route';
-    const d = above
-      ? `M${cx} ${h._y + h._h} V${g.combA} H${xi} V${g.yBus - 9}`
-      : `M${xi} ${g.yBus + 9} V${g.combB} H${cx} V${h._y}`;
+    const yi = yimp[h.address.imp];
+    let d;
+    let ly;
+    if (!h._moved && !movedImp[h.address.imp]) {
+      d = above
+        ? `M${cx} ${h._y + h._h} V${g.combA} H${xi} V${g.yBus - 9}`
+        : `M${xi} ${g.yBus + 9} V${g.combB} H${cx} V${h._y}`;
+      ly = above ? h._y + h._h + 12 : g.combB + 14;
+    } else if (h._y + h._h <= yi - 14) {
+      // placed by hand: an elbow from the box's edge to the IMP
+      const ym = Math.round((h._y + h._h + yi - 9) / 2);
+      d = `M${cx} ${h._y + h._h} V${ym} H${xi} V${yi - 9}`;
+      ly = h._y + h._h + 12;
+    } else if (h._y >= yi + 14) {
+      const ym = Math.round((h._y + yi + 9) / 2);
+      d = `M${xi} ${yi + 9} V${ym} H${cx} V${h._y}`;
+      ly = h._y - 5;
+    } else {
+      const left = cx < xi;
+      const sx = left ? h._x + BW : h._x;
+      const yc = Math.round(h._y + h._h / 2);
+      d = Math.abs(yc - yi) < 9 ? `M${sx} ${yi} H${xi + (left ? -9 : 9)}` : `M${sx} ${yc} H${xi} V${yc < yi ? yi - 9 : yi + 9}`;
+      ly = h._y + h._h + 12;
+    }
     wires.push(`<path class="${cls}" d="${d}"/>`);
     if (h.config === 'active' && v.s && v.s.pid) {
       const ready = v.s.imp_sees_ready;
       const txt = ready === true ? 'ready' : ready === false ? 'not ready' : '';
       if (txt) {
-        const ly = above ? h._y + h._h + 12 : g.combB + 14;
-        labels.push(`<text class="small ${ready ? 'f-up' : 'f-warn'}" x="${cx + 5}" y="${ly}">${txt}</text>`);
+        labels.push(`<text class="small ${ready ? 'f-up' : 'f-warn'}" x="${cx + 5}" y="${ly}"><title>${esc(h.name)}'s ready line as IMP ${h.address.imp} sees it (host interface ${h.address.host})</title>${txt}</text>`);
       }
     }
   };
@@ -442,14 +558,14 @@ function drawGraph() {
     }
     return { st: st === 'up' && s.path === 'relayed' ? 'half' : st, word };
   };
-  const lineCls = (lw, rt) => (rt ? 'f-accent' : 'f-' + (lw.st === 'half' ? 'warn' : lw.st === 'inactive' ? 'planned' : lw.st));
+  const lineCls = (lw, rt) => (rt ? 'f-accent' : fcls(lw.st));
   const across = (l) => {
     const ia = impBy[l.imps[0]]; const ib = impBy[l.imps[1]];
     const via = l.via ? (l.via.rendezvous ? ', rendezvous' : l.via.listen ? ', listening' : ', connecting') : '';
     return l.border ? ' (to ' + (ia.segment || ib.segment) + via + ')'
       : (multi() && l.machines && l.machines[0] !== l.machines[1] ? ' (LAN' + via + ')' : via ? ' (' + via.slice(2) + ')' : '');
   };
-  busEdges.forEach((l) => {
+  busEdges.filter((l) => !freeLine(l)).forEach((l) => {
     const [a, b] = l.imps;
     const yBus = yimp[a];
     const x1 = Math.min(ximp[a], ximp[b]);
@@ -469,10 +585,11 @@ function drawGraph() {
     const left = ximp[a] < ximp[b] ? a : b;
     const mL = l.mi[l.imps[0] === left ? 0 : 1];
     const mR = l.mi[l.imps[0] === left ? 1 : 0];
-    if (mL !== null) labels.push(`<text class="small" x="${x1 + 17}" y="${yBus + 13}">mi${mL}</text>`);
-    if (mR !== null) labels.push(`<text class="small" x="${x2 - 17}" y="${yBus + 13}" text-anchor="end">mi${mR}</text>`);
+    const right = left === a ? b : a;
+    if (mL !== null) labels.push(`<text class="small" x="${x1 + 17}" y="${yBus + 13}">${miTitle(left, mL, right)}mi${mL}</text>`);
+    if (mR !== null) labels.push(`<text class="small" x="${x2 - 17}" y="${yBus + 13}" text-anchor="end">${miTitle(right, mR, left)}mi${mR}</text>`);
   });
-  turnEdges.forEach((l) => {
+  turnEdges.filter((l) => !freeLine(l)).forEach((l) => {
     // from the end of one row to the start of the next, around the side
     const [a, b] = rowOf[l.imps[0]] < rowOf[l.imps[1]] ? l.imps : [l.imps[1], l.imps[0]];
     const right = rowOf[a] % 2 === 0;
@@ -488,10 +605,10 @@ function drawGraph() {
     const ma = l.mi[l.imps[0] === a ? 0 : 1];
     const mb = l.mi[l.imps[0] === a ? 1 : 0];
     const anc = right ? 'end' : 'start';
-    if (ma !== null) labels.push(`<text class="small" x="${right ? xs - 6 : xs + 6}" y="${yimp[a] + 13}" text-anchor="${anc}">mi${ma}</text>`);
-    if (mb !== null) labels.push(`<text class="small" x="${right ? xs - 6 : xs + 6}" y="${yimp[b] - 5}" text-anchor="${anc}">mi${mb}</text>`);
+    if (ma !== null) labels.push(`<text class="small" x="${right ? xs - 6 : xs + 6}" y="${yimp[a] + 13}" text-anchor="${anc}">${miTitle(a, ma, b)}mi${ma}</text>`);
+    if (mb !== null) labels.push(`<text class="small" x="${right ? xs - 6 : xs + 6}" y="${yimp[b] - 5}" text-anchor="${anc}">${miTitle(b, mb, a)}mi${mb}</text>`);
   });
-  crossEdges.forEach((l) => {
+  crossEdges.filter((l) => !freeLine(l)).forEach((l) => {
     const [a, b] = l.imps;
     const lw = lineWord(l);
     const rt = routeEdges.has(ekey(l));
@@ -500,6 +617,7 @@ function drawGraph() {
   rows.forEach((r) => {
     const g = r[0].g;
     g.lanes.forEach((l, i) => {
+      if (freeLine(l)) return;
       const [a, b] = l.imps;
       const x1 = Math.min(ximp[a], ximp[b]) - 6;
       const x2 = Math.max(ximp[a], ximp[b]) - 6;
@@ -511,7 +629,35 @@ function drawGraph() {
       const tw = text.length * CW[10];
       const mid = (x1 + x2) / 2;
       labels.push(`<rect class="lbl-bg" x="${mid - tw / 2 - 3}" y="${y - 6}" width="${tw + 6}" height="12"/>`);
-      labels.push(`<text class="small f-${lw.st === 'half' ? 'warn' : lw.st}" x="${mid}" y="${y + 4}" text-anchor="middle">${esc(text)}</text>`);
+      labels.push(`<text class="small ${lineCls(lw, rt)}" x="${mid}" y="${y + 4}" text-anchor="middle">${esc(text)}</text>`);
+    });
+  });
+  // lines with an end placed by hand: straight, the label along the line
+  T.lines.filter((l) => l.imps[0] in seq && l.imps[1] in seq && freeLine(l)).forEach((l) => {
+    const [a, b] = l.imps;
+    const x1 = ximp[a]; const y1 = yimp[a]; const x2 = ximp[b]; const y2 = yimp[b];
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const ux = (x2 - x1) / len; const uy = (y2 - y1) / len;
+    const lw = lineWord(l);
+    const rt = routeEdges.has(ekey(l));
+    const r = (v) => Math.round(v * 10) / 10;
+    wires.push(`<path class="ln l-${lw.st}${rt ? ' route' : ''}" d="M${r(x1 + ux * 11)} ${r(y1 + uy * 11)} L${r(x2 - ux * 11)} ${r(y2 - uy * 11)}"/>`);
+    const room = Math.floor((len - 60) / CW[11]);
+    let text = (rt ? routeLabels[ekey(l)] + ' · ' : 'modem line ') + lw.word + across(l);
+    if (text.length > room) text = lw.word + across(l);
+    if (text.length > room) text = fit(lw.word, Math.max(3, room));
+    let ang = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
+    if (ang > 90) ang -= 180;
+    if (ang <= -90) ang += 180;
+    const mx = r((x1 + x2) / 2); const my = r((y1 + y2) / 2);
+    const tw = text.length * CW[11];
+    labels.push(`<g transform="rotate(${r(ang)} ${mx} ${my})"><rect class="lbl-bg" x="${r(mx - tw / 2 - 4)}" y="${my - 8}" width="${r(tw + 8)}" height="14"/>`
+      + `<text class="stw ${lineCls(lw, rt)}" x="${mx}" y="${my + 3}" text-anchor="middle">${esc(text)}</text></g>`);
+    // the modem interfaces at the ends, beside the line
+    [[a, b, x1, y1, 1, l.mi[0]], [b, a, x2, y2, -1, l.mi[1]]].forEach(([p, q, x, y, dir, k]) => {
+      if (k === null) return;
+      const px = r(x + dir * ux * 26 - uy * 10); const py = r(y + dir * uy * 26 + ux * 10 + 4);
+      labels.push(`<text class="small" x="${px}" y="${py}" text-anchor="middle">${miTitle(p, k, q)}mi${k}</text>`);
     });
   });
 
@@ -531,13 +677,13 @@ function drawGraph() {
     const stw = v.word.length * CW[11];
     const nameMax = Math.floor((w - 30 - stw) / CW[14]);
     const tx = h._x + 12;
-    const p = [`<g class="g-node" data-id="${esc(h.id)}"><title>${esc(h.name)}: ${esc(v.word)}${v.s ? ' — ' + esc(v.s.evidence.join('; ')) : ''}</title>`];
+    const p = [`<g class="g-node drag${G.dragIds && G.dragIds.includes(h.id) ? ' dragging' : ''}" data-id="${esc(h.id)}" data-drag="1"><title>${esc(h.name)}: ${esc(v.word)}${v.s ? ' — ' + esc(v.s.evidence.join('; ')) : ''}</title>`];
     p.push(`<rect class="${bcls}" x="${h._x}" y="${h._y}" width="${w}" height="${h4}"/>`);
     p.push(`<text class="name${sel ? ' sel' : ''}${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 21}">${esc(fit(h.name, nameMax))}</text>`);
-    p.push(`<text class="stw f-${v.cls}" x="${h._x + w - 10}" y="${h._y + 20}" text-anchor="end">${esc(v.word)}</text>`);
+    p.push(`<text class="stw ${fcls(v.cls)}" x="${h._x + w - 10}" y="${h._y + 20}" text-anchor="end">${esc(v.word)}</text>`);
     let addr = `host ${h.address.number} = ${h.address.octal} octal`;
     if (addr.length > nchar) addr = `host ${h.address.number} = ${h.address.octal}₈`;
-    p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 38}">${esc(addr)}</text>`);
+    p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 38}"><title>host number ${h.address.number} (decimal) = ${h.address.octal} octal: IMP ${h.address.imp}, host interface ${h.address.host} (64 × ${h.address.host} + ${h.address.imp})</title>${esc(addr)}</text>`);
     if (h4 > 50) {
       const wh = foreign ? `segment ${h.segment} · not ours` : whereOf(h) ? `on ${whereOf(h)} · ${shortMachine(h) || '—'}` : shortMachine(h) || '—';
       p.push(`<text class="det${planned ? ' dim' : ''}${foreign ? ' f-foreign' : ''}" x="${tx}" y="${h._y + 53}">${esc(fit(wh, nchar))}</text>`);
@@ -555,35 +701,40 @@ function drawGraph() {
   };
 
   // IMPs
-  const impMark = (imp, cx, cy, labelRight, onBus) => {
+  const impMark = (imp, cx, cy, labelRight, onBus, room) => {
     const v = view(imp.id);
     const sel = S.sel === imp.id;
-    const p = [`<g class="g-node" data-id="${esc(imp.id)}"><title>${esc(imp.name)}: ${esc(v.word)}${v.s ? ' — ' + esc(v.s.evidence.join('; ')) : ''}</title>`];
+    const p = [`<g class="g-node drag${G.dragIds && G.dragIds.includes(imp.id) ? ' dragging' : ''}" data-id="${esc(imp.id)}" data-drag="1"><title>${esc(imp.name)}${imp.site ? ' (' + esc(imp.site) + ')' : ''}: ${esc(v.word)}${v.s ? ' — ' + esc(v.s.evidence.join('; ')) : ''}</title>`];
     p.push(`<rect x="${cx - 16}" y="${cy - 16}" width="32" height="32" fill="transparent"/>`);
     if (sel) p.push(`<rect class="imp-sel" x="${cx - 13}" y="${cy - 13}" width="26" height="26"/>`);
     p.push(`<rect class="imp-sq s-${v.cls === 'warn' ? 'up' : v.cls}${imp.segment ? ' foreign' : ''}" x="${cx - 9}" y="${cy - 9}" width="18" height="18"/>`);
     const label = onBus || labelRight ? `IMP ${imp.number}` : `IMP ${imp.number}${imp.site ? ' (' + imp.site + ')' : ''}`;
     // the site, the state and where it runs go under the name
-    const vword = (imp.site && (onBus || labelRight) ? imp.site + ' · ' : '') + v.word;
+    let vword = (imp.site && (onBus || labelRight) ? imp.site + ' · ' : '') + v.word;
+    // a label to the right must not run into the next IMP's: the site goes
+    // first (it is in the tooltip and the host list), then the word is cut
+    if (labelRight && room !== undefined && vword.length * CW[11] > room) {
+      vword = v.word.length * CW[11] <= room ? v.word : fit(v.word, Math.max(4, Math.floor(room / CW[11])));
+    }
     // where it runs: a third line (only with several machines, or [segment])
     const wh = whereOf(imp);
     if (labelRight && cx + 14 + Math.max(label.length * CW[13], vword.length * CW[11]) > svgW - 4) {
       // the last IMP on the right: its label to the left of it
       p.push(`<text class="name${sel ? ' sel' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx - 14}" y="${cy + 26}" font-size="13" text-anchor="end">${esc(label)}</text>`);
-      p.push(`<text class="stw f-${v.cls}" x="${cx - 14}" y="${cy + 42}" text-anchor="end">${esc(vword)}</text>`);
+      p.push(`<text class="stw ${fcls(v.cls)}" x="${cx - 14}" y="${cy + 42}" text-anchor="end">${esc(vword)}</text>`);
       if (wh) p.push(`<text class="small" x="${cx - 14}" y="${cy + 55}" text-anchor="end">${esc(wh)}</text>`);
     } else if (labelRight) {
       p.push(`<text class="name${sel ? ' sel' : ''}${!onMap(imp) ? ' dim' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx + 14}" y="${cy + 26}" font-size="13">${esc(label)}</text>`);
-      p.push(`<text class="stw f-${v.cls}" x="${cx + 14}" y="${cy + 42}">${esc(vword)}</text>`);
+      p.push(`<text class="stw ${fcls(v.cls)}" x="${cx + 14}" y="${cy + 42}">${esc(vword)}</text>`);
       if (wh) p.push(`<text class="small" x="${cx + 14}" y="${cy + 55}">${esc(wh)}</text>`);
     } else if (onBus) {
       // a transit IMP (no hosts): its label under it, as large as the others
       p.push(`<text class="name${sel ? ' sel' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx}" y="${cy + 26}" font-size="13" text-anchor="middle">${esc(label)}</text>`);
-      p.push(`<text class="stw f-${v.cls}" x="${cx}" y="${cy + 42}" text-anchor="middle">${esc(vword)}</text>`);
+      p.push(`<text class="stw ${fcls(v.cls)}" x="${cx}" y="${cy + 42}" text-anchor="middle">${esc(vword)}</text>`);
       if (wh) p.push(`<text class="small" x="${cx}" y="${cy + 55}" text-anchor="middle">${esc(wh)}</text>`);
     } else {
       p.push(`<text class="det${sel ? ' f-accent' : ''}" x="${cx}" y="${cy + 26}" text-anchor="middle">${esc(label)}</text>`);
-      p.push(`<text class="stw f-${v.cls}" x="${cx}" y="${cy + 40}" text-anchor="middle">${esc(v.word)}</text>`);
+      p.push(`<text class="stw ${fcls(v.cls)}" x="${cx}" y="${cy + 40}" text-anchor="middle">${esc(v.word)}</text>`);
     }
     p.push('</g>');
     return p.join('');
@@ -593,7 +744,19 @@ function drawGraph() {
   const svgW = W;
   cols.forEach((c) => {
     c.above.concat(c.below).forEach((h) => nodes.push(hostBox(h, BW, h._h)));
-    nodes.push(impMark(c.imp, ximp[c.n], yimp[c.n], !c.transit, c.transit));
+    // room for a label on the right: up to the next IMP on the same level (its label, if centred under it)
+    let room;
+    if (!c.transit) {
+      const x = ximp[c.n];
+      const nx = cols.filter((d) => d !== c && Math.abs(yimp[d.n] - yimp[c.n]) < 40 && ximp[d.n] > x)
+        .sort((a, b) => ximp[a.n] - ximp[b.n])[0];
+      if (nx) {
+        const vw = view(nx.imp.id);
+        const half = nx.transit ? Math.max(`IMP ${nx.n}`.length * CW[13], ((nx.imp.site ? nx.imp.site.length + 3 : 0) + vw.word.length) * CW[11]) / 2 : 12;
+        room = ximp[nx.n] - half - (x + 14) - 8;
+      }
+    }
+    nodes.push(impMark(c.imp, ximp[c.n], yimp[c.n], !c.transit, c.transit, room));
   });
   // a host whose route has both ends on one IMP: label near it
   Object.keys(routeLabels).filter((k) => k.startsWith('host-')).forEach((k) => {
@@ -633,11 +796,267 @@ function drawGraph() {
   }
 
   const H = Math.max(bottom + 14, 100);
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  svg.setAttribute('preserveAspectRatio', 'xMidYMin meet');
-  svg.style.height = (H * Math.min(1, Wpanel / W) > Hpanel ? Hpanel : H * Math.min(1, Wpanel / W)) + 'px';
-  svg.innerHTML = wires.join('') + nodes.join('') + band.join('') + labels.join('');
+  G.content = { x0: Math.min(0, ext.x0), y0: Math.min(0, ext.y0), x1: Math.max(W, ext.x1), y1: H };
+  // the markup only when it changed: hover tooltips and the drag stay put
+  const html = wires.join('') + nodes.join('') + band.join('') + labels.join('');
+  if (html !== G.html) {
+    svg.innerHTML = html;
+    G.html = html;
+  }
+  applyView();
+  drawGraphTools();
+}
 
+// --- zoom and pan: the SVG's viewBox (the text stays sharp at any zoom)
+function fitView() {
+  const svg = $('graph');
+  const pw = Math.max(1, svg.clientWidth);
+  const ph = Math.max(1, svg.clientHeight);
+  const c = G.content;
+  const bw = Math.max(1, c.x1 - c.x0);
+  const bh = Math.max(1, c.y1 - c.y0);
+  const s = Math.min(1, pw / bw, ph / bh);
+  return { x: c.x0 - (pw / s - bw) / 2, y: c.y0, s };
+}
+function curView() { return G.view || fitView(); }
+function applyView() {
+  const svg = $('graph');
+  const v = curView();
+  const pw = Math.max(1, svg.clientWidth);
+  const ph = Math.max(1, svg.clientHeight);
+  const r = (x) => Math.round(x * 100) / 100;
+  svg.setAttribute('viewBox', `${r(v.x)} ${r(v.y)} ${r(pw / v.s)} ${r(ph / v.s)}`);
+  svg.setAttribute('preserveAspectRatio', 'xMinYMin meet');
+  const z = $('g-zoom');
+  if (z) z.textContent = Math.round(v.s * 100) + '%';
+}
+function setView(v) {
+  // leaving "fit": the layout keeps the size it has now (G.ref)
+  if (!G.ref) G.ref = G.lastRef;
+  G.view = v;
+  applyView();
+  drawGraphTools();
+}
+function zoomAt(px, py, f) {
+  const v = curView();
+  const s = Math.min(6, Math.max(0.12, v.s * f));
+  const lx = v.x + px / v.s;
+  const ly = v.y + py / v.s;
+  setView({ x: lx - px / s, y: ly - py / s, s });
+}
+function zoomCentre(f) {
+  const svg = $('graph');
+  zoomAt(svg.clientWidth / 2, svg.clientHeight / 2, f);
+}
+function panBy(dx, dy) {
+  const v = curView();
+  setView({ x: v.x + dx / v.s, y: v.y + dy / v.s, s: v.s });
+}
+function fitGraph() {
+  G.view = null;
+  G.ref = null;
+  drawGraph();
+}
+function drawGraphTools() {
+  const n = Object.keys(S.layout.n).length;
+  $('g-moved').hidden = !n;
+  $('g-moved').textContent = `${n} placed by hand`;
+  $('g-reset').disabled = !n;
+  $('g-fit').disabled = !G.view && !(n && G.ref);
+  const anyPos = !!(S.topo && S.topo.imps.some((i) => onMap(i) && Array.isArray(i.pos)));
+  $('g-map').disabled = !anyPos;
+  if (!anyPos) $('g-map').title = 'the description has no pos hints for the IMPs on the map';
+}
+
+// MAP: the IMPs where their pos hints say (scaled into the panel), their
+// hosts above and below them as in the automatic layout; then dragged to taste
+function mapLayout() {
+  const g = G.geo;
+  if (!g || !S.topo) return;
+  const withPos = g.cols.filter((c) => Array.isArray(c.imp.pos) && c.imp.pos.length === 2);
+  if (!withPos.length) return;
+  const xs = withPos.map((c) => +c.imp.pos[0]);
+  const ys = withPos.map((c) => +c.imp.pos[1]);
+  const [minx, maxx, miny, maxy] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const colw = Math.max(...g.cols.map((c) => (c.transit ? 156 : c.slots * g.BW + (c.slots - 1) * g.GAPX)));
+  const aboveH = g.BH + 48 + 10;
+  const belowH = 78 + g.BH + 10;
+  const W = Math.max(g.Wpanel, 900);
+  const H = Math.max(g.Hpanel, 420);
+  const X0 = g.MX + colw / 2; const X1 = W - g.MX - colw / 2;
+  const Y0 = aboveH; const Y1 = Math.max(Y0 + 120, H - belowH);
+  const n = {};
+  withPos.forEach((c) => {
+    const x = Math.round(maxx > minx ? X0 + (c.imp.pos[0] - minx) / (maxx - minx) * (X1 - X0) : (X0 + X1) / 2);
+    const y = Math.round(maxy > miny ? Y0 + (c.imp.pos[1] - miny) / (maxy - miny) * (Y1 - Y0) : (Y0 + Y1) / 2);
+    n[c.imp.id] = [x, y];
+    const put = (hs, above) => {
+      const hw = hs.length * g.BW + (hs.length - 1) * g.GAPX;
+      let hx = x - hw / 2;
+      hs.forEach((h) => {
+        n[h.id] = [Math.round(hx), above ? y - 48 - g.hb(h) : y + 78];
+        hx += g.BW + g.GAPX;
+      });
+    };
+    put(c.above, true);
+    put(c.below, false);
+  });
+  S.layout = { ref: [g.Wpanel, g.Hpanel], n };
+  saveLayout();
+  fitGraph();
+}
+
+// pointer input on the map: drag the background to pan, drag a node to move
+// it (an IMP takes its hosts along, unless SHIFT is held), click to select,
+// wheel or pinch to zoom around the pointer, double-click the background to fit
+const P = { ptrs: new Map(), mode: null, lastUp: 0 };
+function setupGraph() {
+  const svg = $('graph');
+  const wrap = $('graph-wrap');
+  const local = (e) => {
+    const r = svg.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  let raf = 0;
+  const redraw = () => {
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawGraph(); });
+  };
+  svg.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try { svg.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
+    P.ptrs.set(e.pointerId, local(e));
+    if (document.activeElement !== wrap && !wrap.contains(document.activeElement)) wrap.focus({ preventScroll: true });
+    if (P.ptrs.size === 2) {
+      // two fingers: pinch (and pan with their middle)
+      const [a, b] = [...P.ptrs.values()];
+      P.mode = 'pinch';
+      P.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], v: curView() };
+      G.dragIds = null;
+      return;
+    }
+    if (P.ptrs.size > 2) return;
+    const g = e.target.closest && e.target.closest('[data-id]');
+    P.mode = 'press';
+    P.start = local(e);
+    P.id = g ? g.dataset.id : null;
+    P.canDrag = !!(g && g.dataset.drag);
+    P.shift = e.shiftKey;
+    P.v0 = curView();
+    e.preventDefault();
+  });
+  svg.addEventListener('pointermove', (e) => {
+    if (!P.ptrs.has(e.pointerId)) return;
+    P.ptrs.set(e.pointerId, local(e));
+    if (P.mode === 'pinch' && P.ptrs.size === 2) {
+      const [a, b] = [...P.ptrs.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+      const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const v = P.pinch.v;
+      const s = Math.min(6, Math.max(0.12, v.s * d / P.pinch.d));
+      const lx = v.x + P.pinch.m[0] / v.s;
+      const ly = v.y + P.pinch.m[1] / v.s;
+      setView({ x: lx - m[0] / s, y: ly - m[1] / s, s });
+      return;
+    }
+    const [x, y] = local(e);
+    const dx = x - P.start[0];
+    const dy = y - P.start[1];
+    if (P.mode === 'press' && Math.hypot(dx, dy) > 4) {
+      if (P.canDrag && G.pos[P.id]) {
+        P.mode = 'node';
+        const ids = [P.id];
+        if (!P.shift && G.hostsOn[P.id]) ids.push(...G.hostsOn[P.id]);
+        P.from = ids.filter((i) => G.pos[i]).map((i) => [i, G.pos[i].slice()]);
+        G.dragIds = ids;
+        if (!S.layout.ref || !Object.keys(S.layout.n).length) {
+          // the first node placed by hand: the layout keeps its present size
+          S.layout.ref = [G.geo.Wpanel, G.geo.Hpanel];
+        }
+      } else {
+        P.mode = 'pan';
+        svg.classList.add('panning');
+      }
+    }
+    if (P.mode === 'pan') {
+      setView({ x: P.v0.x - dx / P.v0.s, y: P.v0.y - dy / P.v0.s, s: P.v0.s });
+    } else if (P.mode === 'node') {
+      const s = P.v0.s;
+      P.from.forEach(([i, p]) => { S.layout.n[i] = [Math.round(p[0] + dx / s), Math.round(p[1] + dy / s)]; });
+      redraw();
+    }
+  });
+  const up = (e, cancel) => {
+    if (!P.ptrs.has(e.pointerId)) return;
+    P.ptrs.delete(e.pointerId);
+    if (P.mode === 'pinch') {
+      if (P.ptrs.size === 0) P.mode = null;
+      else P.mode = 'done';            // the other finger lifts later
+      return;
+    }
+    if (P.ptrs.size) return;
+    if (P.mode === 'press' && !cancel && P.id) select(P.id);
+    if (P.mode === 'node') {
+      G.dragIds = null;
+      saveLayout();
+      drawGraph();
+    }
+    svg.classList.remove('panning');
+    P.mode = null;
+    P.lastUp = Date.now();
+  };
+  svg.addEventListener('pointerup', (e) => up(e, false));
+  svg.addEventListener('pointercancel', (e) => up(e, true));
+  // a click from a program (or the keyboard) still selects
+  svg.addEventListener('click', (e) => {
+    if (Date.now() - P.lastUp < 400) return;
+    const g = e.target.closest('[data-id]');
+    if (g) select(g.dataset.id);
+  });
+  svg.addEventListener('dblclick', (e) => {
+    if (!e.target.closest('[data-id]')) fitGraph();
+  });
+  wrap.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const [x, y] = local(e);
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    // a trackpad's pinch comes as a wheel with control held, in small steps
+    const f = Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.01 : 0.0015));
+    zoomAt(x, y, f);
+  }, { passive: false });
+  wrap.addEventListener('keydown', (e) => {
+    if (e.target !== wrap || e.ctrlKey || e.altKey || e.metaKey) return;
+    const step = e.shiftKey ? 200 : 60;
+    const k = e.key;
+    if (k === '+' || k === '=') zoomCentre(1.25);
+    else if (k === '-' || k === '_') zoomCentre(0.8);
+    else if (k === '0') fitGraph();
+    else if (k === 'ArrowLeft') panBy(-step, 0);
+    else if (k === 'ArrowRight') panBy(step, 0);
+    else if (k === 'ArrowUp') panBy(0, -step);
+    else if (k === 'ArrowDown') panBy(0, step);
+    else return;
+    e.preventDefault();
+  });
+  $('g-in').addEventListener('click', () => zoomCentre(1.25));
+  $('g-out').addEventListener('click', () => zoomCentre(0.8));
+  $('g-fit').addEventListener('click', fitGraph);
+  $('g-reset').addEventListener('click', async () => {
+    const n = Object.keys(S.layout.n).length;
+    if (!(await confirmBox('Reset the layout?', `The ${n} position${n === 1 ? '' : 's'} placed by hand in this profile are forgotten: the automatic layout again.`, 'RESET LAYOUT'))) return;
+    resetLayout();
+  });
+  $('g-map').addEventListener('click', async () => {
+    if (Object.keys(S.layout.n).length
+      && !(await confirmBox('Place by the map?', 'The IMPs go where their pos hints in the description say, their hosts around them; the positions placed by hand so far are replaced.', 'MAP'))) return;
+    mapLayout();
+  });
+  new ResizeObserver(() => redraw()).observe(wrap);
+}
+
+function resetLayout() {
+  S.layout = { ref: null, n: {} };
+  saveLayout();
+  fitGraph();
 }
 
 // =====================================================================
@@ -651,6 +1070,7 @@ function drawHeader() {
     if (T.machines.length > 1) nm += ` · machines ${T.machines.map((m) => m.name + (m.control ? ' (control)' : '')).join(', ')}`;
     if (T.segments.length) nm += ` · foreign ${T.segments.map((g) => g.name).join(', ')}`;
     $('netname').textContent = nm;
+    $('netname').title = nm;
   }
   if (!st) return;
   const all = st.imps.concat(st.hosts);
@@ -666,7 +1086,8 @@ function drawHeader() {
   Object.keys(ms).filter((m) => !ms[m].reachable).forEach((m) => {
     parts.push(`<b class="st-unreachable" title="${esc(ms[m].error || '')}">machine ${esc(m)} unreachable</b>`);
   });
-  $('summary').innerHTML = parts.join(' · ');
+  setHTML($('summary'), parts.join(' · '));
+  $('summary').title = $('summary').textContent;
   const busy = S.st.busy || {};
   const anyBusy = Object.keys(busy).length > 0;
   const act = all.filter((n) => n.config === 'active');
@@ -694,7 +1115,7 @@ function drawTable() {
     const cls = ['improw', i.config !== 'active' ? i.config : '', S.sel === i.id ? 'sel' : ''].join(' ');
     rows.push(`<tr class="${cls}" data-id="${esc(i.id)}"><td>IMP ${i.number}${whereOf(i) ? ` <span class="where">${esc(whereOf(i))}</span>` : ''}</td><td></td><td></td><td>${esc(i.site || '')}</td><td>H316 IMP</td><td><span class="state st-${v.cls}">${esc(v.word)}</span></td></tr>`);
   });
-  $('host-table').tBodies[0].innerHTML = rows.join('');
+  setHTML($('host-table').tBodies[0], rows.join(''));
 }
 
 function button(label, act, opts) {
@@ -713,7 +1134,7 @@ function drawSelected() {
   const t = topoNode(id);
   if (!t) {
     $('sel-title').textContent = 'Selected node';
-    body.innerHTML = '<p class="muted">Click a node in the network or a row of the host table.</p>';
+    setHTML(body, '<p class="muted">Click a node in the network or a row of the host table.</p>');
     return;
   }
   const v = view(id);
@@ -816,10 +1237,10 @@ function drawSelected() {
       btns.push(button('TELNET', 'telnet', { disabled: !ok, title: w2 || `arpa telnet ${t.id}: from ${S.topo.linux} over the ARPANET` }));
       btns.push(button('FTP', 'ftp', { disabled: !ok, title: w2 || `arpa ftp ${t.id}: from ${S.topo.linux} over the ARPANET` }));
     }
-    body.innerHTML = `<div class="sel-head"><strong>${esc(isImp ? `IMP ${t.number}${t.site ? ' (' + t.site + ')' : ''}` : t.name)}</strong><span class="state st-${v.cls}">${esc(v.word)}</span></div>`
+    setHTML(body, `<div class="sel-head"><strong>${esc(isImp ? `IMP ${t.number}${t.site ? ' (' + t.site + ')' : ''}` : t.name)}</strong><span class="state st-${v.cls}">${esc(v.word)}</span></div>`
       + `<dl class="facts">${facts.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`
       + `<div class="evidence" title="what can be seen of it from here">${ev.map((e) => `<div>${esc(e)}</div>`).join('')}</div>`
-      + `<div class="actions"><span class="lock" title="${esc(why)}">NOT OURS: no boot, halt or console</span>${btns.join('')}</div>`;
+      + `<div class="actions"><span class="lock" title="${esc(why)}">NOT OURS: no boot, halt or console</span>${btns.join('')}</div>`);
     return;
   }
   btns.push(button('BOOT', 'up', { disabled: !canBoot, title: bootWhy }));
@@ -833,11 +1254,11 @@ function drawSelected() {
     btns.push(button('TELNET', 'telnet', { disabled: !!why, title: why || `arpa telnet ${t.id}: from ${S.topo.linux} over the ARPANET` }));
     btns.push(button('FTP', 'ftp', { disabled: !!why, title: why || `arpa ftp ${t.id}: from ${S.topo.linux} over the ARPANET` }));
   }
-  body.innerHTML = `<div class="sel-head"><strong>${esc(isImp ? `IMP ${t.number}${t.site ? ' (' + t.site + ')' : ''}` : t.name)}</strong><span class="state st-${v.cls}">${esc(v.word)}</span></div>`
+  setHTML(body, `<div class="sel-head"><strong>${esc(isImp ? `IMP ${t.number}${t.site ? ' (' + t.site + ')' : ''}` : t.name)}</strong><span class="state st-${v.cls}">${esc(v.word)}</span></div>`
     + `<dl class="facts">${facts.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`
     + `<div class="evidence" title="arpa status: how the state was judged">${ev.map((e) => `<div>${esc(e)}</div>`).join('')}</div>`
     + `<div class="jobline">${jl}</div>`
-    + `<div class="actions">${btns.join('')}</div>`;
+    + `<div class="actions">${btns.join('')}</div>`);
 }
 
 function drawJobs() {
@@ -899,6 +1320,7 @@ function drawAll() {
   drawTable();
   drawSelected();
   drawJobs();
+  drawFtp();
   drawTermTabs();
   updateLogNodes();
 }
@@ -919,26 +1341,26 @@ function drawImp() {
   const body = $('imp-body');
   if (n === null) {
     $('imp-title').textContent = 'IMP panel';
-    $('imp-ready').innerHTML = '';
-    body.innerHTML = '<p class="muted">The IMP of the selected node: its host interfaces and modem lines.</p>';
+    setHTML($('imp-ready'), '');
+    setHTML(body, '<p class="muted">The IMP of the selected node: its host interfaces and modem lines.</p>');
     return;
   }
   const d = S.imp && S.imp.imp === n ? S.imp : null;
   const imp = S.topo.imps.find((i) => i.number === n);
   $('imp-title').textContent = `IMP panel · IMP ${n}${imp && imp.site ? ' (' + imp.site + ')' : ''}`;
   if (imp && imp.segment) {
-    $('imp-ready').innerHTML = '<span class="state st-foreign">FOREIGN</span>';
-    body.innerHTML = `<p class="muted">IMP ${n} belongs to segment ${esc(imp.segment)}: its interfaces cannot be seen from here. `
-      + 'What our IMPs see of it is in its status (select it in the map).</p>';
+    setHTML($('imp-ready'), '<span class="state st-foreign">FOREIGN</span>');
+    setHTML(body, `<p class="muted">IMP ${n} belongs to segment ${esc(imp.segment)}: its interfaces cannot be seen from here. `
+      + 'What our IMPs see of it is in its status (select it in the map).</p>');
     return;
   }
-  if (!d) { body.innerHTML = '<p class="muted">reading…</p>'; return; }
+  if (!d) { setHTML(body, '<p class="muted">reading…</p>'); return; }
   let rw;
   if (d.config !== 'active') rw = `<span class="state st-planned">${d.config.toUpperCase()}</span>`;
   else if (d.ready) rw = '<span class="state st-up">READY</span>';
   else if (d.running) rw = '<span class="state st-halted">NOT RUNNING THE PROGRAM</span>';
   else rw = '<span class="state st-down">DOWN</span>';
-  $('imp-ready').innerHTML = rw;
+  setHTML($('imp-ready'), rw);
   const num = (x) => (x === null || x === undefined ? '—' : String(x));
   const hostCells = d.hosts.map((h) => {
     const cls = !h.enabled ? 'off' : h.ready ? 'on' : 'idle';
@@ -960,9 +1382,9 @@ function drawImp() {
   if (rates.length) foot.push('words/s in ' + rates.map((m) => `mi${m.line} ${Math.round(m.rx_rate)}`).join(', '));
   if (d.pid) foot.push(`pid ${d.pid}`);
   if (!d.running && d.config === 'active') foot.push('not running: BOOT starts it');
-  body.innerHTML = `<div class="lamp-row hosts"><span class="lamp-label">host<small>msgs</small></span>${hostCells}</div>`
-    + `<div class="lamp-row"><span class="lamp-label">modem<small>words</small></span>${modemCells}</div>`
-    + `<div class="imp-foot">${foot.map(esc).join('<span class="dim">·</span>')}</div>`;
+  setHTML(body, `<div class="lamp-row hosts"><span class="lamp-label" title="the four host interfaces hi1-hi4 (host index 0-3): lit = the host's ready line is up; counters in messages">host<small>msgs</small></span>${hostCells}</div>`
+    + `<div class="lamp-row"><span class="lamp-label" title="the five modem interfaces mi1-mi5: lit = words received since the last look; counters in 16-bit words">modem<small>words</small></span>${modemCells}</div>`
+    + `<div class="imp-foot">${foot.map(esc).join('<span class="dim">·</span>')}</div>`);
 }
 
 async function impLoop() {
@@ -1012,14 +1434,14 @@ function drawTermTabs() {
     renderScreen();
   }
   if (!S.tabs.length) {
-    tabs.innerHTML = '<span class="muted pad">Console</span>';
+    setHTML(tabs, '<span class="muted pad">Console</span>');
   } else {
-    tabs.innerHTML = S.tabs.map((id) => {
+    setHTML(tabs, S.tabs.map((id) => {
       const t = termInfo(id);
       const title = t ? t.title : id;
       const ended = t && !t.alive;
       return `<button type="button" class="tab${id === S.term ? ' on' : ''}${ended ? ' ended' : ''}" data-term="${esc(id)}">${esc(title)}<span class="x" data-close="${esc(id)}" title="${t && t.closable && t.alive ? 'end this session' : 'close the tab'}">×</span></button>`;
-    }).join('');
+    }).join(''));
   }
   const t = termInfo(S.term);
   const acts = [];
@@ -1027,7 +1449,7 @@ function drawTermTabs() {
   if (t && t.alive) acts.push('<button type="button" class="small" data-tact="ctrl" title="type a control character the browser keeps for itself (control-W, -N, -T)">CTRL…</button>');
   if (t && t.closable && t.alive) acts.push('<button type="button" class="small" data-tact="close">END SESSION</button>');
   acts.push(`<button type="button" class="small" data-tact="big" title="the terminal over the network graph">${$('screen').classList.contains('term-big') ? 'SMALLER' : 'LARGER'}</button>`);
-  $('term-actions').innerHTML = acts.join('');
+  setHTML($('term-actions'), acts.join(''));
 }
 
 // SGR attributes of tmux capture-pane -e: the 16 colours as classes
@@ -1114,7 +1536,15 @@ function renderScreen() {
   }
   if (!sc) { pre.textContent = 'reading the screen…'; return; }
   if (!charW) measure();
-  const cols = Math.max(sc.width || 80, 20);
+  // the font fits the widest line this terminal has shown (at least 80
+  // columns, at most the pane's 132): most consoles stay at 80 and readable
+  // in a narrow panel; a wider line makes it smaller from then on
+  const lines0 = sc.lines || [];
+  let widest = sc.cursor ? sc.cursor[0] + 1 : 0;
+  lines0.forEach((l) => { widest = Math.max(widest, l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\s+$/, '').length); });
+  S.termCols = S.termCols || {};
+  S.termCols[S.term] = Math.max(S.termCols[S.term] || 80, widest);
+  const cols = Math.max(20, Math.min(sc.width || 132, S.termCols[S.term]));
   const availW = box.clientWidth - 20;
   const fs = Math.max(8, Math.min(15, Math.floor((availW / (cols * charW)) * 10) / 10));
   const lh = Math.round(fs * 1.22);
@@ -1274,7 +1704,10 @@ function setupTerminal() {
   box.addEventListener('focus', () => { box.classList.add('focus'); renderScreen(); });
   box.addEventListener('blur', () => { box.classList.remove('focus'); renderScreen(); });
   box.addEventListener('mouseup', () => { if (!String(window.getSelection())) box.focus(); });
-  window.addEventListener('resize', () => { renderScreen(); drawGraph(); });
+  // the terminal re-measures its font and rows when its panel changes size
+  // (window, LARGER, the handles); the tmux pane itself stays 132x40
+  let rs = 0;
+  new ResizeObserver(() => { if (!rs) rs = requestAnimationFrame(() => { rs = 0; renderScreen(); }); }).observe(box);
 
   $('term-tabs').addEventListener('click', async (e) => {
     const x = e.target.closest('[data-close]');
@@ -1306,6 +1739,7 @@ function setupTerminal() {
     const t = termInfo(S.term);
     if (b.dataset.tact === 'big') {
       $('screen').classList.toggle('term-big');
+      applyPanels();
       drawTermTabs();
       renderScreen();
       if (!$('screen').classList.contains('term-big')) drawGraph();
@@ -1331,6 +1765,85 @@ function setupTerminal() {
       try { await api('POST', `/api/term/${encodeURIComponent(t.id)}/close`, {}); } catch (err) { cmdResult(err.message, false); }
     }
   });
+}
+
+// =====================================================================
+// The handles between the panels: the map's and the log's heights, the
+// right column's width; remembered in localStorage, a double-click forgets
+// one.  Minimum sizes keep every panel usable.
+const MIN = { net: 140, term: 150, log: 60, right: 380, left: 560 };
+let PZ = {};
+try { PZ = JSON.parse(localStorage.getItem('arpa-web-panels') || '{}') || {}; } catch (x) { PZ = {}; }
+function savePanels() {
+  try { localStorage.setItem('arpa-web-panels', JSON.stringify(PZ)); } catch (x) { /* ignore */ }
+}
+function applyPanels() {
+  const sc = $('screen');
+  const left = document.querySelector('.left');
+  const big = sc.classList.contains('term-big');
+  const avail = left.clientHeight - 20;            // the two handles
+  let net = PZ.net;
+  let log = PZ.log;
+  if (log) log = Math.round(Math.max(MIN.log, Math.min(log, avail - MIN.term - (big ? 0 : (net || MIN.net)))));
+  if (net) net = Math.round(Math.max(MIN.net, Math.min(net, avail - MIN.term - (log || MIN.log))));
+  sc.classList.toggle('sized-net', !!net);
+  sc.classList.toggle('sized-log', !!log);
+  if (net) sc.style.setProperty('--net-h', net + 'px');
+  if (log) sc.style.setProperty('--log-h', log + 'px');
+  if (PZ.right) {
+    const maxR = sc.clientWidth - 40 - 12 - MIN.left;
+    sc.style.setProperty('--right-w', Math.round(Math.max(MIN.right, Math.min(PZ.right, maxR))) + 'px');
+  } else {
+    sc.style.removeProperty('--right-w');
+  }
+}
+function setupPanels() {
+  const sc = $('screen');
+  const sizeOf = (k) => (k === 'net' ? $('p-net').offsetHeight : k === 'log' ? $('p-log').offsetHeight
+    : document.querySelector('.right').offsetWidth);
+  document.querySelectorAll('[data-split]').forEach((h) => {
+    const k = h.dataset.split;
+    const horiz = k !== 'col';
+    let st = null;
+    h.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      h.setPointerCapture(e.pointerId);
+      st = { x: e.clientX, y: e.clientY, size: sizeOf(k) };
+      h.classList.add('on');
+      document.body.classList.add('resizing', horiz ? 'resizing-h' : 'resizing-v');
+    });
+    h.addEventListener('pointermove', (e) => {
+      if (!st) return;
+      // the map grows downwards, the log upwards, the right column leftwards
+      if (k === 'net') PZ.net = st.size + (e.clientY - st.y);
+      else if (k === 'log') PZ.log = st.size - (e.clientY - st.y);
+      else PZ.right = st.size - (e.clientX - st.x);
+      applyPanels();
+    });
+    const end = () => {
+      if (!st) return;
+      st = null;
+      h.classList.remove('on');
+      document.body.classList.remove('resizing', 'resizing-h', 'resizing-v');
+      savePanels();
+    };
+    h.addEventListener('pointerup', end);
+    h.addEventListener('pointercancel', end);
+    h.addEventListener('dblclick', () => { delete PZ[k === 'col' ? 'right' : k]; applyPanels(); savePanels(); });
+    h.addEventListener('keydown', (e) => {
+      const d = { ArrowUp: -20, ArrowDown: 20, ArrowLeft: -20, ArrowRight: 20 }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      if (k === 'net') PZ.net = sizeOf(k) + d;
+      else if (k === 'log') PZ.log = sizeOf(k) - d;
+      else PZ.right = sizeOf(k) - d;
+      applyPanels();
+      savePanels();
+    });
+  });
+  window.addEventListener('resize', applyPanels);
+  applyPanels();
 }
 
 function askCtrl() {
@@ -1532,7 +2045,206 @@ function showTab(name) {
   document.querySelectorAll('#p-tab .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   $('tab-hosts').hidden = name !== 'hosts';
   $('tab-jobs').hidden = name !== 'jobs';
+  $('tab-ftp').hidden = name !== 'ftp';
+  // the file panel needs the room: the IMP panel shows only its title meanwhile
+  $('screen').classList.toggle('tab-ftp', name === 'ftp');
   drawJobs();
+  if (name === 'ftp') {
+    // the selected host, when it has an FTP server
+    const t = topoNode(S.sel);
+    if (t && t.ftp && ftpHosts().some((h) => h.id === t.id)) ftpPick(t.id);
+    drawFtp();
+  }
+}
+
+// =====================================================================
+// Files: FTP through ncp-ftp on the Linux NCP host (POST /api/ftp).  One
+// operation at a time, each a connection of its own (login, CWD, the
+// operation, BYE); the dialogue shown as it comes.  The login is kept in
+// this page only, per host.
+S.ftp = { host: null, creds: {}, op: null, listing: null, listDir: null, busy: false };
+
+function ftpHosts() {
+  if (!S.topo) return [];
+  return S.topo.hosts.filter((h) => h.ftp && (h.config === 'foreign' || (statusOf(h.id) && statusOf(h.id).state === 'up')));
+}
+function ftpPick(id) {
+  const F = S.ftp;
+  if (F.host && F.host !== id) ftpKeep();
+  if (F.host === id) return;
+  F.host = id;
+  const h = topoNode(id);
+  const c = F.creds[id] || (h && h.ftp ? { user: h.ftp.user, pass: h.ftp.password, acct: h.ftp.account, dir: '' } : {});
+  $('ftp-user').value = c.user || '';
+  $('ftp-pass').value = c.pass || '';
+  $('ftp-acct').value = c.acct || '';
+  $('ftp-dir').value = c.dir || '';
+  F.listing = null;
+  F.listDir = null;
+}
+function ftpKeep() {
+  const F = S.ftp;
+  if (!F.host) return;
+  F.creds[F.host] = { user: $('ftp-user').value, pass: $('ftp-pass').value, acct: $('ftp-acct').value, dir: $('ftp-dir').value };
+}
+function drawFtp() {
+  if (S.tab !== 'ftp' || !S.topo) return;
+  const F = S.ftp;
+  const hs = ftpHosts();
+  const lx = S.topo.linux ? statusOf(S.topo.linux) : null;
+  const lxUp = !!(lx && lx.state === 'up');
+  if (!F.host || !hs.some((h) => h.id === F.host)) {
+    const keep = F.host && S.topo.hosts.some((h) => h.id === F.host && h.ftp);
+    if (!keep && hs.length) ftpPick(hs[0].id);
+  }
+  const all = S.topo.hosts.filter((h) => h.ftp);
+  setHTML($('ftp-host'), all.length ? all.map((h) => {
+    const up = hs.includes(h);
+    return `<option value="${esc(h.id)}"${h.id === F.host ? ' selected' : ''}${up ? '' : ' disabled'}>${esc(h.name)}${up ? '' : ' (not up)'}</option>`;
+  }).join('') : '<option value="">no host with an FTP server</option>');
+  const h = topoNode(F.host);
+  $('ftp-srv').textContent = h && h.ftp ? `${h.ftp.server} · from ${S.topo.linux || 'the Linux host'} with ncp-ftp` : '';
+  const why = !S.topo.linux ? 'no Linux NCP host in this network: the FTP client runs there'
+    : !lxUp ? `${S.topo.linux.toUpperCase()} is not up: the FTP client runs there (boot it)`
+      : !hs.length ? 'no host with an FTP server is up (TENEX: FTPSRV; TOPS-20)' : '';
+  const busy = F.busy;
+  $('ftp-list').disabled = !!why || busy || !F.host;
+  $('ftp-put').disabled = !!why || busy || !F.host;
+  if (why && !busy && !F.op) setHTML($('ftp-status'), `<span class="muted">${esc(why)}</span>`);
+  ftpFiles();
+}
+function ftpFiles() {
+  const F = S.ftp;
+  const box = $('ftp-files');
+  if (!F.listing) {
+    setHTML(box, '<div class="empty">LIST shows the files of the directory (or of the login directory); click a file to fetch it into the browser. TENEX directories: GUEST, SYSTEM, SUBSYS ...</div>');
+    return;
+  }
+  if (!F.listing.length) {
+    setHTML(box, '<div class="empty">(no files)</div>');
+    return;
+  }
+  const rows = F.listing.map((l) => {
+    if (l.dir) return `<tr class="dir"><td colspan="2" title="the directory the server listed">${esc(l.text)}</td></tr>`;
+    return `<tr><td><button type="button" class="fn" data-ftp="get" data-name="${esc(l.name)}"${F.busy ? ' disabled' : ''} title="RETR ${esc(l.name)}: fetch it into the browser">${esc(l.name)}</button></td><td class="v" title="versions on the server">${esc(l.versions || '')}</td></tr>`;
+  });
+  setHTML(box, `<table>${rows.join('')}</table>`);
+}
+// a listing line: "<DIR>" (TENEX), "PS:<DIR>" (TOPS-20), else NAME.EXT;VERSIONS
+function ftpParse(lines) {
+  return lines.filter((l) => l.trim()).map((l) => {
+    const t = l.trim();
+    if (/^([A-Z0-9-]+:)?<[^>]*>$/i.test(t)) return { dir: true, text: t };
+    const m = /^(\S+?);(\S+)$/.exec(t);
+    if (m) return { name: m[1], versions: m[2] };
+    return { name: t.split(/\s+/)[0], versions: t.split(/\s+/).slice(1).join(' ') };
+  });
+}
+function ftpDialogue(o) {
+  const pre = $('ftp-pre');
+  $('ftp-log-what').textContent = o ? `· ${o.op} on ${o.host}, ${o.state}` : '';
+  if (!o) { pre.textContent = ''; return; }
+  const html = o.lines.map((l) => {
+    const c = l.startsWith('> ') ? 'snd' : /^< [45]\d\d/.test(l) || /^ftp: (the server|timed|NCP)/.test(l) ? 'err' : /^ftp: /.test(l) ? 'note' : '';
+    return c ? `<span class="${c}">${esc(l)}</span>` : esc(l);
+  }).join('\n');
+  if (pre._html !== html) {
+    const stick = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+    pre.innerHTML = html;
+    pre._html = html;
+    if (stick) pre.scrollTop = pre.scrollHeight;
+  }
+}
+function ftpStatus(cls, text) {
+  setHTML($('ftp-status'), `<span class="${cls}">${esc(text)}</span>`);
+}
+async function ftpRun(op, extra) {
+  const F = S.ftp;
+  if (F.busy || !F.host) return null;
+  ftpKeep();
+  const h = topoNode(F.host);
+  let dir = $('ftp-dir').value.trim();
+  // TENEX's FTPSRV takes CWD NAME, not CWD <NAME>
+  if (h && (h.type || '').toUpperCase() === 'TENEX') dir = dir.replace(/^<(.*)>$/, '$1');
+  const mode = (document.querySelector('input[name="ftp-mode"]:checked') || {}).value || 'text';
+  const body = Object.assign({ node: F.host, op, user: $('ftp-user').value.trim(), password: $('ftp-pass').value,
+    account: $('ftp-acct').value.trim(), directory: dir, mode }, extra || {});
+  F.busy = true;
+  drawFtp();
+  const what = op === 'list' ? `LIST${dir ? ' of ' + dir : ''}` : op === 'get' ? `RETR ${extra.name}${mode === 'binary' ? ' (36-bit)' : ''}` : `STOR ${extra.name}`;
+  ftpStatus('run', `${what} on ${h ? h.name : F.host}: connecting…`);
+  let o = null;
+  try {
+    const r = await api('POST', '/api/ftp', body);
+    for (;;) {
+      o = await api('GET', r.url);
+      F.op = o;
+      ftpDialogue(o);
+      if (o.state !== 'running') break;
+      ftpStatus('run', `${what} on ${o.host}: ${Math.round(o.seconds)} s · ${o.lines.length ? o.lines[o.lines.length - 1] : 'connecting…'}`);
+      await sleep(700);
+    }
+    if (o.state === 'done') {
+      if (op === 'list') {
+        F.listing = ftpParse(o.result.listing || []);
+        F.listDir = dir;
+        const n = F.listing.filter((l) => !l.dir).length;
+        ftpStatus('ok', `${o.host}: ${n} file${n === 1 ? '' : 's'}${dir ? ' in ' + dir : ''} (${Math.round(o.seconds)} s)`);
+      } else if (op === 'get' && o.file) {
+        const res = await fetch(o.file.url, { headers: { 'X-Arpa-Token': TOKEN } });
+        if (!res.ok) throw new Error('fetching the file: ' + res.status);
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = o.file.name + (o.file.mode === 'binary' ? '.36bit' : '');
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        S.ftp.lastFile = { name: a.download, size: o.file.size, mode: o.file.mode };
+        ftpStatus('ok', `${o.host}: ${extra.name}, ${o.file.size} octets${o.file.mode === 'binary' ? ' (36-bit words, 9 octets per 2)' : ''} → your downloads as ${a.download}`);
+      } else {
+        ftpStatus('ok', `${o.host}: ${extra.name} stored (${o.result.octets !== undefined ? o.result.octets + ' octets, ' : ''}${Math.round(o.seconds)} s)`);
+      }
+    } else {
+      ftpStatus('bad', `${what} on ${o.host} failed: ${o.error || 'see the dialogue'}`);
+      $('ftp-log').open = true;
+    }
+  } catch (e) {
+    ftpStatus('bad', `${what}: ${e.message}`);
+  } finally {
+    F.busy = false;
+    drawFtp();
+  }
+  return o;
+}
+function setupFtp() {
+  $('ftp-host').addEventListener('change', (e) => { ftpPick(e.target.value); drawFtp(); });
+  $('ftp-list').addEventListener('click', () => ftpRun('list'));
+  $('ftp-dir').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ftpRun('list'); } });
+  $('ftp-files').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-name]');
+    if (b && !b.disabled) ftpRun('get', { name: b.dataset.name });
+  });
+  $('ftp-file').addEventListener('change', () => {
+    const f = $('ftp-file').files[0];
+    if (f && !$('ftp-upname').value) $('ftp-upname').value = f.name.toUpperCase().replace(/[^A-Z0-9.-]/g, '-').slice(0, 39);
+  });
+  $('ftp-put').addEventListener('click', async () => {
+    const f = $('ftp-file').files[0];
+    const name = $('ftp-upname').value.trim();
+    if (!f) { ftpStatus('bad', 'choose a local text file first'); return; }
+    if (!name) { ftpStatus('bad', 'the name on the server?'); return; }
+    if (f.size > 512 * 1024) { ftpStatus('bad', 'at most 512 KB from the page'); return; }
+    const data = await f.text();
+    const o = await ftpRun('put', { name, data });
+    if (o && o.state === 'done') {
+      // the new file in the list
+      const keep = $('ftp-status').innerHTML;
+      await ftpRun('list');
+      setHTML($('ftp-status'), keep);
+    }
+  });
 }
 
 const history = [];
@@ -1565,10 +2277,6 @@ function setupCommands() {
   $('btn-upall').onclick = upAll;
   $('btn-downall').onclick = downAll;
   $('btn-test').onclick = runTest;
-  $('graph').addEventListener('click', (e) => {
-    const g = e.target.closest('[data-id]');
-    if (g) select(g.dataset.id);
-  });
   $('host-table').addEventListener('click', (e) => {
     const r = e.target.closest('tr[data-id]');
     if (r) select(r.dataset.id);
@@ -1593,6 +2301,7 @@ async function loadTopology() {
     S.profiles = await api('GET', '/api/profiles');
   } catch (e) { S.profiles = null; }
   drawProfiles();
+  loadLayout();
   updateLogNodes();
 }
 
@@ -1688,9 +2397,12 @@ async function stateLoop() {
 
 function main() {
   renderScreen();
+  setupPanels();
+  setupGraph();
   setupTerminal();
   setupLog();
   setupCommands();
+  setupFtp();
   stateLoop();
   impLoop();
   logLoop();
