@@ -19,6 +19,7 @@
   arpa test [CHECK...]             the network test, PASS/FAIL lines
   arpa test --web [--url URL] [--node NODE]   the web interface's API test (tests/web.py)
   arpa test --multi [--url URL] [CHECK...]    several machines, foreign segments (tests/multi.py)
+  arpa test --link                 line bridges and rendezvous server on loopback (tests/link.py)
   arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md); --stop ends it
   arpa profiles [--json]           the named configurations (profiles.json), which one is current
   arpa use NAME [--down]           make profile NAME current (for the CLI and the web page);
@@ -32,6 +33,14 @@ Several machines (doc/design.md, Machines; "machines" in the description):
   arpa remote MACHINE COMMAND...   any arpa command, run there by its agent
 Other people's segments (doc/design.md, Foreign segments):
   arpa export                      this segment's description for a peer (JSON on stdout)
+Joining lines through NAT (doc/design.md, Joining lines through NAT):
+  arpa link new LINE --rendezvous HOST:PORT [--relay] | --listen PORT | --connect HOST:PORT
+                                   a secret for a joining line; prints the token for the other side
+  arpa link add TOKEN              the other side's token
+  arpa link show                   the links here and their bridges
+  arpa link test LINE              rendezvous, NAT type and punching, without any IMP
+  arpa link test --server HOST:PORT   only: is the server there, what NAT are we behind
+  arpa rendezvous [--port N]... [--relay] [--key KEY]   the server (= tools/rendezvous.py)
 
 The network is the current profile's files (arpa profiles; by default
 network.json, then network.local.json if it exists, never committed), or the
@@ -198,7 +207,16 @@ def c_status(net, args):
             print('machine %s UNREACHABLE: %s' % (m, x['error']))
     if not nodes:
         for ln in st['lines']:
-            print('line %-7s %-9s %s' % ('%d-%d' % tuple(ln['imps']), ln['state'], short(ln['evidence'], 80)))
+            ev = [x for x in ln['evidence'] if not x.startswith('bridge IMP')]
+            print('line %-7s %-9s %s' % ('%d-%d' % tuple(ln['imps']), ln['state'], short(ev, 80)))
+            for imp, b in sorted((ln.get('bridges') or {}).items()):
+                import arpalink
+                v = ln.get('via') or {}
+                print('     bridge IMP %s %s (%s): %s' % (imp, v.get('id'), arpalink.describe(
+                    {'mode': b.get('mode') or 'rendezvous', 'server': v.get('rendezvous'), 'connect': v.get('connect'),
+                     'out_port': v.get('listen'), 'relay': v.get('relay')}), arpalink.bridge_line_text(b)))
+            if ln.get('via') and not ln.get('bridges') and ln['state'] not in ('unjoined', 'inactive', 'planned'):
+                print('     bridge %s: not running' % (ln['via'].get('id')))
 
 
 def c_graph(net, args):
@@ -554,6 +572,9 @@ def c_test(net, args):
     if '--web' in args:
         import web as webtest
         sys.exit(webtest.main(net, [a for a in args if a != '--web']))
+    if '--link' in args:
+        # the line bridge and the rendezvous server, on loopback (no IMP, no NAT)
+        sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'link.py')]))
     if '--multi' in args:
         import multi
         sys.exit(multi.main(net, [a for a in args if a != '--multi']))
@@ -739,6 +760,15 @@ def c_deploy(net, args):
                         r.dest(rrepo + '/')], input=files, capture_output=True, text=True)
     if p.returncode:
         Z.die('rsync of the checkout: %s' % p.stderr.strip())
+    # the secrets of the joining lines whose bridges run there (never in git)
+    import arpalink
+    lp = arpalink.links_path()
+    if os.path.exists(lp) and os.path.dirname(os.path.realpath(lp)) == os.path.realpath(Z.REPO) and \
+            any(ln.get('via') for ln in net.lines):
+        print('%s: %s (the links\' secrets, mode 600)' % (m, os.path.basename(lp)), flush=True)
+        q = r.rsync(['-a', '--chmod=F600'] + dry + [lp, r.dest(rrepo + '/' + os.path.basename(lp))], quiet=True)
+        if q.returncode:
+            Z.die('rsync of %s: %s' % (lp, q.stderr.strip()))
     nodes, plan = deploy_plan(net, m, o['--sources'])
     print('%s: nodes there: %s' % (m, ', '.join(n.id for n in nodes) or 'none'))
     own = {'note': 'written by arpa deploy on %s: this machine\'s own paths' % net.here.name}
@@ -926,6 +956,11 @@ def c__udp(net, args):
     print(json.dumps(Z.udp_probe(args[0], args[1], float(args[2]))))
 
 
+def c_link(net, args):
+    import arpalink
+    arpalink.c_link(net, args)
+
+
 def c_export(net, args):
     o, rest = opts(args, '--contact')
     print(json.dumps(Z.export(net, contact=rest[0] if o['--contact'] and rest else None), indent=1))
@@ -973,7 +1008,7 @@ def c__keys(net, args):
 CMDS = {'list': c_list, 'status': c_status, 'graph': c_graph, 'gen': c_gen, 'build': c_build,
         'install': c_install, 'up': c_up, 'down': c_down, 'console': c_console, 'tty': c_tty,
         'telnet': c_telnet, 'ftp': c_ftp, 'log': c_log, 'images': c_images, 'test': c_test, 'web': c_web,
-        'hosts': c_hosts, 'profiles': c_profiles, 'use': c_use, 'machines': c_machines, 'deploy': c_deploy, 'remote': c_remote, 'probe': c_probe, 'export': c_export,
+        'hosts': c_hosts, 'profiles': c_profiles, 'use': c_use, 'machines': c_machines, 'deploy': c_deploy, 'remote': c_remote, 'probe': c_probe, 'export': c_export, 'link': c_link,
         '_send': c__send, '_expect': c__expect, '_status': c__status, '_screen': c__screen, '_keys': c__keys,
         '_udp': c__udp}
 
@@ -989,6 +1024,13 @@ def main():
         return Z.cmd_follow(a[1], a[2])
     if a[0] == '_agent':
         return R.agent(a[1])
+    if a[0] == '_bridge':
+        import arpalink
+        return arpalink.bridge_main(a[1])
+    if a[0] == 'rendezvous':
+        sys.path.insert(0, os.path.join(Z.REPO, 'tools'))
+        import rendezvous
+        return rendezvous.main(a[1:])
     if a[0] not in CMDS:
         Z.die('no command %r (arpa help)' % a[0])
     R.action_mode()

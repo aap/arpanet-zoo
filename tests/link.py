@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""tests/link.py: the line bridge and the rendezvous server on one machine
+(arpa test --link).  Every bridge and the server are real processes on
+loopback addresses (127.0.0.2, .3, ...); the "IMPs" are UDP sockets of this
+test.  No simulator, no NAT (tests/natlink.sh builds real NAT in a user
+network namespace).  PASS/FAIL lines like arpa test."""
+
+import json
+import os
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, 'tools'))
+import rendezvous as RV  # noqa: E402
+
+ARPA = os.path.join(REPO, 'arpa')
+BASE = int(os.environ.get('LINKTEST_PORT', '27000'))
+SECRET = 'ab' * 32
+RESULTS = []
+
+
+def check(name, ok, detail=''):
+    RESULTS.append((name, bool(ok)))
+    print('%s %s%s' % ('PASS' if ok else 'FAIL', name, ': ' + detail if detail else ''), flush=True)
+    return ok
+
+
+class Env:
+    def __init__(self):
+        self.dir = tempfile.mkdtemp(prefix='linktest-')
+        self.procs = {}
+
+    def server(self, name='srv', ports=(BASE,), relay=False, key=None):
+        argv = [sys.executable, os.path.join(REPO, 'tools', 'rendezvous.py'), '--bind', '127.0.0.1']
+        for p in ports:
+            argv += ['--port', str(p)]
+        if relay:
+            argv.append('--relay')
+        if key:
+            argv += ['--key', key]
+        self.procs[name] = subprocess.Popen(argv, stdout=open(os.path.join(self.dir, name + '.log'), 'a'),
+                                            stderr=subprocess.STDOUT)
+        time.sleep(0.3)
+
+    def bridge(self, name, side, bind, impport, bport, outport, **via):
+        cfg = {'line': '2-49', 'imp': [2, 49][side], 'mi': 1, 'peer_imp': [49, 2][side], 'side': side,
+               'mode': via.pop('mode', 'rendezvous'), 'id': via.pop('id', 'line-test'),
+               'secret': via.pop('secret', SECRET), 'server_key': via.pop('server_key', None),
+               'relay': via.pop('relay', False), 'local': True, 'bind': bind, 'out_port': outport,
+               'bridge_port': bport, 'imp_port': impport, 'status': os.path.join(self.dir, name + '.status')}
+        cfg.update(via)
+        d = os.path.join(self.dir, name)
+        os.makedirs(d, exist_ok=True)
+        cfg['status'] = os.path.join(d, 'bridge-mi1.status')
+        p = os.path.join(d, 'bridge-mi1.json')
+        json.dump(cfg, open(p, 'w'))
+        self.procs[name] = subprocess.Popen([sys.executable, ARPA, '_bridge', p], cwd=d,
+                                            stderr=open(os.path.join(d, 'err'), 'a'))
+        return cfg
+
+    def stop(self, name):
+        p = self.procs.pop(name, None)
+        if p and p.poll() is None:
+            p.send_signal(signal.SIGTERM)
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+    def status(self, name):
+        try:
+            return json.load(open(os.path.join(self.dir, name, 'bridge-mi1.status')))
+        except (OSError, ValueError):
+            return {}
+
+    def wait(self, name, states, secs=20):
+        end = time.time() + secs
+        s = {}
+        while time.time() < end:
+            s = self.status(name)
+            if s.get('state') in states and time.time() - s.get('time', 0) < 3:
+                return s
+            time.sleep(0.25)
+        return s
+
+    def close(self):
+        for n in list(self.procs):
+            self.stop(n)
+
+
+class FakeImp:
+    def __init__(self, port, bridge_port):
+        self.port, self.bport = port, bridge_port
+        self.open()
+
+    def open(self):
+        self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.s.bind(('127.0.0.1', self.port))
+        self.s.connect(('127.0.0.1', self.bport))
+        self.s.settimeout(0.2)
+
+    def close(self):
+        self.s.close()
+
+    def send(self, b):
+        try:
+            self.s.send(b)
+        except OSError:
+            pass
+
+    def drain(self, secs=1.0):
+        out = []
+        end = time.time() + secs
+        while time.time() < end:
+            try:
+                out.append(self.s.recv(4096))
+            except socket.timeout:
+                pass
+            except OSError:
+                time.sleep(0.1)
+        return out
+
+
+def exchange(a, b, tag, n=5):
+    """N datagrams each way; how many arrived unchanged."""
+    sa = [b'%s A->B %d ' % (tag, i) + os.urandom(20) for i in range(n)]
+    sb = [b'%s B->A %d ' % (tag, i) + os.urandom(20) for i in range(n)]
+    for x, y in zip(sa, sb):
+        a.send(x)
+        b.send(y)
+        time.sleep(0.05)
+    ga, gb = set(a.drain(1.5)), set(b.drain(0.5))
+    return sum(1 for x in sa if x in gb), sum(1 for y in sb if y in ga)
+
+
+def main():
+    e = Env()
+    P = BASE
+    srv = P
+    try:
+        # ---------------------------------------------------------------- rendezvous, direct
+        e.server(ports=(srv, srv + 1))
+        ia, ib = FakeImp(P + 10, P + 20), FakeImp(P + 11, P + 21)
+        e.bridge('A', 0, '127.0.0.2', P + 10, P + 20, P + 30, server='127.0.0.1:%d' % srv)
+        e.bridge('B', 1, '127.0.0.3', P + 11, P + 21, P + 31, server='127.0.0.1:%d' % srv)
+        t0 = time.time()
+        sa, sb = e.wait('A', ['direct']), e.wait('B', ['direct'])
+        check('rendezvous-direct', sa.get('state') == 'direct' and sb.get('state') == 'direct',
+              'A %s (%s), B %s (%s) after %.1f s' % (sa.get('state'), sa.get('detail'), sb.get('state'),
+                                                     sb.get('detail'), time.time() - t0))
+        check('public-address', sa.get('public') == '127.0.0.2:%d' % (P + 30), 'A as the server sees it: %s' %
+              sa.get('public'))
+        x, y = exchange(ia, ib, b'one')
+        check('data-both-ways', x == 5 and y == 5, '%d/5 A->B, %d/5 B->A, unchanged' % (x, y))
+
+        # ---------------------------------------------------------------- strangers and forgeries
+        z = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        z.bind(('127.0.0.9', 0))
+        before = e.status('A').get('counters', {})
+        aport = ('127.0.0.2', P + 30)
+        z.sendto(b'hello, anybody there?', aport)
+        z.sendto(RV.hdr(RV.T_DATA) + b'\x01' + os.urandom(8) + struct.pack('>Q', 99) + b'INJECTED' + os.urandom(16),
+                 aport)                                        # a DATA datagram with a made-up MAC
+        _, key = RV.link_keys(bytes.fromhex('cd' * 32), 'line-test')    # the wrong secret
+        b = RV.hdr(RV.T_DATA) + b'\x01' + os.urandom(8) + struct.pack('>Q', 100) + b'INJECTED2'
+        z.sendto(b + RV.mac(key, b), aport)
+        _, key = RV.link_keys(bytes.fromhex(SECRET), 'line-test')     # the right key, an unknown session
+        b = RV.hdr(RV.T_DATA) + b'\x01' + os.urandom(8) + struct.pack('>Q', 101) + b'INJECTED3'
+        z.sendto(b + RV.mac(key, b), aport)
+        b = RV.hdr(RV.T_DATA) + b'\x00' + os.urandom(8) + struct.pack('>Q', 102) + b'REFLECTED'
+        z.sendto(b + RV.mac(key, b), aport)                    # "from" our own side
+        got = ia.drain(2.0)
+        time.sleep(1.2)
+        after = e.status('A').get('counters', {})
+        d = {k: after.get(k, 0) - before.get(k, 0) for k in ('stranger', 'bad_mac', 'stale')}
+        check('strangers-ignored', not any(b'INJECTED' in g or b'REFLECTED' in g for g in got) and
+              d['stranger'] >= 1 and d['bad_mac'] >= 3 and d['stale'] >= 1, 'delivered to the IMP: %d; '
+              'counters %s' % (sum(1 for g in got if b'INJ' in g), d))
+        st = e.status('A')
+        check('stranger-no-move', st.get('peer') == '127.0.0.3:%d' % (P + 31) and st.get('state') == 'direct',
+              'peer still %s' % st.get('peer'))
+
+        # ---------------------------------------------------------------- a bridge with the wrong secret
+        e.bridge('C', 1, '127.0.0.4', P + 12, P + 22, P + 32, server='127.0.0.1:%d' % srv, secret='cd' * 32)
+        # (another secret is another rendezvous id: C never meets A.)  An
+        # observer on the path knows the id, though: it registers as side 1
+        # with a MAC it cannot make right
+        rid, _ = RV.link_keys(bytes.fromhex(SECRET), 'line-test')
+        _, badkey = RV.link_keys(bytes.fromhex('cd' * 32), 'line-test')
+        im = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        im.bind(('127.0.0.5', 0))
+        im.settimeout(1)
+        q = RV.make_reg(rid, 1, 0, os.urandom(8), RV.ms(), [], badkey)
+        im.sendto(q, ('127.0.0.1', srv))
+        ck = im.recv(2000)
+        im.sendto(RV.make_reg(rid, 1, 0, os.urandom(8), RV.ms(), [], badkey, ck[21:37]), ('127.0.0.1', srv))
+        time.sleep(6)
+        sa, sc = e.status('A'), e.status('C')
+        x, y = exchange(ia, ib, b'two')
+        check('bad-hmac-ignored', sa.get('state') == 'direct' and sa.get('peer') == '127.0.0.3:%d' % (P + 31) and
+              sc.get('state') != 'direct' and x == 5 and y == 5 and sa['counters'].get('bad_mac', 0) > d['bad_mac'],
+              'A %s to %s, bad_mac %d; impostor C %s; data %d/%d' % (sa.get('state'), sa.get('peer'),
+              sa['counters'].get('bad_mac', 0), sc.get('state'), x, y))
+        e.stop('C')
+
+        # ---------------------------------------------------------------- the peer restarts (new port too)
+        e.stop('B')
+        time.sleep(1)
+        e.bridge('B', 1, '127.0.0.3', P + 11, P + 21, P + 33, server='127.0.0.1:%d' % srv)
+        t0 = time.time()
+        sb = e.wait('B', ['direct'])
+        time.sleep(1.5)
+        sa = e.status('A')
+        x, y = exchange(ia, ib, b'three')
+        check('peer-restart', sb.get('state') == 'direct' and sa.get('state') == 'direct' and
+              sa.get('peer') == '127.0.0.3:%d' % (P + 33) and sa['counters'].get('peer_restarts') == 1 and
+              x == 5 and y == 5, 'B direct after %.1f s from a new port; A peer %s, restarts %s; data %d/%d' % (
+                  time.time() - t0, sa.get('peer'), sa['counters'].get('peer_restarts'), x, y))
+
+        # ---------------------------------------------------------------- the server restarts
+        e.stop('srv')
+        time.sleep(2)
+        x, y = exchange(ia, ib, b'four')
+        check('server-down-line-stays', e.status('A').get('state') == 'direct' and x == 5 and y == 5,
+              'with the server gone: A %s, data %d/%d' % (e.status('A').get('state'), x, y))
+        e.stop('B')
+        e.bridge('B', 1, '127.0.0.3', P + 11, P + 21, P + 34, server='127.0.0.1:%d' % srv)
+        time.sleep(5)
+        sb = e.status('B')
+        waiting = sb.get('state')
+        e.server(ports=(srv, srv + 1))
+        t0 = time.time()
+        sb = e.wait('B', ['direct'], 25)
+        x, y = exchange(ia, ib, b'five')
+        check('server-restart', waiting != 'direct' and sb.get('state') == 'direct' and x == 5 and y == 5,
+              'B restarted while the server was down: %s; server back: B direct after %.1f s; data %d/%d' % (
+                  waiting, time.time() - t0, x, y))
+
+        # ---------------------------------------------------------------- the IMP restarts
+        ia.close()
+        ib.send(b'while A is down')
+        time.sleep(1)
+        ia.open()
+        x, y = exchange(ia, ib, b'six')
+        check('imp-restart', x == 5 and y == 5 and e.status('A').get('state') == 'direct',
+              'IMP A closed and opened again: data %d/%d' % (x, y))
+
+        # ---------------------------------------------------------------- peer silent: dead, then punching again
+        e.procs['B'].send_signal(signal.SIGSTOP)
+        sa = e.wait('A', ['punching'], 25)
+        e.procs['B'].send_signal(signal.SIGCONT)
+        sa2 = e.wait('A', ['direct'], 20)
+        check('peer-silent-repunch', sa.get('state') == 'punching' and sa2.get('state') == 'direct',
+              'B stopped: A %s (%s); B continued: A %s' % (sa.get('state'), sa.get('detail'), sa2.get('state')))
+        e.stop('A')
+        e.stop('B')
+
+        # ---------------------------------------------------------------- relay
+        e.stop('srv')
+        e.server(ports=(srv,), relay=True)
+        e.bridge('A', 0, '127.0.0.2', P + 10, P + 20, P + 30, server='127.0.0.1:%d' % srv, relay='force')
+        e.bridge('B', 1, '127.0.0.3', P + 11, P + 21, P + 31, server='127.0.0.1:%d' % srv, relay='force')
+        sa, sb = e.wait('A', ['relayed']), e.wait('B', ['relayed'])
+        x, y = exchange(ia, ib, b'seven')
+        c = e.status('A').get('counters', {})
+        check('relay', sa.get('state') == 'relayed' and sb.get('state') == 'relayed' and x == 5 and y == 5 and
+              c.get('peer_tx', 0) == 0 and c.get('relay_tx', 0) > 0,
+              'A %s: %s; data %d/%d; direct datagrams sent %d, relayed %d' % (
+                  sa.get('state'), sa.get('detail'), x, y, c.get('peer_tx', 0), c.get('relay_tx', 0)))
+        e.stop('A')
+        e.stop('B')
+        # relay asked for, but the server does not relay
+        e.stop('srv')
+        e.server(ports=(srv,))
+        e.bridge('A', 0, '127.0.0.2', P + 10, P + 20, P + 30, server='127.0.0.1:%d' % srv, relay='force')
+        e.bridge('B', 1, '127.0.0.3', P + 11, P + 21, P + 31, server='127.0.0.1:%d' % srv, relay='force')
+        time.sleep(6)
+        x, y = exchange(ia, ib, b'eight')
+        sa = e.status('A')
+        check('no-relay-without-server-relay', sa.get('state') != 'relayed' and x == 0 and
+              sa.get('relay_offered') is False, 'A %s (%s), data %d/%d' % (sa.get('state'), sa.get('detail'), x, y))
+        e.stop('A')
+        e.stop('B')
+        e.stop('srv')
+
+        # ---------------------------------------------------------------- server key
+        e.server(ports=(srv,), key='opensesame')
+        e.bridge('A', 0, '127.0.0.2', P + 10, P + 20, P + 30, server='127.0.0.1:%d' % srv)
+        e.bridge('B', 1, '127.0.0.3', P + 11, P + 21, P + 31, server='127.0.0.1:%d' % srv)
+        time.sleep(5)
+        s1 = e.status('A')
+        e.stop('A')
+        e.stop('B')
+        e.bridge('A', 0, '127.0.0.2', P + 10, P + 20, P + 30, server='127.0.0.1:%d' % srv, server_key='opensesame')
+        e.bridge('B', 1, '127.0.0.3', P + 11, P + 21, P + 31, server='127.0.0.1:%d' % srv, server_key='opensesame')
+        s2 = e.wait('A', ['direct'])
+        check('server-key', s1.get('state') == 'waiting for peer' and s1.get('public') is None and
+              s2.get('state') == 'direct', 'without the key: %s (%s); with it: %s' % (
+                  s1.get('state'), s1.get('detail'), s2.get('state')))
+        e.stop('A')
+        e.stop('B')
+        e.stop('srv')
+
+        # ---------------------------------------------------------------- listen / connect
+        e.bridge('A', 0, '127.0.0.2', P + 10, P + 20, P + 40, mode='listen')
+        time.sleep(1)
+        s1 = e.status('A')
+        e.bridge('B', 1, '127.0.0.3', P + 11, P + 21, P + 31, mode='connect', connect='127.0.0.2:%d' % (P + 40))
+        sa, sb = e.wait('A', ['direct']), e.wait('B', ['direct'])
+        x, y = exchange(ia, ib, b'nine')
+        check('listen-connect', s1.get('state') == 'waiting for peer' and sa.get('state') == 'direct' and
+              sb.get('state') == 'direct' and x == 5 and y == 5,
+              'A first %s (%s); then A %s from %s, B %s; data %d/%d' % (s1.get('state'), s1.get('detail'),
+              sa.get('state'), sa.get('peer'), sb.get('state'), x, y))
+        e.stop('B')
+        e.bridge('B', 1, '127.0.0.3', P + 11, P + 21, P + 35, mode='connect', connect='127.0.0.2:%d' % (P + 40))
+        sa = e.wait('A', ['direct'])
+        time.sleep(2)
+        sa = e.status('A')
+        x, y = exchange(ia, ib, b'ten')
+        check('listen-peer-moves', sa.get('peer') == '127.0.0.3:%d' % (P + 35) and x == 5 and y == 5,
+              'the connecting side restarted from another port: A peer %s, data %d/%d' % (sa.get('peer'), x, y))
+        # the amplification check: no answer to an unconfirmed address is larger than the question
+        z2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        z2.bind(('127.0.0.9', 0))
+        z2.settimeout(1)
+        e.server(ports=(srv,), relay=True)
+        rid, key = RV.link_keys(bytes.fromhex(SECRET), 'x')
+        q = RV.make_reg(rid, 0, 1, os.urandom(8), RV.ms(), [], key)
+        z2.sendto(q, ('127.0.0.1', srv))
+        a1 = z2.recv(2000)
+        pr = RV.make_probe(os.urandom(8))
+        z2.sendto(pr, ('127.0.0.1', srv))
+        a2 = z2.recv(2000)
+        z2.sendto(pr[:20], ('127.0.0.1', srv))
+        try:
+            a3 = z2.recv(2000)
+        except socket.timeout:
+            a3 = b''
+        # a flood from one address: the rate limit
+        n = 0
+        for i in range(400):
+            z2.sendto(pr, ('127.0.0.1', srv))
+        time.sleep(0.5)
+        try:
+            while True:
+                z2.recv(2000)
+                n += 1
+        except socket.timeout:
+            pass
+        check('no-amplification', len(a1) < len(q) and RV.ptype(a1) == RV.T_COOKIE and len(a2) < len(pr) and
+              not a3 and n < 200, 'REG %d bytes -> COOKIE %d; PROBE %d -> SEEN %d; short probe -> nothing; '
+              '400 probes at once -> %d answers' % (len(q), len(a1), len(pr), len(a2), n))
+    finally:
+        e.close()
+    bad = [n for n, ok in RESULTS if not ok]
+    if not bad:
+        import shutil
+        shutil.rmtree(e.dir, ignore_errors=True)
+    print('%d/%d PASS%s  (logs in %s)' % (len(RESULTS) - len(bad), len(RESULTS),
+                                         '; FAILED: ' + ', '.join(bad) if bad else '', e.dir))
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == '__main__':
+    main()

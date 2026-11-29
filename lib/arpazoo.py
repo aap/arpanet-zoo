@@ -40,6 +40,8 @@ PORTS = {
     'imp-host':    20000,   # UDP, IMP n's end of host interface k
     'host-imp':    21000,   # UDP, the host's end of it
     'web':         18000,   # TCP, arpa web (n = k = 0: one per network)
+    'bridge':      15000,   # UDP (loopback), the line bridge's end toward IMP n's line k ("via", lib/arpalink.py)
+    'link':        16000,   # UDP, that bridge's outward socket (unless "via" gives "listen"/"port")
 }
 
 STATES = ('planned', 'offline', 'down', 'starting', 'up', 'halted', 'stopping', 'unknown', 'unreachable')
@@ -416,6 +418,8 @@ class Net:
         self.hosts = [Node(self, c, 'host') for c in hosts]
         self.lines = []
         count = {}
+        import arpalink
+        self.links = arpalink.load_links()
         for c in d.get('lines', []):
             a, b = c['imps']
             for n in (a, b):
@@ -433,7 +437,8 @@ class Net:
                     die('IMP %d: more than five modem lines' % n)
             line = {'a': a, 'b': b, 'ka': None if fa else count[a], 'kb': None if fb else count[b], 'cfg': c,
                     'state': c.get('state', 'active'), 'border': bool(fa or fb), 'foreign': None, 'far': None,
-                    'local': any(f != self.files[0] for f in c.get('_files', [self.files[0]]))}
+                    'local': any(f != self.files[0] for f in c.get('_files', [self.files[0]])),
+                    'via': self.line_via(c, a, b)}
             if line['border']:
                 f, o = (a, b) if fa else (b, a)
                 line['far'] = self.border_end(self.impnum[f], o)
@@ -447,6 +452,24 @@ class Net:
                                        'border': False, 'foreign': seg['name'], 'far': None, 'local': True})
         self.check()
         self._cages = {}
+
+    def line_via(self, c, a, b):
+        """The "via" of the line between A and B (lib/arpalink.py): from the
+        description, else from a link in links.local.json for that line."""
+        import arpalink
+        via = c.get('via')
+        where = 'line %d-%d' % (a, b)
+        if via is None:
+            for e in self.links.get('links', {}).values():
+                if sorted(e.get('line') or []) == sorted([a, b]) and e.get('via'):
+                    if via is not None:
+                        die('%s: two links in %s (arpa link show; arpa link forget ID)' % (
+                            where, arpalink.links_path()))
+                    via = e['via']
+        if via is None:
+            return None
+        arpalink.check_via(via, where)
+        return {k: v for k, v in via.items() if not k.startswith('_')}
 
     # -- foreign segments
     def import_segments(self, imps, hosts):
@@ -512,6 +535,14 @@ class Net:
                 return (b['address'], int(b['port']))
         return None
 
+    def border_decl(self, fimp, ours):
+        """The foreign segment's border entry for the line FIMP-OURS, or None."""
+        seg = self.segments.get(fimp.foreign)
+        for b in (seg['data'].get('border', []) if seg else []):
+            if b.get('imps') == [fimp.number, ours]:
+                return b
+        return None
+
     def check(self):
         seen = {}
         for n in self.imps + self.hosts:
@@ -537,7 +568,7 @@ class Net:
                 die('%s is active but IMP %d is %s' % (h, h.imp, self.impnum[h.imp].cfgstate))
         # machines that talk to other machines need an address
         for ln in self.lines:
-            if ln['foreign'] or not self.line_active(ln) or ln['border']:
+            if ln['foreign'] or not self.line_active(ln) or ln['border'] or ln.get('via'):
                 continue
             ma, mb = self.impnum[ln['a']].mach, self.impnum[ln['b']].mach
             if ma is not mb:
@@ -550,7 +581,7 @@ class Net:
                     if not m.address:
                         die('machine %s needs an "address" (%s and its IMP are on different machines)' % (m, h))
         for ln in self.lines:
-            if ln['border'] and self.line_active(ln):
+            if ln['border'] and self.line_active(ln) and not ln.get('via'):
                 o = self.impnum[ln['a']] if not self.impnum[ln['a']].foreign else self.impnum[ln['b']]
                 if not o.mach.address:
                     die('machine %s needs an "address": its IMP %d has a line to another segment' % (o.mach, o.number))
@@ -575,6 +606,11 @@ class Net:
                 imp = self.impnum[n]
                 if k is not None and imp.active:
                     out.setdefault(imp.machine, []).append(self.port('modem', n, k, imp.mach))
+                    if ln.get('via'):
+                        v = ln['via']
+                        out[imp.machine].append(self.port('bridge', n, k, imp.mach))
+                        out[imp.machine].append(v['listen'] if 'listen' in v else
+                                                v.get('port') or self.port('link', n, k, imp.mach))
         for h in self.hosts:
             if h.active:
                 out.setdefault(self.impnum[h.imp].machine, []).append(h.port('imp-host'))
@@ -602,6 +638,23 @@ class Net:
                 w.append('foreign segment %s: no file %s yet (their arpa export); its placeholders stand, '
                          'the lines to it stay off' % (sg['name'], sg['file']))
         for ln in self.lines:
+            if ln.get('via') and ln['state'] == 'active' and not ln['foreign']:
+                vid = ln['via']['id']
+                if not (self.links.get('links', {}).get(vid) or {}).get('secret'):
+                    w.append('line %d-%d: no secret for link %s in links.local.json (arpa link new / add): '
+                             'its bridge cannot start' % (ln['a'], ln['b'], vid))
+                if ln['border']:
+                    f = ln['a'] if self.impnum[ln['a']].foreign else ln['b']
+                    o = ln['b'] if f == ln['a'] else ln['a']
+                    bd = self.border_decl(self.impnum[f], o)
+                    if bd is not None and not bd.get('via'):
+                        w.append('line %d-%d: we go through a bridge (link %s), segment %s connects its IMP '
+                                 'directly: both ends must do the same' % (ln['a'], ln['b'], vid,
+                                                                           self.impnum[f].foreign))
+                    elif bd is not None and bd['via'].get('id') != vid:
+                        w.append('line %d-%d: our link id %s, theirs %s: both ends must use the same' % (
+                            ln['a'], ln['b'], vid, bd['via'].get('id')))
+                continue
             if ln['border'] and ln['state'] == 'active' and ln['far'] is None:
                 f = ln['a'] if self.impnum[ln['a']].foreign else ln['b']
                 w.append('line %d-%d: segment %s has not declared its end (their export has no border '
@@ -660,7 +713,9 @@ class Net:
         for n in (ln['a'], ln['b']):
             i = self.impnum[n]
             if i.foreign:
-                if ln['far'] is None:
+                # a line through bridges needs nothing from their export:
+                # the bridges find each other (lib/arpalink.py)
+                if ln['far'] is None and not ln.get('via'):
                     return False
             elif not i.active:
                 return False
@@ -1233,7 +1288,13 @@ def imp_config(net, imp, code_dir):
                 ('segment %s has not declared its end' % p.foreign if p.foreign else 'IMP %d not active' % peer)
             o.append('; modem line %d to IMP %d: %s' % (k, peer, why))
             continue
-        if p.foreign:
+        if ln.get('via'):
+            import arpalink
+            addr, port = '127.0.0.1', net.port('bridge', imp.number, k, imp.mach)
+            o.append('; modem line %d to IMP %d%s through the line bridge on UDP %d (%s, link %s)' % (
+                k, peer, ' of segment %s' % p.foreign if p.foreign else '', port,
+                arpalink.describe(arpalink.bridge_config(net, imp, k, ln)), ln['via']['id']))
+        elif p.foreign:
             addr, port = ln['far']
             o.append('; modem line %d to IMP %d of segment %s (its end %s:%d, from their export)' % (
                 k, peer, p.foreign, addr, port))
@@ -1351,6 +1412,7 @@ def resolved(net):
                       (a.foreign or b.foreign if ln['border'] else None),
                       'machines': [a.machine, b.machine],
                       'far': list(ln['far']) if ln['far'] else None,
+                      'via': ln.get('via'),
                       'local': ln['local'], 'note': ln['cfg'].get('note')})
     machines = [{'name': m.name, 'control': m.control, 'ssh': m.ssh if not m.control else None,
                  'address': m.address, 'portoffset': m.offset, 'here': m is net.here,
@@ -1434,6 +1496,13 @@ def node_status(net, n):
     for k in ('lines', 'interfaces', 'notes', 'routes'):
         if k in s:
             r[k] = s[k]
+    if n.kind == 'imp':
+        import arpalink
+        b = arpalink.bridge_status(net, n)
+        if b:
+            r['bridges'] = b
+            for k, x in sorted(b.items()):
+                r['evidence'].append('bridge mi%d: %s' % (k, x.get('state')))
     return r
 
 
@@ -1491,6 +1560,21 @@ def network_status(net, nodes=None):
                     e['evidence'].append('IMP %d mi%d: %s' % (imp.number, k, li))
             got = [x for x in ends if x is not None]
             recv = [x for x in got if x.startswith('receiving')]
+            if ln.get('via'):
+                import arpalink
+                e['via'] = arpalink.via_public(ln['via'])
+                e['bridges'] = {}
+                for imp, k in ((a, ln['ka']), (b, ln['kb'])):
+                    if imp.foreign:
+                        continue
+                    bs = (st.get(imp.id, {}).get('bridges') or {}).get(k) or \
+                        (st.get(imp.id, {}).get('bridges') or {}).get(str(k))
+                    if bs:
+                        e['bridges'][str(imp.number)] = bs
+                        e['evidence'].append('bridge IMP %d mi%d %s' % (imp.number, k,
+                                                                         arpalink.bridge_line_text(bs)))
+                    elif st.get(imp.id, {}).get('pid'):
+                        e['evidence'].append('bridge IMP %d mi%d: not running' % (imp.number, k))
             if ln['border']:
                 # only our end can be seen: it receives, or it does not
                 if recv:
@@ -1574,6 +1658,11 @@ def start_node(net, n, mode=None):
     install command, for cages that install in a window)."""
     cage = net.cage(n)
     if Proc(n).alive():
+        if n.kind == 'imp':
+            import arpalink
+            m = arpalink.start_bridges(net, n)      # a bridge that died is started again
+            if m:
+                return False, 'already running; ' + '; '.join(m)
         return False, 'already running'
     os.makedirs(n.dir, exist_ok=True)
     gen(net, quiet=True)
@@ -1598,11 +1687,16 @@ def start_node(net, n, mode=None):
     open(go, 'w').close()
     for label, path in cage.oplogs(n):
         start_follower(net, n, label, path)
+    extra = ''
+    if n.kind == 'imp':
+        import arpalink
+        m = arpalink.start_bridges(net, n)
+        extra = ''.join('; ' + x for x in m)
     try:
         cage.after_start(n, Console(net, n))
     except Exception as e:
         print('%s: after start: %r' % (n, e))
-    return True, 'started (pid %d, window %s)' % (pid, n.id)
+    return True, 'started (pid %d, window %s)%s' % (pid, n.id, extra)
 
 
 def start_follower(net, n, label, path):
@@ -1652,6 +1746,9 @@ def stop_node(net, n, force=False):
     pid = proc.alive()
     if not pid:
         stop_followers(n)
+        if n.kind == 'imp':
+            import arpalink
+            arpalink.stop_bridges(n)
         return True, 'not running'
     cage = net.cage(n)
     con = Console(net, n)
@@ -1678,6 +1775,9 @@ def stop_node(net, n, force=False):
                 msg += '; still alive after SIGTERM: left alone (no kill -9)'
     if not proc.alive():
         stop_followers(n)
+        if n.kind == 'imp':
+            import arpalink
+            arpalink.stop_bridges(n)
         w = net.tmux.windows()
         if n.id in w and w[n.id][1]:
             if ok:
@@ -2020,6 +2120,14 @@ def export(net, contact=None):
         o, k = (b, ln['kb']) if a.foreign else (a, ln['ka'])
         f = a if a.foreign else b
         if ln['state'] != 'active' or not o.active:
+            continue
+        if ln.get('via'):
+            # through bridges: the way and the link's name, never its secret
+            import arpalink
+            e = {'imps': [o.number, f.number], 'mi': k, 'via': arpalink.via_public(ln['via'])}
+            for x in ('bind', 'local_address', 'port'):
+                e['via'].pop(x, None)
+            border.append(e)
             continue
         if not o.mach.address:
             die('machine %s has no "address": a peer could not reach IMP %d' % (o.mach, o.number))
