@@ -370,6 +370,15 @@ class Cage(CageBase):
         for keys, rx, secs in steps:
             m = con.mark()
             con.send(keys, 0.15)
+            if rx and not con.wait(rx, secs, since=m) and keys == b'\032':
+                # a DDT logged in on the console answers control-Z with ??
+                # (a program there, such as TELNET, gets it as input):
+                # log it out, then again
+                con.send(':LOGOUT\r', 0.15)
+                con.wait(r'Free|LOGOUT', 30, since=m)
+                con.quiet(2, 10)
+                m = con.mark()
+                con.send(keys, 0.15)
             if rx and not con.wait(rx, secs, since=m):
                 return False, 'no %r after %r (arpa console %s)' % (rx, keys, node.id)
             con.quiet(1, 5)
