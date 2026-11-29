@@ -16,7 +16,7 @@
     },
     "open-simh": {
       "git": "https://github.com/open-simh/simh", "ref": "87eb7d5e",
-      "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/pdp11-ii.patch"],
+      "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/h316-status.patch", "patches/pdp11-ii.patch"],
       "make": ["h316", "pdp11"], "makeargs": ["TESTS=0"],
       "note": "H316 (the IMPs) and PDP-11 (ELF, with the ISI/ANTS IMP interface II)"
     },
@@ -27,7 +27,7 @@
     },
     "linux-ncp": {
       "git": "https://github.com/larsbrinkhoff/linux-ncp", "ref": "f76665b",
-      "apply": ["patches/linux-ncp.patch"],
+      "apply": ["patches/linux-ncp.patch", "patches/linux-ncp-ready.patch"],
       "note": "Lars Brinkhoff's NCP daemon for Linux, with the TENEX fixes, FTP client and mail server"
     },
     "macro11": {

@@ -357,11 +357,11 @@ class Tmux:
     def windows(self):
         if not self.alive():
             return {}
-        r = self.cmd('list-windows', '-t', self.S, '-F', '#{window_name} #{pane_pid} #{pane_dead}')
+        r = self.cmd('list-windows', '-t', self.S, '-F', '#{window_name}|#{pane_pid}|#{pane_dead}')
         out = {}
         for l in r.stdout.splitlines():
-            n, pid, dead = l.split()
-            out[n] = (int(pid), dead == '1')
+            n, pid, dead = (l.split('|') + ['', '', ''])[:3]
+            out[n] = (int(pid) if pid.isdigit() else 0, dead == '1')
         return out
 
     def target(self, name):
@@ -455,9 +455,8 @@ class Console:
         for _ in range(tries):
             m = self.mark()
             self.send(wru, 0)
-            if self.wait(r'sim> ?$', 4, since=m):
-                return True
-            if re.search(r'sim> ?$', self.tail(40).rstrip('\n')):
+            if self.wait(r'sim> ', 5, since=m):
+                self.quiet(1, 5)
                 return True
         return False
 
@@ -651,7 +650,7 @@ def node_env(net, n):
     """The environment every cage gets for a node (also nodes/ID/env.sh)."""
     e = {'ARPA_NETWORK_NAME': net.name, 'ARPA_RUN': net.run, 'ARPA_EXT': net.ext,
          'ARPA_GEN': net.gen, 'ARPA_NODE': n.id, 'ARPA_NAME': n.name, 'ARPA_NODEDIR': n.dir,
-         'ARPA_PORTOFFSET': net.offset, 'ARPA_REPO': REPO}
+         'ARPA_PORTOFFSET': net.offset, 'ARPA_REPO': REPO, 'ARPA_NETWORK': ':'.join(net.files)}
     if n.kind == 'imp':
         e.update({'ARPA_IMP': n.number, 'ARPA_CONSOLEPORT': n.port('imp-console')})
     else:
@@ -761,8 +760,6 @@ def imp_config(net, imp, code_dir):
          'set imp num=%d' % imp.number,
          'do %s' % os.path.join(code_dir, 'impcode.simh'),
          IMP_DEPOSITS.rstrip('\n'),
-         '; the simh remote console, for arpa status (single commands only, never ^E)',
-         'set remote telnet=%d' % imp.port('imp-console'),
          'set hi1 disabled']
     for k, peer, pk, ln in net.lines_of(imp):
         if not net.line_active(ln):
@@ -816,7 +813,7 @@ def gen(net, quiet=False):
         for c in changed:
             print('wrote run/' + c)
         if not changed:
-            print('arpa gen: everything up to date (%s)' % os.path.relpath(net.gen, REPO))
+            print('arpa gen: everything up to date (%s)' % net.gen)
         for x in net.warnings():
             print('warning: ' + x)
     return changed
@@ -852,6 +849,25 @@ def resolved(net):
 
 # ---------------------------------------------------------------------------
 # Status.
+
+def imp_view(net, h):
+    """The host's ready line as its IMP sees it (the IMP's status file,
+    patches/h316-status.patch): True, False, or None when not known."""
+    imp = net.impnum.get(h.imp)
+    if imp is None or not Proc(imp).alive():
+        return None
+    p = os.path.join(imp.dir, 'status')
+    try:
+        if time.time() - os.path.getmtime(p) > 60:
+            return None
+        for l in open(p):
+            w = l.split()
+            if w and w[0] == 'hi%d' % (h.index + 1):
+                return dict(zip(w[1::2], w[2::2])).get('ready') == '1'
+    except OSError:
+        return None
+    return None
+
 
 def node_status(net, n):
     r = {'id': n.id, 'name': n.name, 'kind': n.kind, 'config': n.cfgstate,
@@ -889,6 +905,11 @@ def node_status(net, n):
     r['state'] = s.get('state', 'unknown')
     r['net'] = s.get('net')
     r['evidence'] += s.get('evidence', [])
+    if n.kind == 'host':
+        v = imp_view(net, n)
+        r['imp_sees_ready'] = v
+        if v is not None:
+            r['evidence'].append('IMP %d hi%d: host %sready' % (n.imp, n.index + 1, '' if v else 'not '))
     for k in ('lines', 'interfaces', 'notes'):
         if k in s:
             r[k] = s[k]

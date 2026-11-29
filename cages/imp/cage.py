@@ -35,81 +35,76 @@ class Cage(CageBase):
         con.send('q\r')
         return True, 'simulator left'
 
-    def ask(self, node, cmds, timeout=3):
-        """Single commands on the simh remote console (never ^E: that would
-        stop the IMP); {command: answer}."""
-        out = {}
+    def env(self, node):
+        e = super().env(node)
+        # patches/h316-status.patch: the interfaces' state, once a second
+        e['H316_STATUS'] = os.path.join(node.dir, 'status')
+        return e
+
+    def read_status(self, node):
+        """(age in seconds, {interface: {field: n}}, the file's time) or Nones."""
         try:
-            s = socket.create_connection(('127.0.0.1', node.port('imp-console')), timeout=timeout)
-        except OSError as e:
-            return None
-        s.settimeout(0.4)
-        buf = b''
-        def rd(until, t):
-            nonlocal buf
-            end = time.time() + t
-            while time.time() < end and until not in buf:
-                try:
-                    d = s.recv(4096)
-                    if not d:
-                        break
-                    buf += d
-                except socket.timeout:
-                    pass
-        rd(b'Running...', 2)
-        for c in cmds:
-            buf = b''
-            s.sendall(c.encode() + b'\r')
-            rd(b'\r\nsim> ', 2)
-            rd(b'sim> ', 0.3)
-            out[c] = buf.decode('latin-1')
-        s.close()
-        return out
+            st = os.stat(os.path.join(node.dir, 'status'))
+            txt = open(os.path.join(node.dir, 'status')).read()
+        except OSError:
+            return None, None, None
+        d, t = {}, None
+        for l in txt.splitlines():
+            w = l.split()
+            if w and w[0] == 'time':
+                t = int(w[1])
+            elif w:
+                d[w[0]] = {w[i]: int(w[i + 1]) for i in range(1, len(w) - 1, 2)}
+        return time.time() - st.st_mtime, d, (st.st_mtime_ns, t)
 
     def status(self, node, con):
         ev, lines, ifs = [], {}, {}
-        hosts = [h for h in self.net.hosts_on(node) if h.active]
+        age, d, ver = self.read_status(node)
+        if d is None:
+            return {'state': 'starting', 'net': None, 'evidence': ['no status file yet']}
+        if age > 60:
+            return {'state': 'halted', 'net': None,
+                    'evidence': ['status file %d s old: the simulation is not running' % age]}
+        # modem lines: "receiving" if the word count grew between two versions
+        # of the status file (the last one seen is kept in sample.json; a
+        # first look waits for the next version)
         mls = [(k, peer) for k, peer, pk, ln in self.net.lines_of(node) if self.net.line_active(ln)]
-        cmds = ['examine hi%d ready,rxtot,txtot' % (h.index + 1) for h in hosts] + \
-               ['examine mi%d rxtot,txtot' % k for k, _ in mls]
-        ans = self.ask(node, cmds)
-        if ans is None:
-            return {'state': 'starting', 'net': None,
-                    'evidence': ['remote console %d not answering' % node.port('imp-console')]}
-        def num(txt, reg):
-            m = re.search(reg + r':\s*(\d+)', txt)
-            return int(m.group(1)) if m else None
-        # modem lines: receiving if the packet count grew since the last look
-        # (kept in nodes/impN/sample.json; a first look samples twice)
         sf = os.path.join(node.dir, 'sample.json')
         try:
             old = json.load(open(sf))
         except (OSError, ValueError):
             old = {}
-        cur = {'t': time.time()}
-        for k, peer in mls:
-            cur['mi%d' % k] = num(ans['examine mi%d rxtot,txtot' % k], 'RXTOT')
-        if not old or not 1 <= cur['t'] - old.get('t', 0) <= 120:
-            time.sleep(2)
-            again = self.ask(node, ['examine mi%d rxtot,txtot' % k for k, _ in mls]) or {}
+        def sample(d, ver):
+            x = {'t': time.time(), 'ver': list(ver)}
+            for k, _ in mls:
+                x['mi%d' % k] = d.get('mi%d' % k, {}).get('rx')
+            return x
+        cur = sample(d, ver)
+        if not old or old.get('ver') == cur['ver'] or cur['t'] - old.get('t', 0) > 300:
             old = cur
-            cur = {'t': time.time()}
-            for k, peer in mls:
-                cur['mi%d' % k] = num(again.get('examine mi%d rxtot,txtot' % k, ''), 'RXTOT')
-        json.dump(cur, open(sf, 'w'))
+            end = time.time() + 12
+            while time.time() < end:
+                time.sleep(0.5)
+                a2, d2, v2 = self.read_status(node)
+                if d2 is not None and list(v2) != cur['ver']:
+                    cur = sample(d2, v2)
+                    break
+        if cur['ver'] != old.get('ver'):
+            json.dump(cur, open(sf, 'w'))
         for k, peer in mls:
             a, b = old.get('mi%d' % k), cur.get('mi%d' % k)
-            if a is None or b is None:
+            if a is None or b is None or cur['ver'] == old.get('ver'):
                 lines[k] = 'unknown'
             elif b > a:
-                lines[k] = 'receiving (%d packets in %.0f s)' % (b - a, cur['t'] - old['t'])
+                lines[k] = 'receiving (%d words in %.0f s)' % (b - a, cur['t'] - old['t'])
             else:
                 lines[k] = 'silent (rx %d)' % b
             ev.append('mi%d to IMP %d: %s' % (k, peer, lines[k]))
-        for h in hosts:
-            t = ans['examine hi%d ready,rxtot,txtot' % (h.index + 1)]
-            r = num(t, 'READY')
-            ifs[h.index] = {'host': h.name, 'ready': r, 'rx': num(t, 'RXTOT'), 'tx': num(t, 'TXTOT')}
-            ev.append('hi%d %s: host %s' % (h.index + 1, h.name, 'ready' if r else 'not ready'))
+        for h in self.net.hosts_on(node):
+            if not h.active:
+                continue
+            i = d.get('hi%d' % (h.index + 1), {})
+            ifs[h.index] = {'host': h.name, 'ready': i.get('ready'), 'rx': i.get('rx'), 'tx': i.get('tx')}
+            ev.append('hi%d %s: host %s' % (h.index + 1, h.name, 'ready' if i.get('ready') else 'not ready'))
         return {'state': 'up', 'net': None, 'lines': lines, 'interfaces': ifs,
-                'evidence': ['remote console answers'] + ev}
+                'evidence': ['status file %.0f s old' % age] + ev}

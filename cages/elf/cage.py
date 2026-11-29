@@ -13,7 +13,7 @@ import re
 import shutil
 import subprocess
 
-from arpazoo import CageBase, sha
+from arpazoo import CageBase, sha, imp_view
 
 # module <- the SAIL file chosen (findings/27 section 1.3 says why)
 SOURCES = """voimac voimac.m11[tmp,tvr]114
@@ -125,7 +125,6 @@ class Cage(CageBase):
                % (node.imp, node.index, node.octal),
                'set cpu 11/45', 'set cpu 64k', 'set pclk enabled', 'set dli enabled', 'set dli lines=2',
                'set ii enabled',
-               'set remote telnet=%d' % node.port('console'),
                'attach ii %s' % self.env(node)['ARPA_IMPLINK'],
                'load %s' % self.lda(node), 'go']
         open(os.path.join(node.dir, 'elf.ini'), 'w').write('\n'.join(ini) + '\n')
@@ -146,46 +145,17 @@ class Cage(CageBase):
         if re.search(r'sim> ?$', con.tail(60).rstrip()):
             st = 'halted'
             ev.append('at sim>')
-        a = self.ask(node, 'examine ii imprdy')
-        if a is not None:
-            m = re.search(r'IMPRDY:\s*(\d+)', a)
-            if m:
-                netst = 'on' if m.group(1) != '0' else 'off'
-                ev.append('II IMPRDY %s (IMP ready line)' % m.group(1))
+        # no simh remote console here (its single commands can repeat for
+        # ever after a disconnect): the IMP's view of the host ready line
+        r = imp_view(self.net, node)
+        if r is not None:
+            netst = 'on' if r else 'off'
         try:
             if open(os.path.join(node.dir, 'installed-hosts')).read().strip() != sha(self.env(node)['ARPA_HOSTS_ELF']):
                 ev.append('host table changed since the build: arpa install %s' % node.id)
         except OSError:
             pass
         return {'state': st, 'net': netst, 'evidence': ev}
-
-    def ask(self, node, cmd):
-        import socket, time
-        try:
-            s = socket.create_connection(('127.0.0.1', node.port('console')), timeout=2)
-        except OSError:
-            return None
-        s.settimeout(0.4)
-        buf = b''
-        end = time.time() + 2
-        while time.time() < end and b'Running...' not in buf:
-            try:
-                buf += s.recv(4096)
-            except socket.timeout:
-                pass
-        buf = b''
-        s.sendall(cmd.encode() + b'\r')
-        end = time.time() + 2
-        while time.time() < end and b'\nsim> ' not in buf.split(cmd.encode(), 1)[-1]:
-            try:
-                d = s.recv(4096)
-                if not d:
-                    break
-                buf += d
-            except socket.timeout:
-                pass
-        s.close()
-        return buf.decode('latin-1')
 
     def stop(self, node, con):
         if not con.simh_prompt(self.wru):

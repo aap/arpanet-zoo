@@ -1,0 +1,537 @@
+"""arpa test: the network test of the merged net, PASS/FAIL lines.
+
+Needs the active nodes up (arpa up all).  Each check talks to the systems the
+way a user would: TELNET and FTP from the Linux NCP host (ncp-telnet and
+ncp-ftp under a pseudo-terminal), terminal lines of the hosts (telnet to the
+simulators' terminal ports), ELF's console.  Transcripts go to
+run/test/NAME.txt.
+
+  arpa test            all checks
+  arpa test NAME...    only these (status, linux-telnet-bbn-tenex, ...: arpa test --list)
+"""
+import os
+import pty
+import re
+import select
+import socket
+import subprocess
+import sys
+import time
+
+import arpazoo as Z
+
+TELNET_NEG = re.compile(rb'\xff[\xfb-\xfe].|\xff[\xf0-\xfa]')
+
+
+class Session:
+    """Common expect logic; subclasses provide _read and _write."""
+    delay = 0.08
+
+    def __init__(self, log):
+        self.buf = ''
+        self.pos = 0
+        self.logf = open(log, 'w')
+
+    def pump(self, t=0.2):
+        b = self._read(t)
+        if b:
+            s = TELNET_NEG.sub(b'', b).decode('latin-1').replace('\0', '').replace('\177', '')
+            self.buf += s
+            self.logf.write(s.replace('\r', ''))
+            self.logf.flush()
+        return b
+
+    def expect(self, pattern, timeout=30, flags=re.I):
+        rx = re.compile(pattern, flags)
+        end = time.time() + timeout
+        while True:
+            m = rx.search(self.buf, self.pos)
+            if m:
+                self.pos = m.end()
+                return m
+            if time.time() > end:
+                self.logf.write('\n[arpa test: no %r after %d s]\n' % (pattern, timeout))
+                return None
+            if self.pump(0.3) is None:
+                m = rx.search(self.buf, self.pos)
+                if m:
+                    self.pos = m.end()
+                    return m
+                self.logf.write('\n[arpa test: connection closed waiting for %r]\n' % pattern)
+                return None
+
+    def send(self, text, delay=None):
+        d = self.delay if delay is None else delay
+        b = text.encode('latin-1') if isinstance(text, str) else text
+        for c in b:
+            self._write(bytes([c]))
+            time.sleep(d)
+            self.pump(0)
+
+    def settle(self, secs=1.5):
+        end = time.time() + secs
+        while time.time() < end:
+            self.pump(0.2)
+        self.pos = len(self.buf)
+
+
+class Pty(Session):
+    def __init__(self, argv, env, log):
+        super().__init__(log)
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.execve(argv[0], argv, env)
+
+    def _read(self, t):
+        r, _, _ = select.select([self.fd], [], [], t)
+        if not r:
+            return b''
+        try:
+            b = os.read(self.fd, 4096)
+        except OSError:
+            return None
+        return b if b else None
+
+    def _write(self, b):
+        os.write(self.fd, b)
+
+    def close(self):
+        try:
+            os.kill(self.pid, 15)
+        except OSError:
+            pass
+        try:
+            os.waitpid(self.pid, 0)
+        except OSError:
+            pass
+        self.logf.close()
+
+
+class Tcp(Session):
+    def __init__(self, port, log):
+        super().__init__(log)
+        self.s = socket.create_connection(('127.0.0.1', port), timeout=10)
+
+    def _read(self, t):
+        r, _, _ = select.select([self.s], [], [], t)
+        if not r:
+            return b''
+        b = self.s.recv(4096)
+        return b if b else None
+
+    def _write(self, b):
+        self.s.sendall(b)
+
+    def close(self):
+        self.s.close()
+        self.logf.close()
+
+
+class ConsoleSession(Session):
+    """A node's simulator console (tmux window), as a session."""
+    delay = 0.15
+
+    def __init__(self, net, node, log):
+        super().__init__(log)
+        self.con = Z.Console(net, node)
+        self.off = self.con.mark()
+
+    def _read(self, t):
+        time.sleep(t)
+        b = Z.readtext(self.con.raw, self.off).encode('latin-1')
+        self.off += len(b)
+        return b
+
+    def _write(self, b):
+        self.con.send(b, 0)
+
+    def close(self):
+        self.logf.close()
+
+
+# ---------------------------------------------------------------------------
+
+class Test:
+    def __init__(self, net, outdir):
+        self.net, self.out = net, outdir
+        self.results = []
+        lx = [h for h in net.hosts if h.active and h.get('cage') == 'linux']
+        self.linux = lx[0] if lx else None
+
+    def log(self, name):
+        return os.path.join(self.out, name + '.txt')
+
+    def result(self, name, ok, why=''):
+        self.results.append((name, ok))
+        print('%s %s%s' % ('PASS' if ok else 'FAIL', name, '' if ok or not why else '  (%s)' % why), flush=True)
+
+    def ncp(self, prog, target, log, extra=()):
+        c = self.net.cage(self.linux)
+        argv = c.client(self.linux, prog, target, list(extra))
+        return Pty(argv, dict(os.environ, NCP=c.socket(self.linux), TERM='dumb'), log)
+
+    # -- checks
+    def t_status(self):
+        st = Z.network_status(self.net)
+        bad = []
+        for s in st['imps'] + st['hosts']:
+            if s['config'] != 'active':
+                continue
+            if s['state'] != 'up':
+                bad.append('%s %s' % (s['name'], s['state']))
+            elif s['kind'] == 'host' and s.get('net') not in ('on', None):
+                bad.append('%s net %s' % (s['name'], s['net']))
+        for ln in st['lines']:
+            if ln['state'] not in ('up', 'planned', 'inactive'):
+                bad.append('line %d-%d %s' % (ln['imps'][0], ln['imps'][1], ln['state']))
+        with open(self.log('status'), 'w') as f:
+            import json
+            json.dump(st, f, indent=1)
+        self.result('status', not bad, ', '.join(bad))
+
+    def tenex_login(self, s, herald, logout='KILLED JOB|LOGOUT JOB'):
+        """At a TENEX's herald: log in as GUEST, SYSTAT, log out."""
+        if not s.expect(herald, 240):
+            return 'no herald %r' % herald
+        s.settle(2)
+        s.send('LOGIN GUEST SECRET 1\r')
+        if not s.expect(r'JOB \d+ ON TTY', 60):
+            return 'no login'
+        s.settle(2)
+        s.send('SYSTAT\r')
+        if not s.expect(r'LOAD AV', 60):
+            return 'no SYSTAT'
+        s.settle(2)
+        s.send('LOGOUT\r')
+        if not s.expect(logout, 60):
+            return 'no logout'
+        return None
+
+    def t_linux_telnet(self, target):
+        name = 'linux-telnet-' + target.id
+        if not self.linux:
+            return self.result(name, False, 'no Linux host')
+        why = None
+        for attempt in range(3):
+            s = self.ncp('ncp-telnet', target, self.log(name))
+            if target.get('cage') == 'tops-20':
+                if not s.expect(r'TOPS-20AN', 120):
+                    why = 'no herald'
+                else:
+                    s.settle(2)
+                    s.send('LOGIN GUEST SECRET\r')
+                    why = None if s.expect(r'Job \d+ on TTY', 60) else 'no login'
+                    if not why:
+                        s.settle(2)
+                        s.send('SYSTAT\r')
+                        why = None if s.expect(r'Load av', 60) else 'no SYSTAT'
+                        s.settle(2)
+                        s.send('LOGOUT\r')
+                        why = why or (None if s.expect(r'Killed Job', 60) else 'no logout')
+            else:
+                why = self.tenex_login(s, r'TENEX|Tenex')
+            time.sleep(3)
+            s.send(b'\x1d')            # ^] leaves ncp-telnet
+            s.close()
+            if not why or 'herald' not in why:
+                break
+            time.sleep(20)
+        self.result(name, not why, why)
+
+    def tty(self, node, name):
+        return Tcp(self.net.cage(node).tty(node), self.log(name))
+
+    def t_tenex_telnet_t20(self, src, dst):
+        """On a TENEX's terminal line: TELNET to a TOPS-20, log in and out."""
+        name = 'telnet-%s-%s' % (src.id, dst.id)
+        s = self.tty(src, name)
+        why = None
+        try:
+            s.settle(1)
+            s.send(b'\x03')
+            if not s.expect(r'EXEC 1\.5\d', 30):
+                s.send(b'\x03')
+                if not s.expect(r'EXEC', 30):
+                    return self.result(name, False, 'no EXEC on the terminal line')
+            s.settle(2)
+            s.send('LOGIN GUEST SECRET 1\r')
+            if not s.expect(r'JOB \d+ ON TTY', 60):
+                return self.result(name, False, 'no login on %s' % src.name)
+            s.settle(2)
+            for attempt in range(4):
+                s.send('TELNET\r')
+                s.expect(r'#', 30)
+                s.settle(1)
+                s.send(dst.name + '\r')
+                m = s.expect(r'is complete|incomplete|rejecting|disconnected', 180)
+                if m and 'complete' == m.group(0).lower()[-8:] and 'incomplete' not in m.group(0).lower():
+                    break
+                s.settle(2)
+                s.send(b'\x03')
+                s.expect(r'@', 20)
+                time.sleep(15)
+                s.settle(1)
+            else:
+                return self.result(name, False, 'no connection')
+            if not s.expect(r'TOPS-20AN', 60):
+                why = 'no TOPS-20 herald'
+            else:
+                s.settle(2)
+                s.send('LOGIN GUEST SECRET\r')
+                if not s.expect(r'Job \d+ on TTY', 60):
+                    why = 'no login on %s' % dst.name
+                else:
+                    s.settle(2)
+                    s.send('LOGOUT\r')
+                    if not s.expect(r'Killed Job', 60):
+                        why = 'no logout on %s' % dst.name
+            s.settle(5)
+            s.send(b'\x1a')
+            s.expect(r'#', 20)
+            s.send('DISCONNECT\r')
+            s.settle(3)
+            s.send('QUIT\r')
+            s.expect(r'@', 20)
+            s.settle(1)
+            s.send('LOGOUT\r')
+            s.expect(r'KILLED JOB|LOGOUT JOB', 30)
+        finally:
+            s.close()
+        self.result(name, not why, why)
+
+    def t_t20_telnet_tenex(self, src, dst):
+        """On a TOPS-20's terminal line: TELNET to a TENEX."""
+        name = 'telnet-%s-%s' % (src.id, dst.id)
+        s = self.tty(src, name)
+        why = None
+        try:
+            s.settle(1)
+            s.send('\r')
+            s.settle(2)
+            s.send(b'\x03')
+            if not s.expect(r'TOPS-20AN', 30):
+                return self.result(name, False, 'no TOPS-20 herald on the terminal line')
+            s.settle(2)
+            s.send('LOGIN GUEST SECRET\r')
+            if not s.expect(r'Job \d+ on TTY', 60):
+                return self.result(name, False, 'no login on %s' % src.name)
+            s.settle(2)
+            for attempt in range(4):
+                s.send('TELNET\r')
+                s.expect(r'User Telnet', 30)
+                s.settle(1)
+                s.send(dst.name + '\r')
+                m = s.expect(r'is complete|rejecting|disconnected|Can.t connect|refused', 180)
+                if m and 'complete' in m.group(0):
+                    break
+                s.settle(2)
+                s.send('QUIT\r')
+                s.expect(r'@', 20)
+                time.sleep(15)
+                s.settle(1)
+            else:
+                return self.result(name, False, 'no connection')
+            why = self.tenex_login(s, r'TENEX|Tenex')
+            s.settle(5)
+            s.send(b'\x1a')
+            s.expect(r'#', 20)
+            s.send('DISCONNECT\r')
+            s.settle(3)
+            s.send('QUIT\r')
+            s.expect(r'@', 20)
+            s.settle(1)
+            s.send('LOGOUT\r')
+            s.expect(r'Killed Job', 30)
+        finally:
+            s.close()
+        self.result(name, not why, why)
+
+    def t_elf_telnet(self, elf, dst):
+        name = 'telnet-%s-%s' % (elf.id, dst.id)
+        s = ConsoleSession(self.net, elf, self.log(name))
+        why = None
+        try:
+            s.send('\r')
+            s.settle(2)
+            for attempt in range(4):
+                s.send('CO')
+                s.send(' ')
+                s.send(dst.name + '\r')
+                m = s.expect(r'CONNECTION (COMPLETED|FAILED[^\r\n]*)', 120)
+                if m and 'COMPLETED' in m.group(0):
+                    break
+                s.settle(10)
+            else:
+                return self.result(name, False, 'no connection')
+            # ELF ends a line with a bare CR; TENEX completes it with the next
+            # character: ^J after each RETURN (findings/27, section 5.1)
+            if not s.expect(r'TENEX|Tenex', 60):
+                why = 'no herald'
+            else:
+                s.settle(3)
+                s.send('\r\n')
+                s.settle(2)
+                s.send('LOGIN GUEST SECRET 1\r\n')
+                if not s.expect(r'JOB \d+ ON TTY', 60):
+                    why = 'no login'
+                else:
+                    s.settle(2)
+                    s.send('SYSTAT\r\n')
+                    if not s.expect(r'LOAD AV', 60):
+                        why = 'no SYSTAT'
+                    s.settle(2)
+                    s.send('LOGOUT\r\n')
+                    if not s.expect(r'KILLED JOB|LOGOUT JOB', 60):
+                        why = why or 'no logout'
+            s.settle(3)
+            s.send(b'\0')               # ELF's escape back to its "#"
+            s.settle(2)
+            s.send('CL\r')
+            s.expect(r'CONNECTION CLOSED', 30)
+        finally:
+            s.close()
+        self.result(name, not why, why)
+
+    def t_linux_ftp(self, dst, user, passwd, acct=None):
+        name = 'linux-ftp-' + dst.id
+        if not self.linux:
+            return self.result(name, False, 'no Linux host')
+        d = os.path.join(self.out, 'ftp-' + dst.id)
+        os.makedirs(d, exist_ok=True)
+        token = 'ARPANET-ZOO FTP TEST %d' % int(time.time())
+        open(os.path.join(d, 'up.txt'), 'w').write(token + '\nSECOND LINE\n')
+        for f in ('back.txt',):
+            if os.path.exists(os.path.join(d, f)):
+                os.unlink(os.path.join(d, f))
+        cmds = 'login %s %s%s\nput up.txt ZOOTEST.TXT\nget ZOOTEST.TXT back.txt\ndir\nbye\n' % (
+            user, passwd, ' ' + acct if acct else '')
+        c = self.net.cage(self.linux)
+        argv = c.client(self.linux, 'ncp-ftp', dst, ['-t', '120'])
+        r = subprocess.run(argv, input=cmds, cwd=d, capture_output=True, text=True, timeout=600,
+                           env=dict(os.environ, NCP=c.socket(self.linux)))
+        open(self.log(name), 'w').write(cmds + '----\n' + r.stdout + r.stderr)
+        back = open(os.path.join(d, 'back.txt')).read() if os.path.exists(os.path.join(d, 'back.txt')) else ''
+        ok = token in back and 'ZOOTEST' in r.stdout.upper()
+        self.result(name, ok, '' if ok else 'file did not come back (%s)' % self.log(name))
+
+    def t_mail(self, src, dst):
+        """SNDMSG on a TENEX's terminal line to GUEST at another TENEX; then
+        the mailbox there, fetched with FTP from Linux."""
+        name = 'mail-%s-%s' % (src.id, dst.id)
+        token = 'ZOO MAIL %d' % int(time.time())
+        s = self.tty(src, name)
+        why = None
+        try:
+            s.settle(1)
+            s.send(b'\x03')
+            s.expect(r'EXEC', 30)
+            s.settle(2)
+            s.send('LOGIN GUEST SECRET 1\r')
+            if not s.expect(r'JOB \d+ ON TTY', 60):
+                return self.result(name, False, 'no login')
+            s.settle(2)
+            for attempt in range(3):
+                s.send('SNDMSG\r')
+                s.expect(r'To \(\? for help\):', 30)
+                s.send('GUEST@%s\r' % dst.name)
+                s.expect(r'cc \(\? for help\):', 30)
+                s.send('\r')
+                s.expect(r'Subject: ', 30)
+                s.send('ARPA TEST\r')
+                s.expect(r'Message \(\? for help\):', 30)
+                s.send('%s.\r\x1a' % token)
+                s.expect(r'carriage-return:', 30)
+                s.send('\r')
+                m = s.expect(r'GUEST at %s -- (\S+)' % re.escape(dst.name), 300)
+                if m and m.group(1).lower().startswith('ok'):
+                    break
+                s.settle(20)
+            else:
+                why = 'SNDMSG did not deliver'
+            s.settle(2)
+            s.send('LOGOUT\r')
+            s.expect(r'KILLED JOB|LOGOUT JOB', 30)
+        finally:
+            s.close()
+        if not why and self.linux:
+            d = os.path.join(self.out, 'mail-' + dst.id)
+            os.makedirs(d, exist_ok=True)
+            c = self.net.cage(self.linux)
+            argv = c.client(self.linux, 'ncp-ftp', dst, ['-t', '120'])
+            r = subprocess.run(argv, input='login GUEST SECRET 1\nget MESSAGE.TXT message.txt\nbye\n', cwd=d,
+                               capture_output=True, text=True, timeout=600,
+                               env=dict(os.environ, NCP=c.socket(self.linux)))
+            open(self.log(name), 'a').write('\n---- mailbox by FTP\n' + r.stdout + r.stderr)
+            mb = open(os.path.join(d, 'message.txt'), errors='replace').read() \
+                if os.path.exists(os.path.join(d, 'message.txt')) else ''
+            if token not in mb:
+                why = 'delivered, but not in <GUEST>MESSAGE.TXT on %s' % dst.name
+        self.result(name, not why, why)
+
+    def t_dummy(self):
+        """The cage mechanism with a cage from outside the repository: a
+        dummy host from tests/dummy-overlay.json, started, judged, stopped."""
+        ov = os.path.join(Z.REPO, 'tests', 'dummy-overlay.json')
+        files = self.net.files + [ov]
+        net = Z.Net(files)
+        n = net.find('dummy')
+        ok, why = True, ''
+        Z.gen(net, quiet=True)
+        st = Z.node_status(net, n)
+        if st['state'] != 'down':
+            ok, why = False, 'before start: %s' % st['state']
+        good, msg = Z.start_node(net, n)
+        time.sleep(3)
+        st = Z.node_status(net, n)
+        if not (good and st['state'] == 'up'):
+            ok, why = False, 'after start: %s %s %s' % (msg, st['state'], st['evidence'])
+        tbl = open(os.path.join(net.gen, Z.HOSTFILES['tenex'])).read()
+        if '%s,DUMMY,' % n.octal not in tbl:
+            ok, why = False, 'not in the generated TENEX table'
+        stopped, msg = Z.stop_node(net, n)
+        st = Z.node_status(net, n)
+        if not stopped or st['state'] != 'down':
+            ok, why = False, 'stop: %s, %s' % (msg, st['state'])
+        Z.gen(self.net, quiet=True)          # the tables without the dummy again
+        self.result('dummy-cage', ok, why)
+
+
+def main(net, args):
+    out = os.path.join(net.run, 'test')
+    os.makedirs(out, exist_ok=True)
+    t = Test(net, out)
+    H = {h.id: h for h in net.hosts if h.active}
+    def h(i):
+        return H.get(i)
+    checks = [('status', t.t_status)]
+    for n in ('bbn-tenex', 'sri-ai', 'utah-20'):
+        if h(n):
+            checks.append(('linux-telnet-' + n, lambda n=n: t.t_linux_telnet(h(n))))
+    if h('bbn-tenex') and h('utah-20'):
+        checks.append(('telnet-bbn-tenex-utah-20', lambda: t.t_tenex_telnet_t20(h('bbn-tenex'), h('utah-20'))))
+        checks.append(('telnet-utah-20-bbn-tenex', lambda: t.t_t20_telnet_tenex(h('utah-20'), h('bbn-tenex'))))
+    if h('elf') and h('bbn-tenex'):
+        checks.append(('telnet-elf-bbn-tenex', lambda: t.t_elf_telnet(h('elf'), h('bbn-tenex'))))
+    if h('utah-20'):
+        checks.append(('linux-ftp-utah-20', lambda: t.t_linux_ftp(h('utah-20'), 'GUEST', 'SECRET')))
+    if h('sri-ai'):
+        checks.append(('linux-ftp-sri-ai', lambda: t.t_linux_ftp(h('sri-ai'), 'GUEST', 'SECRET', '1')))
+    if h('bbn-tenex') and h('sri-ai'):
+        checks.append(('mail-bbn-tenex-sri-ai', lambda: t.t_mail(h('bbn-tenex'), h('sri-ai'))))
+    checks.append(('dummy-cage', t.t_dummy))
+    if '--list' in args:
+        for c, _ in checks:
+            print(c)
+        return 0
+    want = [a for a in args if not a.startswith('-')]
+    t0 = time.time()
+    for c, fn in checks:
+        if want and c not in want:
+            continue
+        try:
+            fn()
+        except Exception as e:
+            t.result(c, False, 'exception %r' % e)
+    n_ok = sum(1 for _, ok in t.results if ok)
+    print('%d/%d PASS in %d s; transcripts in %s' % (n_ok, len(t.results), time.time() - t0, out))
+    return 0 if n_ok == len(t.results) else 1
