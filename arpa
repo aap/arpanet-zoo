@@ -15,7 +15,9 @@
   arpa ftp HOST                    FTP to HOST from the Linux NCP host (commands on stdin)
   arpa log [-n N] [-f] [NODE...]   operator logs and consoles, merged, with times
   arpa images pack|unpack DIR      ready-to-run disk images of the cages that have them
-  arpa test [--quick]              the network test, PASS/FAIL lines
+  arpa test [CHECK...]             the network test, PASS/FAIL lines
+  arpa test --web [--url URL] [--node NODE]   the web interface's API test (tests/web.py)
+  arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md)
 
 The network is network.json, then network.local.json if it exists (never
 committed), or the files in ARPA_NETWORK=file[:file...].  ARPA_PORTOFFSET
@@ -344,8 +346,25 @@ def c_images(net, args):
 
 def c_test(net, args):
     sys.path.insert(0, os.path.join(Z.REPO, 'tests'))
+    if '--web' in args:
+        import web as webtest
+        sys.exit(webtest.main(net, [a for a in args if a != '--web']))
     import nettest
     sys.exit(nettest.main(net, args))
+
+
+def c_web(net, args):
+    port, bind = net.port('web', 0, 0), '127.0.0.1'
+    it = iter(args)
+    for a in it:
+        if a == '--port':
+            port = int(next(it))
+        elif a == '--bind':
+            bind = next(it)
+        else:
+            Z.die('usage: arpa web [--port N] [--bind ADDR]')
+    import arpaweb
+    arpaweb.serve(port, bind)
 
 
 # helpers for shell cages: send keys to / wait for a node's console
@@ -364,7 +383,7 @@ def c__expect(net, args):
 
 CMDS = {'list': c_list, 'status': c_status, 'graph': c_graph, 'gen': c_gen, 'build': c_build,
         'install': c_install, 'up': c_up, 'down': c_down, 'console': c_console, 'tty': c_tty,
-        'telnet': c_telnet, 'ftp': c_ftp, 'log': c_log, 'images': c_images, 'test': c_test,
+        'telnet': c_telnet, 'ftp': c_ftp, 'log': c_log, 'images': c_images, 'test': c_test, 'web': c_web,
         '_send': c__send, '_expect': c__expect}
 
 

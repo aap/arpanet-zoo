@@ -1,0 +1,1104 @@
+"""arpaweb: the local web control room behind `arpa web`.
+
+A small HTTP server (standard library only) that serves one page (web/) and
+JSON endpoints over the same library `arpa` uses (doc/web.md):
+
+* the status of the network, judged by a poller thread every few seconds
+  (lib/arpazoo.py network_status; a request never waits for an IMP's next
+  status file),
+* actions as jobs: `arpa up|down|test` run as child processes, one at a time
+  per node, their output kept and followed with GET /api/job/ID,
+* terminals: every node's console is its window in arpa's own tmux server;
+  TELNET/FTP sessions from the Linux NCP host and terminal lines get windows
+  of their own (named w-...), closed when the session ends.  Screens are
+  read with `tmux capture-pane`, keys typed with `tmux send-keys -H`,
+* the merged operator log (`arpa log`), followed with a sequence number,
+* the IMPs' interface state from their status files, for the IMP panel and
+  for anything else that wants it (GET /api/imp/N).
+
+Safety: binds to 127.0.0.1 by default and then accepts only requests whose
+Host header names this address (no DNS rebinding); every POST, and every read
+of a terminal or the log, must carry the per-server random token that the
+page gets when it is served (header X-Arpa-Token).  Node names are looked up
+in the topology, never passed through a shell.
+"""
+
+import collections
+import hashlib
+import hmac
+import http.server
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shlex
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+import arpazoo as Z
+
+WEB = os.path.join(Z.REPO, 'web')
+STATIC = {'/': ('index.html', 'text/html; charset=utf-8'),
+          '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
+          '/style.css': ('style.css', 'text/css; charset=utf-8'),
+          '/favicon.svg': ('favicon.svg', 'image/svg+xml')}
+SESSION_PREFIX = 'w-'          # tmux windows of the web's own sessions
+KEY_DELAY = 0.025              # between keys typed into a simulator console
+
+
+class NoSuchNode(Exception):
+    pass
+
+
+class Conflict(Exception):
+    pass
+
+
+class BadRequest(Exception):
+    pass
+
+
+def lookup(net, name):
+    """The node called NAME (id, alias, nickname, octal address), or
+    NoSuchNode; never dies."""
+    if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9._-]{1,40}', name):
+        raise NoSuchNode(str(name)[:40])
+    name = name.lower()
+    for n in net.imps + net.hosts:
+        if name in n.names:
+            return n
+    raise NoSuchNode(name)
+
+
+# ---------------------------------------------------------------------------
+# The network description, reloaded when one of its files changes.
+
+class NetHolder:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.net = None
+        self.stamp = None
+        self.error = None
+        self.version = 0
+        self.get()
+
+    def _stamp(self, files):
+        out = []
+        for f in files:
+            try:
+                out.append((f, os.path.getmtime(f)))
+            except OSError:
+                out.append((f, None))
+        return out
+
+    def get(self):
+        with self.lock:
+            files = self.net.files if self.net else Z.default_files()
+            st = self._stamp(files)
+            if self.net is None or st != self.stamp:
+                try:
+                    net = Z.Net()
+                    self.net, self.stamp, self.error = net, self._stamp(net.files), None
+                    self.version += 1
+                except SystemExit:
+                    # Z.die printed why on stderr; keep the last good one
+                    self.error = 'the network description could not be read (see the server\'s output)'
+                    self.stamp = st
+                    if self.net is None:
+                        raise
+            return self.net
+
+
+# ---------------------------------------------------------------------------
+# Status, judged in the background.
+
+class Poller(threading.Thread):
+    def __init__(self, holder, interval=2.0):
+        super().__init__(daemon=True, name='status')
+        self.holder, self.interval = holder, interval
+        self.cond = threading.Condition()
+        self.status = None
+        self.when = 0
+        self.took = 0
+        self.seq = 0
+        self.error = None
+        self.poked = False
+        self.stopping = False
+
+    def poke(self):
+        with self.cond:
+            self.poked = True
+            self.cond.notify_all()
+
+    def run(self):
+        while not self.stopping:
+            t0 = time.time()
+            try:
+                net = self.holder.get()
+                st = Z.network_status(net)
+                self.error = None
+            except BaseException as e:         # also SystemExit from Z.die
+                st, self.error = None, 'status failed: %r' % e
+            with self.cond:
+                if st is not None:
+                    self.status, self.when, self.took = st, time.time(), time.time() - t0
+                    self.seq += 1
+                self.cond.notify_all()
+                if not self.poked:
+                    self.cond.wait(self.interval)
+                self.poked = False
+
+    def wait_newer(self, seq, timeout):
+        end = time.time() + timeout
+        with self.cond:
+            while self.seq <= seq and time.time() < end:
+                self.cond.wait(end - time.time())
+            return self.status
+
+
+# ---------------------------------------------------------------------------
+# Jobs: arpa up/down/test as child processes.
+
+class Job:
+    def __init__(self, jid, action, nodes, argv, title):
+        self.id, self.action, self.nodes, self.argv, self.title = jid, action, nodes, argv, title
+        self.state = 'running'
+        self.rc = None
+        self.lines = []
+        self.started = time.time()
+        self.ended = None
+        self.proc = None
+
+    def json(self, since=0):
+        return {'id': self.id, 'action': self.action, 'nodes': self.nodes, 'title': self.title,
+                'command': 'arpa ' + ' '.join(self.argv), 'state': self.state, 'rc': self.rc,
+                'started': iso(self.started), 'ended': iso(self.ended) if self.ended else None,
+                'seconds': round((self.ended or time.time()) - self.started, 1),
+                'pid': self.proc.pid if self.proc else None,
+                'nlines': len(self.lines), 'lines': self.lines[since:]}
+
+
+def iso(t):
+    return time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(t))
+
+
+class Jobs:
+    def __init__(self, poller):
+        self.poller = poller
+        self.lock = threading.Lock()
+        self.jobs = collections.OrderedDict()
+        self.busy = {}                 # node id -> job id
+        self.n = 0
+
+    def start(self, action, nodes, argv, title):
+        """Start `arpa ARGV` for NODES (ids); Conflict when one of them has a
+        job running."""
+        with self.lock:
+            clash = sorted({self.busy[n] for n in nodes if n in self.busy})
+            if clash:
+                j = self.jobs[clash[0]]
+                raise Conflict('%s: busy with job %s (%s)' % (
+                    ', '.join(n for n in nodes if n in self.busy), j.id, j.title))
+            self.n += 1
+            jid = 'j%d' % self.n
+            job = Job(jid, action, nodes, argv, title)
+            for n in nodes:
+                self.busy[n] = jid
+            self.jobs[jid] = job
+            while len(self.jobs) > 50:
+                old = next(iter(self.jobs))
+                if self.jobs[old].state == 'running':
+                    break
+                del self.jobs[old]
+        threading.Thread(target=self._run, args=(job,), daemon=True, name=jid).start()
+        return job
+
+    def _run(self, job):
+        env = dict(os.environ, PYTHONUNBUFFERED='1')
+        try:
+            # a session of its own: a control-C to the web server does not
+            # interrupt a halt half-way
+            job.proc = subprocess.Popen([sys.executable, Z.ARPA] + job.argv, cwd=Z.REPO, env=env,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, start_new_session=True)
+            for raw in job.proc.stdout:
+                job.lines.append({'t': time.strftime('%H:%M:%S'),
+                                  'text': raw.decode('utf-8', 'replace').rstrip('\n')})
+                if len(job.lines) > 5000:
+                    del job.lines[:1000]
+            job.rc = job.proc.wait()
+        except Exception as e:
+            job.lines.append({'t': time.strftime('%H:%M:%S'), 'text': 'arpa web: %r' % e})
+            job.rc = -1
+        job.ended = time.time()
+        job.state = 'done' if job.rc == 0 else 'failed'
+        with self.lock:
+            for n in job.nodes:
+                if self.busy.get(n) == job.id:
+                    del self.busy[n]
+        self.poller.poke()
+
+    def get(self, jid):
+        return self.jobs.get(jid)
+
+    def list(self):
+        with self.lock:
+            return [j.json(since=max(0, len(j.lines) - 3)) for j in reversed(list(self.jobs.values()))]
+
+    def busy_map(self):
+        with self.lock:
+            return {n: {'job': j, 'action': self.jobs[j].action} for n, j in self.busy.items()}
+
+
+# ---------------------------------------------------------------------------
+# Terminals.
+
+class Term:
+    """A terminal the page can show: a node's console (its own window) or a
+    session of the web's (a window w-...)."""
+
+    def __init__(self, tid, kind, node, window, title, wru=None, closable=False, route=None):
+        self.id, self.kind, self.node, self.window, self.title = tid, kind, node, window, title
+        self.wru = wru                 # the simulator's break character, never typed from keys
+        self.closable = closable
+        self.route = route             # [from host id, to host id] for telnet/ftp sessions
+        self.created = time.time()
+        self.ended = None
+        self.final = None              # the last screen of an ended session
+        self.queue = collections.deque()
+        self.qlock = threading.Lock()
+        self.sending = False
+
+    def json(self, alive=None):
+        return {'id': self.id, 'kind': self.kind, 'node': self.node, 'window': self.window,
+                'title': self.title, 'closable': self.closable, 'route': self.route,
+                'simh': self.wru is not None, 'wru': '%03o' % self.wru[0] if self.wru else None,
+                'created': iso(self.created), 'ended': iso(self.ended) if self.ended else None,
+                'alive': alive if alive is not None else self.ended is None}
+
+
+class Terminals:
+    def __init__(self, holder):
+        self.holder = holder
+        self.lock = threading.Lock()
+        self.sessions = {}             # id -> Term (web sessions only)
+        self.consoles = {}             # id -> Term (consoles, made on demand)
+        self.n = 0
+        threading.Thread(target=self._reaper, daemon=True, name='reaper').start()
+
+    @property
+    def tmux(self):
+        return self.holder.get().tmux
+
+    def windows(self):
+        try:
+            return self.tmux.windows()
+        except Exception:
+            return {}
+
+    # -- which terminals exist
+    def console(self, node):
+        tid = 'con-' + node.id
+        with self.lock:
+            t = self.consoles.get(tid)
+            if t is None:
+                c = self.holder.get().cage(node)
+                t = Term(tid, 'console', node.id, node.id, '%s console' % node.name,
+                         wru=getattr(c, 'wru', b'\034') if c else b'\034')
+                self.consoles[tid] = t
+            return t
+
+    def find(self, tid):
+        if tid.startswith('con-'):
+            node = lookup(self.holder.get(), tid[4:])
+            return self.console(node)
+        with self.lock:
+            t = self.sessions.get(tid)
+        if t is None:
+            raise NoSuchNode(tid)
+        return t
+
+    def list(self):
+        w = self.windows()
+        net = self.holder.get()
+        out = []
+        for n in net.imps + net.hosts:
+            if n.id in w:
+                out.append(self.console(n).json(alive=not w[n.id][1]))
+        with self.lock:
+            for t in self.sessions.values():
+                out.append(t.json())
+        return out
+
+    # -- web sessions
+    def open_session(self, kind, node, linux=None):
+        net = self.holder.get()
+        env = {'ARPA_NETWORK': ':'.join(net.files), 'ARPA_RUN': net.run,
+               'ARPA_PORTOFFSET': str(net.offset)}
+        if kind in ('telnet', 'ftp'):
+            argv = [sys.executable, Z.ARPA, kind, node.id]
+            title = '%s %s → %s' % (kind.upper(), linux.name, node.name)
+            route = [linux.id, node.id]
+        elif kind == 'tty':
+            port = net.cage(node).tty(node)
+            if not port:
+                raise BadRequest('%s has no terminal lines' % node.name)
+            argv = ['telnet', '127.0.0.1', str(int(port))]
+            title = '%s terminal line (port %d)' % (node.name, port)
+            route = None
+        else:
+            raise BadRequest('no such session kind %r' % kind)
+        with self.lock:
+            self.n += 1
+            tid = 's%d' % self.n
+        window = '%s%s-%s-%d' % (SESSION_PREFIX, kind, node.id, self.n)
+        # the shell only sees quoted words; it says how the session ended
+        script = '%s; echo; echo "[arpa web: %s ended, status $?]"; sleep 1' % (
+            ' '.join(shlex.quote(a) for a in argv), kind)
+        tm = net.tmux
+        tm.ensure()
+        args = ['new-window', '-d', '-t', tm.S + ':', '-n', window, '-c', Z.REPO]
+        for k, v in sorted(env.items()):
+            args += ['-e', '%s=%s' % (k, v)]
+        args += ['-e', 'TERM=vt100', 'exec sh -c %s' % shlex.quote(script)]
+        r = tm.cmd(*args)
+        if r.returncode:
+            raise BadRequest('tmux: %s' % r.stderr.strip())
+        t = Term(tid, kind, node.id, window, title, closable=True, route=route)
+        with self.lock:
+            self.sessions[tid] = t
+        return t
+
+    def close(self, t):
+        if not t.closable or not t.window.startswith(SESSION_PREFIX):
+            raise BadRequest('%s is a console: it closes when its node stops' % t.title)
+        if t.ended is None:
+            t.final = self.capture(t)
+            t.ended = time.time()
+            self.tmux.kill_window(t.window)
+        return t
+
+    def _reaper(self):
+        """Sessions whose program ended: keep their last screen, close the
+        window; forget them a while later."""
+        while True:
+            time.sleep(1)
+            try:
+                w = self.windows()
+                with self.lock:
+                    ss = list(self.sessions.values())
+                for t in ss:
+                    if t.ended is None:
+                        if t.window not in w:
+                            t.ended = time.time()
+                        elif w[t.window][1]:
+                            t.final = self.capture(t)
+                            t.ended = time.time()
+                            self.tmux.kill_window(t.window)
+                    elif time.time() - t.ended > 600:
+                        with self.lock:
+                            self.sessions.pop(t.id, None)
+            except Exception as e:
+                print('arpa web: reaper: %r' % e, file=sys.stderr)
+
+    # -- screens and keys
+    def capture(self, t):
+        tm = self.tmux
+        target = tm.target(t.window)
+        info = tm.cmd('display-message', '-p', '-t', target,
+                      '#{cursor_x} #{cursor_y} #{pane_width} #{pane_height} #{pane_dead} #{cursor_flag}')
+        if info.returncode:
+            return None
+        w = (info.stdout.split() + ['0'] * 6)[:6]
+        cap = tm.cmd('capture-pane', '-p', '-e', '-t', target)
+        if cap.returncode:
+            return None
+        lines = cap.stdout.split('\n')
+        if lines and lines[-1] == '':
+            lines.pop()
+        h = int(w[3] or 0)
+        lines = (lines + [''] * h)[:h] if h else lines
+        return {'lines': lines, 'cursor': [int(w[0]), int(w[1])], 'width': int(w[2]),
+                'height': h, 'dead': w[4] == '1', 'cursor_visible': w[5] == '1'}
+
+    def screen(self, t, known=None, wait=0):
+        end = time.time() + min(max(wait, 0), 20)
+        while True:
+            if t.ended is not None:
+                s = dict(t.final or {'lines': [], 'cursor': [0, 0], 'width': 80, 'height': 0})
+                s['ended'] = True
+            else:
+                s = self.capture(t)
+                if s is None:
+                    s = {'lines': [], 'cursor': [0, 0], 'width': 80, 'height': 0, 'missing': True}
+                s['ended'] = False
+            h = hashlib.sha1(json.dumps(s, sort_keys=True).encode()).hexdigest()[:16]
+            if h != known or time.time() >= end:
+                s['hash'] = h
+                s['term'] = t.json()
+                return s
+            time.sleep(0.12)
+
+    def keys(self, t, data):
+        """Queue DATA (bytes) for T's window; the simulator's break character
+        is taken out (it has its own button).  Returns (queued, blocked)."""
+        if t.ended is not None:
+            raise BadRequest('%s has ended' % t.title)
+        blocked = 0
+        if t.wru:
+            blocked = data.count(t.wru)
+            data = data.replace(t.wru, b'')
+        with t.qlock:
+            t.queue.extend(data)
+            start = not t.sending and data
+            if start:
+                t.sending = True
+        if start:
+            threading.Thread(target=self._sender, args=(t,), daemon=True).start()
+        return len(data), blocked
+
+    def _sender(self, t):
+        tm = self.tmux
+        delay = KEY_DELAY if t.kind == 'console' else 0.005
+        while True:
+            with t.qlock:
+                if not t.queue:
+                    t.sending = False
+                    return
+                b = t.queue.popleft()
+            tm.send(t.window, bytes([b]))
+            time.sleep(delay)
+
+    def simh_break(self, t):
+        if not t.wru:
+            raise BadRequest('%s is not a simulator console' % t.title)
+        self.tmux.send(t.window, t.wru)
+
+
+# ---------------------------------------------------------------------------
+# The operator log: consoles and operator's logs of every node, merged, with
+# sequence numbers to follow it (arpa log).
+
+class LogTail(threading.Thread):
+    def __init__(self, holder, backlog=300, keep=5000):
+        super().__init__(daemon=True, name='log')
+        self.holder = holder
+        self.backlog = backlog
+        self.entries = collections.deque(maxlen=keep)
+        self.seq = 0
+        self.files = {}                # path -> [inode, position]
+        self.cond = threading.Condition()
+
+    def sources(self):
+        net = self.holder.get()
+        out = []
+        for n in net.imps + net.hosts:
+            if not n.active:
+                continue
+            try:
+                c = net.cage(n)
+                labels = ['console'] + [l for l, _ in (c.oplogs(n) if c else [])]
+            except BaseException:
+                labels = ['console']
+            for lab in labels:
+                out.append((n, lab, os.path.join(n.dir, lab + '.log')))
+        return out
+
+    def scan(self, first=False):
+        new = []
+        for n, lab, p in self.sources():
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            ino, pos = self.files.get(p, [None, 0])
+            if ino != st.st_ino or st.st_size < pos:
+                pos = 0
+                if first:
+                    pos = max(0, st.st_size - 60000)
+            if st.st_size == pos:
+                self.files[p] = [st.st_ino, pos]
+                continue
+            with open(p, 'rb') as f:
+                f.seek(pos)
+                b = f.read(1 << 20)
+            if first and pos:
+                b = b[b.find(b'\n') + 1:] if b'\n' in b else b''
+                pos = st.st_size - len(b) if len(b) < (1 << 20) else pos
+            end = b.rfind(b'\n') + 1
+            self.files[p] = [st.st_ino, pos + end]
+            for l in b[:end].decode('latin-1').splitlines():
+                if '\t' in l:
+                    t, txt = l.split('\t', 1)
+                    new.append((t, n.name, n.id, lab, txt))
+        new.sort(key=lambda x: x[0])
+        if first:
+            new = new[-self.backlog:]
+        if new:
+            with self.cond:
+                for t, name, nid, lab, txt in new:
+                    self.seq += 1
+                    self.entries.append({'seq': self.seq, 't': t, 'node': name, 'id': nid,
+                                         'src': lab, 'text': txt})
+                self.cond.notify_all()
+
+    def run(self):
+        first = True
+        while True:
+            try:
+                self.scan(first)
+            except Exception as e:
+                print('arpa web: log: %r' % e, file=sys.stderr)
+            first = False
+            time.sleep(1)
+
+    def get(self, since=0, node=None, n=500, wait=0):
+        end = time.time() + min(max(wait, 0), 20)
+        with self.cond:
+            while True:
+                out = [e for e in self.entries if e['seq'] > since and (not node or e['id'] in node)]
+                if out or time.time() >= end:
+                    return {'seq': self.seq, 'entries': out[-n:]}
+                self.cond.wait(max(0.05, end - time.time()))
+
+
+# ---------------------------------------------------------------------------
+# The IMPs' interfaces, from their status files (patches/h316-status.patch).
+
+class ImpView:
+    def __init__(self, holder):
+        self.holder = holder
+        self.lock = threading.Lock()
+        threading.Thread(target=self._sampler, daemon=True, name='imps').start()
+        self.prev = {}                 # imp id -> (mtime, {iface: {rx, tx}}), the last sample
+        self.rate = {}                 # imp id -> {iface: {rx, tx}} per second, last change
+
+    def _sampler(self):
+        # a sample of every running IMP each second, so that rates are known
+        # when somebody asks
+        while True:
+            try:
+                for imp in self.holder.get().imps:
+                    if imp.active:
+                        self.get(imp)
+            except Exception as e:
+                print('arpa web: imp sampler: %r' % e, file=sys.stderr)
+            time.sleep(1)
+
+    def read(self, imp):
+        p = os.path.join(imp.dir, 'status')
+        try:
+            st = os.stat(p)
+            txt = open(p).read()
+        except OSError:
+            return None, None, None
+        d, t = {}, None
+        for l in txt.splitlines():
+            w = l.split()
+            if len(w) == 2 and w[0] == 'time':
+                t = int(w[1])
+            elif w:
+                try:
+                    d[w[0]] = {w[i]: int(w[i + 1]) for i in range(1, len(w) - 1, 2)}
+                except ValueError:
+                    pass
+        return d, st.st_mtime, t
+
+    def get(self, imp):
+        net = self.holder.get()
+        pid = Z.Proc(imp).alive()
+        d, mtime, t = self.read(imp)
+        age = time.time() - mtime if mtime else None
+        fresh = bool(pid) and age is not None and age < 5
+        r = {'imp': imp.number, 'id': imp.id, 'name': imp.name, 'site': imp.get('site'),
+             'config': imp.cfgstate, 'running': bool(pid), 'pid': pid,
+             'ready': fresh,
+             'status_file': os.path.join(imp.dir, 'status'),
+             'status_age': round(age, 1) if age is not None else None,
+             'time': t, 'hosts': [], 'modems': []}
+        with self.lock:
+            if fresh and d is not None:
+                old = self.prev.get(imp.id)
+                if old is None or mtime < old[0]:
+                    self.prev[imp.id] = (mtime, d)
+                elif mtime - old[0] >= 0.9:
+                    dt = mtime - old[0]
+                    self.rate[imp.id] = {k: {f: round((v.get(f, 0) - old[1].get(k, {}).get(f, 0)) / dt, 1)
+                                             for f in ('rx', 'tx')} for k, v in d.items()}
+                    self.prev[imp.id] = (mtime, d)
+            rate = self.rate.get(imp.id, {}) if fresh else {}
+        d = d if fresh else {}
+        hosts = {h.index: h for h in net.hosts_on(imp)}
+        for k in range(4):
+            i = d.get('hi%d' % (k + 1))
+            h = hosts.get(k)
+            r['hosts'].append({'interface': 'hi%d' % (k + 1), 'host_index': k,
+                               'host': h.name if h else None, 'host_id': h.id if h else None,
+                               'host_config': h.cfgstate if h else None,
+                               'number': h.number if h else imp.number + 64 * k,
+                               'enabled': i is not None, 'attached': bool(i and i.get('attached')),
+                               'ready': bool(i and i.get('ready')),
+                               'rx': i.get('rx') if i else None, 'tx': i.get('tx') if i else None,
+                               'rx_rate': rate.get('hi%d' % (k + 1), {}).get('rx'),
+                               'tx_rate': rate.get('hi%d' % (k + 1), {}).get('tx'),
+                               'unit': 'messages'})
+        peers = {k: (peer, pk, ln) for k, peer, pk, ln in net.lines_of(imp)}
+        for k in range(1, 6):
+            i = d.get('mi%d' % k)
+            peer = peers.get(k)
+            rx_rate = rate.get('mi%d' % k, {}).get('rx')
+            r['modems'].append({'interface': 'mi%d' % k, 'line': k,
+                                'peer': peer[0] if peer else None, 'peer_line': peer[1] if peer else None,
+                                'config': (peer[2]['state'] if net.line_active(peer[2]) or peer[2]['state'] != 'active'
+                                           else 'inactive') if peer else None,
+                                'enabled': i is not None, 'attached': bool(i and i.get('attached')),
+                                'receiving': (rx_rate > 0) if rx_rate is not None else None,
+                                'rx': i.get('rx') if i else None, 'tx': i.get('tx') if i else None,
+                                'rx_rate': rx_rate, 'tx_rate': rate.get('mi%d' % k, {}).get('tx'),
+                                'unit': 'words'})
+        return r
+
+
+# ---------------------------------------------------------------------------
+# The server.
+
+class App:
+    def __init__(self, port, bind):
+        self.port, self.bind = port, bind
+        self.token = secrets.token_hex(16)
+        self.holder = NetHolder()
+        self.poller = Poller(self.holder)
+        self.jobs = Jobs(self.poller)
+        self.terms = Terminals(self.holder)
+        self.log = LogTail(self.holder)
+        self.imps = ImpView(self.holder)
+        self.client_errors = collections.deque(maxlen=200)
+        self.started = time.time()
+        self.loopback = is_loopback(bind)
+
+    @property
+    def net(self):
+        return self.holder.get()
+
+    # -- what the page needs about the description
+    def topology(self):
+        net = self.net
+        r = Z.resolved(net)
+        linux = self.linux()
+        for h in r['hosts']:
+            n = lookup(net, h['id'])
+            c = None
+            try:
+                c = net.cage(n) if n.active else None
+            except BaseException:
+                c = None
+            h['tty'] = c.tty(n) if c else None
+            h['simh'] = c is not None and h['cage'] != 'linux'
+            h['wru'] = '%03o' % c.wru[0] if c else None
+            h['telnet'] = bool(linux and n.active and n.id != linux.id and h.get('server', True))
+        for i in r['imps']:
+            i['wru'] = '005'
+        r['linux'] = linux.id if linux else None
+        r['version'] = self.holder.version
+        r['warnings'] = net.warnings()
+        return r
+
+    def linux(self):
+        for h in self.net.hosts:
+            if h.active and h.get('cage') == 'linux':
+                return h
+        return None
+
+    def state(self):
+        st = self.poller.status
+        return {'status': st, 'status_age': round(time.time() - self.poller.when, 1) if st else None,
+                'status_took': round(self.poller.took, 1), 'status_error': self.poller.error,
+                'net_error': self.holder.error, 'topology_version': self.holder.version,
+                'busy': self.jobs.busy_map(), 'jobs': self.jobs.list()[:12],
+                'terminals': self.terms.list(), 'log_seq': self.log.seq,
+                'server': {'started': iso(self.started), 'bind': self.bind, 'port': self.port,
+                           'time': iso(time.time())}}
+
+    # -- actions
+    def node_action(self, name, action):
+        net = self.net
+        n = lookup(net, name)
+        if action not in ('up', 'down'):
+            raise BadRequest('no action %r (up, down)' % action)
+        if action == 'up' and not n.active:
+            raise BadRequest('%s is %s in the description: an overlay can make it active' % (n.name, n.cfgstate))
+        if action == 'up':
+            c = net.cage(n)
+            if c is None or not c.installed(n):
+                raise BadRequest('%s is not installed: arpa install %s' % (n.name, n.id))
+            if Z.Proc(n).alive():
+                raise Conflict('%s is already running' % n.name)
+        title = '%s %s' % ('boot' if action == 'up' else 'halt', n.name)
+        return self.jobs.start(action, [n.id], [action, n.id], title)
+
+    def all_action(self, action):
+        nodes = [n.id for n in self.net.imps + self.net.hosts if n.active]
+        if action == 'up':
+            return self.jobs.start('up-all', nodes, ['up', 'all'], 'up all')
+        if action == 'down':
+            return self.jobs.start('down-all', nodes, ['down', 'all'], 'down all')
+        if action == 'test':
+            return self.jobs.start('test', nodes, ['test'], 'arpa test')
+        raise BadRequest('no action %r' % action)
+
+    def open_term(self, kind, name):
+        net = self.net
+        n = lookup(net, name)
+        if kind == 'console':
+            if n.id not in self.terms.windows():
+                raise BadRequest('%s has no console window: it is not running (boot it)' % n.name)
+            return self.terms.console(n)
+        if kind in ('telnet', 'ftp'):
+            lx = self.linux()
+            if lx is None:
+                raise BadRequest('no Linux NCP host in the network')
+            if not Z.Proc(lx).alive():
+                raise BadRequest('%s is not up: boot it first' % lx.name)
+            if n.kind != 'host' or n.id == lx.id:
+                raise BadRequest('%s from %s: no' % (kind.upper(), lx.name))
+            return self.terms.open_session(kind, n, lx)
+        if kind == 'tty':
+            if n.kind != 'host' or not Z.Proc(n).alive():
+                raise BadRequest('%s is not running' % n.name)
+            return self.terms.open_session('tty', n)
+        raise BadRequest('no terminal kind %r (console, tty, telnet, ftp)' % kind)
+
+    def command(self, line):
+        """The command bar: the CLI's verbs for the common cases."""
+        w = line.split()
+        if not w:
+            return {'ok': False, 'message': 'type a command: up NODE, down NODE, console NODE, telnet NODE, status'}
+        v, args = w[0].lower(), w[1:]
+        if v in ('help', '?'):
+            return {'ok': True, 'message': 'up NODE|all · down NODE|all · console NODE · tty NODE · '
+                                           'telnet NODE · ftp NODE · status [NODE] · select NODE · test'}
+        if v in ('up', 'down', 'boot', 'halt'):
+            act = {'boot': 'up', 'halt': 'down'}.get(v, v)
+            if not args:
+                return {'ok': False, 'message': '%s which node? (or "all")' % v}
+            if args == ['all']:
+                if act == 'down':
+                    return {'ok': False, 'confirm': 'down all',
+                            'message': 'down all halts every system: use the DOWN ALL button (it asks first)'}
+                j = self.all_action(act)
+                return {'ok': True, 'job': j.id, 'message': 'job %s: arpa up all' % j.id}
+            out, jobs = [], []
+            for a in args:
+                j = self.node_action(a, act)
+                jobs.append(j.id)
+                out.append('job %s: %s' % (j.id, j.title))
+            return {'ok': True, 'job': jobs[-1], 'jobs': jobs, 'message': '; '.join(out)}
+        if v in ('console', 'tty', 'telnet', 'ftp'):
+            if len(args) != 1:
+                return {'ok': False, 'message': 'usage: %s NODE' % v}
+            t = self.open_term(v, args[0])
+            return {'ok': True, 'term': t.id, 'select': t.node, 'message': 'opened %s' % t.title}
+        if v == 'select':
+            if len(args) != 1:
+                return {'ok': False, 'message': 'usage: select NODE'}
+            n = lookup(self.net, args[0])
+            return {'ok': True, 'select': n.id, 'message': 'selected %s' % n.name}
+        if v == 'test':
+            j = self.all_action('test')
+            return {'ok': True, 'job': j.id, 'message': 'job %s: arpa test' % j.id}
+        if v == 'status':
+            st = self.poller.status
+            if st is None:
+                return {'ok': False, 'message': 'no status yet: the first look takes a few seconds'}
+            nodes = st['imps'] + st['hosts']
+            if args:
+                n = lookup(self.net, args[0])
+                s = [x for x in nodes if x['id'] == n.id][0]
+                return {'ok': True, 'select': n.id, 'message': '%s %s%s: %s' % (
+                    s['name'], s['state'], ' net %s' % s['net'] if s.get('net') else '', '; '.join(s['evidence']))}
+            count = collections.Counter(x['state'] for x in nodes)
+            order = ['up', 'starting', 'halted', 'down', 'unknown', 'planned', 'offline']
+            lines = collections.Counter(x['state'] for x in st['lines'])
+            return {'ok': True, 'message': 'nodes: %s · lines: %s (as of %s)' % (
+                ', '.join('%d %s' % (count[k], k) for k in order if count[k]),
+                ', '.join('%d %s' % (c, k) for k, c in lines.items()), st['time'][11:])}
+        raise BadRequest('no command %r (help)' % v)
+
+
+def is_loopback(bind):
+    try:
+        return ipaddress.ip_address(bind).is_loopback
+    except ValueError:
+        return bind == 'localhost'
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = 'arpa-web/1'
+    app = None                         # set by serve()
+
+    def log_message(self, fmt, *args):
+        if os.environ.get('ARPA_WEB_DEBUG'):
+            sys.stderr.write('%s %s\n' % (self.address_string(), fmt % args))
+
+    # -- replies
+    def send(self, code, body, ctype='application/json; charset=utf-8', headers=()):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def error(self, code, msg):
+        self.send(code, {'error': msg})
+
+    # -- checks
+    def host_ok(self):
+        if not self.app.loopback:
+            return True
+        h = (self.headers.get('Host') or '').lower()
+        port = self.server.server_address[1]
+        return h in ('127.0.0.1:%d' % port, 'localhost:%d' % port, '[::1]:%d' % port)
+
+    def token_ok(self):
+        t = self.headers.get('X-Arpa-Token') or ''
+        return hmac.compare_digest(t.encode(), self.app.token.encode())
+
+    def origin_ok(self):
+        o = self.headers.get('Origin')
+        if not o:
+            return True
+        return o == 'http://%s' % self.headers.get('Host', '')
+
+    def body(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 1 << 20:
+            raise BadRequest('request too large')
+        raw = self.rfile.read(n) if n else b''
+        if not raw:
+            return {}
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            raise BadRequest('the body is not JSON')
+        if not isinstance(d, dict):
+            raise BadRequest('the body is not a JSON object')
+        return d
+
+    # -- dispatch
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        self.dispatch('GET')
+
+    def do_POST(self):
+        self.dispatch('POST')
+
+    def dispatch(self, method):
+        try:
+            if not self.host_ok():
+                return self.error(403, 'Host %r not accepted: use http://127.0.0.1:%d/' % (
+                    self.headers.get('Host'), self.server.server_address[1]))
+            u = urllib.parse.urlsplit(self.path)
+            q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
+            path = u.path
+            if method == 'POST':
+                if not self.token_ok() or not self.origin_ok():
+                    return self.error(403, 'missing or wrong X-Arpa-Token: state-changing requests need '
+                                           'the token of the page this server served')
+                return self.post(path, q)
+            return self.get(path, q)
+        except NoSuchNode as e:
+            self.error(404, 'no node or terminal %r' % str(e))
+        except Conflict as e:
+            self.error(409, str(e))
+        except BadRequest as e:
+            self.error(400, str(e))
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            try:
+                self.error(500, 'server error: %r' % e)
+            except Exception:
+                pass
+
+    def need_token(self):
+        if not self.token_ok():
+            self.error(403, 'this resource needs the X-Arpa-Token header')
+            return False
+        return True
+
+    def get(self, path, q):
+        app = self.app
+        if path in STATIC:
+            fn, ctype = STATIC[path]
+            try:
+                data = open(os.path.join(WEB, fn), 'rb').read()
+            except OSError:
+                return self.error(404, 'missing ' + fn)
+            hdr = []
+            if fn == 'index.html':
+                data = data.replace(b'@@TOKEN@@', app.token.encode())
+                hdr = [('Content-Security-Policy',
+                        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")]
+            return self.send(200, data, ctype, hdr)
+        if path == '/api/status':
+            st = app.poller.status or app.poller.wait_newer(0, 30)
+            return self.send(200, st if st is not None else {'error': app.poller.error})
+        if path == '/api/state':
+            return self.send(200, app.state())
+        if path == '/api/topology':
+            return self.send(200, app.topology())
+        if path == '/api/imp':
+            return self.send(200, {'imps': [app.imps.get(i) for i in app.net.imps]})
+        m = re.fullmatch(r'/api/imp/(\d{1,3})', path)
+        if m:
+            imp = app.net.impnum.get(int(m.group(1)))
+            if imp is None:
+                return self.error(404, 'no IMP %s' % m.group(1))
+            return self.send(200, app.imps.get(imp))
+        if path == '/api/jobs':
+            return self.send(200, {'jobs': app.jobs.list()})
+        m = re.fullmatch(r'/api/job/(j\d+)', path)
+        if m:
+            j = app.jobs.get(m.group(1))
+            if j is None:
+                return self.error(404, 'no job %s' % m.group(1))
+            return self.send(200, j.json(since=int(q.get('since', 0) or 0)))
+        if path == '/api/terms':
+            return self.send(200, {'terminals': app.terms.list()})
+        if path == '/api/log':
+            if not self.need_token():
+                return
+            nodes = None
+            if q.get('node'):
+                nodes = {lookup(app.net, x).id for x in q['node'].split(',') if x}
+            return self.send(200, app.log.get(int(q.get('since', 0) or 0), nodes,
+                                              min(int(q.get('n', 500) or 500), 5000),
+                                              float(q.get('wait', 0) or 0)))
+        m = re.fullmatch(r'/api/term/([A-Za-z0-9._-]+)/screen', path)
+        if m:
+            if not self.need_token():
+                return
+            t = app.terms.find(m.group(1))
+            return self.send(200, app.terms.screen(t, q.get('hash'), float(q.get('wait', 0) or 0)))
+        if path == '/api/clienterrors':
+            if not self.need_token():
+                return
+            return self.send(200, {'errors': list(app.client_errors)})
+        return self.error(404, 'no such resource %s' % path)
+
+    def post(self, path, q):
+        app = self.app
+        d = self.body()
+        m = re.fullmatch(r'/api/node/([A-Za-z0-9._-]+)/(up|down)', path)
+        if m:
+            j = app.node_action(m.group(1), m.group(2))
+            return self.send(202, {'job': j.id, 'title': j.title, 'url': '/api/job/' + j.id})
+        m = re.fullmatch(r'/api/all/(up|down)', path)
+        if m:
+            if m.group(1) == 'down' and d.get('confirm') is not True:
+                raise BadRequest('down all needs {"confirm": true}')
+            j = app.all_action(m.group(1))
+            return self.send(202, {'job': j.id, 'title': j.title, 'url': '/api/job/' + j.id})
+        if path == '/api/test':
+            j = app.all_action('test')
+            return self.send(202, {'job': j.id, 'title': j.title, 'url': '/api/job/' + j.id})
+        if path == '/api/term/open':
+            t = app.open_term(str(d.get('kind', '')), str(d.get('node', '')))
+            return self.send(200, t.json())
+        m = re.fullmatch(r'/api/term/([A-Za-z0-9._-]+)/(keys|simh|close)', path)
+        if m:
+            t = app.terms.find(m.group(1))
+            if m.group(2) == 'keys':
+                if 'hex' in d:
+                    try:
+                        data = bytes.fromhex(str(d['hex']))
+                    except ValueError:
+                        raise BadRequest('hex: not hexadecimal')
+                elif 'text' in d:
+                    data = str(d['text']).encode('latin-1', 'replace')
+                else:
+                    raise BadRequest('keys: give "hex" or "text"')
+                if len(data) > 8192:
+                    raise BadRequest('at most 8192 bytes at a time')
+                n, blocked = app.terms.keys(t, data)
+                return self.send(200, {'queued': n, 'blocked': blocked,
+                                       'note': ('the simulator\'s break character (%03o) was not typed: '
+                                                'use the "simulator prompt" button' % t.wru[0]) if blocked else None})
+            if m.group(2) == 'simh':
+                if d.get('confirm') is not True:
+                    raise BadRequest('the simulator prompt needs {"confirm": true}')
+                app.terms.simh_break(t)
+                return self.send(200, {'sent': '%03o' % t.wru[0],
+                                       'note': 'the simulation is stopped at sim>: type "cont" (RETURN) to go on'})
+            app.terms.close(t)
+            return self.send(200, t.json())
+        if path == '/api/command':
+            return self.send(200, app.command(str(d.get('line', ''))[:500]))
+        if path == '/api/clienterror':
+            e = {k: str(d.get(k, ''))[:2000] for k in ('message', 'source', 'line', 'column', 'stack', 'kind')}
+            e['time'] = iso(time.time())
+            app.client_errors.append(e)
+            print('arpa web: page error: %(message)s (%(source)s:%(line)s)' % e, file=sys.stderr)
+            return self.send(200, {'ok': True})
+        return self.error(404, 'no such resource %s' % path)
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, addr, handler):
+        if ':' in addr[0]:
+            self.address_family = socket.AF_INET6
+        super().__init__(addr, handler)
+
+
+def serve(port, bind='127.0.0.1', quiet=False):
+    app = App(port, bind)
+    Handler.app = app
+    httpd = Server((bind, port), Handler)
+    app.port = port = httpd.server_address[1]
+    app.poller.start()
+    app.log.start()
+    host = bind if bind not in ('0.0.0.0', '::', '') else '127.0.0.1'
+    if ':' in host:
+        host = '[%s]' % host
+    url = 'http://%s:%d/' % (host, port)
+    print('arpa web: %s  (network %s, port offset %d; control-C stops the web server, not the network)'
+          % (url, app.net.name, app.net.offset), flush=True)
+    if not app.loopback:
+        print('arpa web: WARNING: listening on %s: anybody who can reach port %d can see the consoles '
+              'and, with the page\'s token, type on them and halt the machines.  There is no password.'
+              % (bind, port), file=sys.stderr, flush=True)
+    try:
+        httpd.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+        running = [j for j in app.jobs.jobs.values() if j.state == 'running']
+        for j in running:
+            print('arpa web: job %s (%s) goes on without the web server (pid %d)' % (
+                j.id, j.title, j.proc.pid if j.proc else 0), file=sys.stderr)
+        print('arpa web: stopped', flush=True)

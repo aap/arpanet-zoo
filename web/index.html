@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="arpa-token" content="@@TOKEN@@">
+<title>ARPANET · arpa web</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="screen" id="screen">
+  <header class="top">
+    <h1>ARPANET</h1>
+    <span class="netname" id="netname"></span>
+    <span class="summary" id="summary">looking at the network…</span>
+    <span class="spacer"></span>
+    <button type="button" id="btn-upall" title="arpa up all: the IMPs first, then the hosts">UP ALL</button>
+    <button type="button" id="btn-downall" title="arpa down all: halt every system properly, then the IMPs">DOWN ALL</button>
+    <button type="button" id="btn-test" title="arpa test: TELNET, FTP and mail between the hosts, PASS/FAIL">TEST</button>
+    <span class="live" id="live" title="the page's last word from the server">…</span>
+  </header>
+
+  <div class="left">
+    <section class="panel network" id="p-net">
+      <h2 class="panel-title"><span>The network</span><span class="legend" id="legend"></span></h2>
+      <div class="graph-wrap" id="graph-wrap">
+        <svg id="graph" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The network"></svg>
+        <div class="graph-empty" id="graph-empty" hidden></div>
+      </div>
+    </section>
+
+    <section class="panel term" id="p-term">
+      <h2 class="panel-title term-title">
+        <span class="tabs" id="term-tabs"><span class="muted">Console</span></span>
+        <span class="term-actions" id="term-actions"></span>
+      </h2>
+      <div class="term-body" id="term" tabindex="0" aria-label="terminal">
+        <pre id="term-pre"></pre>
+      </div>
+      <div class="term-status" id="term-status">select a node and press CONSOLE, or type "console NODE" below</div>
+    </section>
+
+    <section class="panel log" id="p-log">
+      <h2 class="panel-title log-title">
+        <span>Operator log</span>
+        <span class="log-tools">
+          <select id="log-node" aria-label="node"><option value="">all nodes</option></select>
+          <select id="log-src" aria-label="source">
+            <option value="">consoles and operator's logs</option>
+            <option value="oplog">operator's logs only</option>
+            <option value="console">consoles only</option>
+          </select>
+          <input id="log-filter" type="search" placeholder="filter" aria-label="filter" spellcheck="false">
+          <span class="follow" id="log-follow">following</span>
+        </span>
+      </h2>
+      <div class="log-body" id="log-body"></div>
+    </section>
+  </div>
+
+  <aside class="right">
+    <section class="panel selected" id="p-sel">
+      <h2 class="panel-title" id="sel-title">Selected node</h2>
+      <div class="sel-body" id="sel-body"><p class="muted">Click a node in the network or a row of the host table.</p></div>
+    </section>
+
+    <section class="panel imp" id="p-imp">
+      <h2 class="panel-title imp-title"><span id="imp-title">IMP panel</span><span id="imp-ready"></span></h2>
+      <div class="imp-body" id="imp-body"><p class="muted">The IMP of the selected node.</p></div>
+    </section>
+
+    <section class="panel tables" id="p-tab">
+      <h2 class="panel-title tab-title">
+        <span class="tabs">
+          <button type="button" class="tab on" data-tab="hosts">Host list</button>
+          <button type="button" class="tab" data-tab="jobs">Jobs and tests <span id="jobs-badge"></span></button>
+        </span>
+      </h2>
+      <div class="tab-body" id="tab-hosts">
+        <table class="hosts" id="host-table">
+          <thead><tr><th>name</th><th>addr</th><th>octal</th><th>IMP/h</th><th>system</th><th>state</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="tab-body" id="tab-jobs" hidden></div>
+    </section>
+  </aside>
+
+  <footer class="command">
+    <form id="cmd" autocomplete="off">
+      <label for="cmd-in" class="prompt">arpa</label>
+      <input id="cmd-in" spellcheck="false" placeholder="up sri-ai   down utah-20   console bbn-tenex   telnet sri-ai   status">
+    </form>
+    <div class="cmd-result" id="cmd-result" aria-live="polite"></div>
+  </footer>
+</div>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <h3 id="confirm-title"></h3>
+    <p id="confirm-text"></p>
+    <div class="dlg-buttons">
+      <button value="cancel" type="submit">CANCEL</button>
+      <button value="ok" type="submit" class="primary" id="confirm-ok">OK</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

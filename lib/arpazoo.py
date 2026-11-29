@@ -39,6 +39,7 @@ PORTS = {
     'imp-console': 14000,   # TCP, simh remote console of IMP n (k = 0)
     'imp-host':    20000,   # UDP, IMP n's end of host interface k
     'host-imp':    21000,   # UDP, the host's end of it
+    'web':         18000,   # TCP, arpa web (n = k = 0: one per network)
 }
 
 STATES = ('planned', 'offline', 'down', 'starting', 'up', 'halted', 'stopping', 'unknown')

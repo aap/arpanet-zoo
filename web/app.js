@@ -1,0 +1,1441 @@
+// arpa web: the page.  Vanilla JavaScript, no libraries, no requests to
+// anything but the server that served it (doc/web.md has the API).
+'use strict';
+
+const TOKEN = document.querySelector('meta[name="arpa-token"]').content;
+const $ = (id) => document.getElementById(id);
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ESC[c]);
+
+// --- errors of the page go to the server (arpa test --web looks at them)
+let reported = 0;
+function reportError(e) {
+  if (reported++ > 20) return;
+  try {
+    fetch('/api/clienterror', {
+      method: 'POST',
+      headers: { 'X-Arpa-Token': TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify(e),
+    }).catch(() => {});
+  } catch (x) { /* nothing more to do */ }
+}
+window.addEventListener('error', (ev) => reportError({
+  kind: 'error', message: ev.message, source: ev.filename, line: ev.lineno, column: ev.colno,
+  stack: ev.error && ev.error.stack,
+}));
+window.addEventListener('unhandledrejection', (ev) => reportError({
+  kind: 'rejection', message: String((ev.reason && ev.reason.message) || ev.reason),
+  stack: ev.reason && ev.reason.stack,
+}));
+
+async function api(method, path, body) {
+  const opt = { method, headers: { 'X-Arpa-Token': TOKEN } };
+  if (body !== undefined) {
+    opt.headers['Content-Type'] = 'application/json';
+    opt.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opt);
+  let d = null;
+  try { d = await r.json(); } catch (x) { d = null; }
+  if (!r.ok) {
+    const err = new Error((d && d.error) || (r.status + ' ' + r.statusText));
+    err.status = r.status;
+    throw err;
+  }
+  return d;
+}
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
+// --- state of the page
+const S = {
+  topo: null,          // GET /api/topology
+  st: null,            // GET /api/state
+  sel: null,           // selected node id
+  tabs: [],            // open terminal ids, in order
+  term: null,          // shown terminal id
+  screen: null,        // its last screen
+  imp: null,           // GET /api/imp/N of the IMP panel
+  log: [], logSeq: 0,
+  follow: true,
+  jobOpen: null,       // job id whose output is shown in full
+  jobFull: {},         // job id -> full json
+  tab: 'hosts',
+  lastOk: 0,
+};
+try {
+  const saved = JSON.parse(localStorage.getItem('arpa-web') || '{}');
+  if (saved.sel) S.sel = saved.sel;
+} catch (x) { /* storage not available */ }
+function save() {
+  try { localStorage.setItem('arpa-web', JSON.stringify({ sel: S.sel })); } catch (x) { /* ignore */ }
+}
+
+// --- the description and the status, joined
+function topoNode(id) {
+  if (!S.topo) return null;
+  return S.topo.imps.find((n) => n.id === id) || S.topo.hosts.find((n) => n.id === id) || null;
+}
+function statusOf(id) {
+  const st = S.st && S.st.status;
+  if (!st) return null;
+  return st.imps.find((n) => n.id === id) || st.hosts.find((n) => n.id === id) || null;
+}
+function lineStatus(a, b) {
+  const st = S.st && S.st.status;
+  if (!st) return null;
+  return st.lines.find((l) => (l.imps[0] === a && l.imps[1] === b) || (l.imps[0] === b && l.imps[1] === a)) || null;
+}
+function busyOf(id) { return S.st && S.st.busy ? S.st.busy[id] : null; }
+function consoleOf(id) {
+  return S.st ? S.st.terminals.find((t) => t.kind === 'console' && t.node === id) : null;
+}
+
+const WORDS = {
+  up: 'UP', starting: 'BOOTING', halted: 'HALTED', down: 'DOWN', planned: 'PLANNED',
+  offline: 'OFFLINE', unknown: 'UNKNOWN', stopping: 'HALTING',
+};
+// what a node is, as colour class and word
+function view(id) {
+  const t = topoNode(id);
+  const s = statusOf(id);
+  const b = busyOf(id);
+  let state = s ? s.state : (t && t.config !== 'active' ? t.config : 'unknown');
+  let word = s ? (WORDS[state] || state.toUpperCase()) : (t && t.config !== 'active' ? WORDS[t.config] : '…');
+  let cls = state;
+  if (b && (b.action === 'down' || b.action === 'down-all') && s && s.pid) {
+    cls = 'stopping'; word = 'HALTING';
+  } else if (b && (b.action === 'up' || b.action === 'up-all') && state === 'down') {
+    cls = 'starting'; word = 'BOOTING';
+  }
+  if (state === 'up' && s && s.kind === 'host' && s.net === 'off') { cls = 'warn'; word = 'UP, NET OFF'; }
+  if (state === 'down' && s && s.installed === false) word = 'NOT INSTALLED';
+  if (!s && !(t && t.config !== 'active')) cls = 'unknown';
+  return { state, cls, word, s, t, busy: b };
+}
+
+// --- short texts
+function shortOs(h) {
+  return (h.os || h.type || '').replace(/\s*\(.*$/, '');
+}
+function shortMachine(h) {
+  return (h.machine || '').replace(/\s*\(.*$/, '').split(',')[0];
+}
+function fit(s, n) {
+  s = String(s || '');
+  return s.length > n ? s.slice(0, Math.max(1, n - 1)) + '…' : s;
+}
+function ago(iso) {
+  if (!iso) return '';
+  const t = new Date(iso).getTime();
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 90) return s + ' s';
+  if (s < 5400) return Math.round(s / 60) + ' min';
+  return Math.floor(s / 3600) + ' h ' + Math.round((s % 3600) / 60) + ' min';
+}
+
+// =====================================================================
+// The network graph: computed from the topology, drawn as SVG.
+//
+// Rule: the active IMPs stand on one line, in the order of a walk along
+// their modem lines (from an IMP at an end of the net, depth first, the
+// lines in the order of the description).  A line between IMPs that are
+// not neighbours in that order (a ring closing, a branch) runs in a lane
+// below.  Each IMP's hosts hang above it, the second half below.  Planned
+// IMPs with their hosts, and hosts not on the net, stand in a band below.
+const CW = { 14: 8.4, 11.5: 6.9, 11: 6.6, 10: 6.0, 13: 7.8 };   // char widths of the mono font
+
+function impOrder(active, lines) {
+  const adj = {};
+  active.forEach((i) => { adj[i.number] = []; });
+  lines.forEach((l) => {
+    if (l.config === 'active' && adj[l.imps[0]] && adj[l.imps[1]]) {
+      adj[l.imps[0]].push(l.imps[1]);
+      adj[l.imps[1]].push(l.imps[0]);
+    }
+  });
+  const order = [];
+  const seen = new Set();
+  const all = active.map((i) => i.number);
+  const dfs = (n) => {
+    seen.add(n);
+    order.push(n);
+    adj[n].forEach((m) => { if (!seen.has(m)) dfs(m); });
+  };
+  while (order.length < all.length) {
+    const rest = all.filter((n) => !seen.has(n));
+    const end = rest.find((n) => adj[n].filter((m) => !seen.has(m)).length <= 1);
+    dfs(end !== undefined ? end : rest[0]);
+  }
+  return order;
+}
+
+function routes() {
+  // TELNET/FTP sessions of the page, alive: [{from, to, label}]
+  if (!S.st || !S.topo) return [];
+  return S.st.terminals.filter((t) => t.route && t.alive).map((t) => ({
+    from: t.route[0], to: t.route[1],
+    label: t.kind === 'telnet' ? 'TELNET, socket 23' : 'FTP, socket 3',
+  }));
+}
+
+function impPath(a, b) {
+  // IMP numbers from a to b along active lines (breadth first)
+  if (a === b) return [a];
+  const prev = { [a]: null };
+  const q = [a];
+  while (q.length) {
+    const n = q.shift();
+    for (const l of S.topo.lines) {
+      if (l.config !== 'active') continue;
+      let m = null;
+      if (l.imps[0] === n) m = l.imps[1];
+      else if (l.imps[1] === n) m = l.imps[0];
+      if (m === null || m in prev) continue;
+      prev[m] = n;
+      if (m === b) {
+        const p = [b];
+        let x = b;
+        while (prev[x] !== null) { x = prev[x]; p.unshift(x); }
+        return p;
+      }
+      q.push(m);
+    }
+  }
+  return null;
+}
+
+function drawGraph() {
+  const svg = $('graph');
+  const wrap = $('graph-wrap');
+  if (!S.topo) return;
+  const T = S.topo;
+  const Wpanel = Math.max(600, wrap.clientWidth);
+  const Hpanel = Math.max(260, wrap.clientHeight);
+  const active = T.imps.filter((i) => i.config === 'active');
+  const order = impOrder(active, T.lines);
+  const impBy = {};
+  T.imps.forEach((i) => { impBy[i.number] = i; });
+  const hostsOf = (n) => T.hosts.filter((h) => h.address.imp === n && h.config !== 'offline')
+    .sort((a, b) => ((a.config !== 'active') - (b.config !== 'active')) || (a.address.host - b.address.host));
+  const cols = order.map((n) => {
+    const hs = hostsOf(n);
+    const k = Math.ceil(hs.length / 2);
+    return { n, imp: impBy[n], above: hs.slice(0, k), below: hs.slice(k), slots: Math.max(k, hs.length - k, 1) };
+  });
+
+  // modem lines: neighbours in the order run along the bus, others in lanes
+  const pos = {};
+  order.forEach((n, i) => { pos[n] = i; });
+  const busEdges = [];
+  const lanes = [];
+  T.lines.forEach((l) => {
+    const [a, b] = l.imps;
+    if (!(a in pos) || !(b in pos)) return;          // not between active IMPs
+    if (Math.abs(pos[a] - pos[b]) === 1) busEdges.push(l);
+    else lanes.push(l);
+  });
+
+  // sizes
+  const MX = 14;
+  const GAPX = 14;   // between boxes of a column
+  const COLGAP = 26; // between columns
+  const totalSlots = cols.reduce((s, c) => s + c.slots, 0) || 1;
+  const fixed = 2 * MX + Math.max(0, cols.length - 1) * COLGAP + cols.reduce((s, c) => s + (c.slots - 1) * GAPX, 0);
+  let BW = Math.floor((Wpanel - fixed) / totalSlots);
+  BW = Math.max(168, Math.min(BW, 260));
+  const W = Math.max(Wpanel, fixed + BW * totalSlots);
+  const BH = 74;
+  const yTop = 10;
+  const combA = yTop + BH + 22;
+  const yBus = combA + 26;
+  const anyBelow = cols.some((c) => c.below.length);
+  const combB = yBus + 56 + 13 * lanes.length;
+  const yB = combB + 22;
+  let bottom = anyBelow ? yB + BH : yBus + 50 + 13 * lanes.length;
+
+  // x of each column, IMP and host boxes
+  let x = MX + Math.max(0, (W - fixed - BW * totalSlots) / 2);
+  const ximp = {};
+  cols.forEach((c) => {
+    c.w = c.slots * BW + (c.slots - 1) * GAPX;
+    c.x = x;
+    ximp[c.n] = Math.round(x + c.w / 2);
+    const place = (hs, y) => {
+      const ww = hs.length * BW + (hs.length - 1) * GAPX;
+      let hx = x + (c.w - ww) / 2;
+      hs.forEach((h) => { h._x = hx; h._y = y; hx += BW + GAPX; });
+    };
+    place(c.above, yTop);
+    place(c.below, yB);
+    x += c.w + COLGAP;
+  });
+
+  const rts = routes();
+  const routeHosts = new Set();
+  const routeEdges = new Set();
+  const routeLabels = {};
+  rts.forEach((r) => {
+    const a = T.hosts.find((h) => h.id === r.from);
+    const b = T.hosts.find((h) => h.id === r.to);
+    if (!a || !b) return;
+    const p = impPath(a.address.imp, b.address.imp);
+    if (!p) return;
+    routeHosts.add(a.id); routeHosts.add(b.id);
+    for (let i = 0; i + 1 < p.length; i++) {
+      const k = [p[i], p[i + 1]].sort((u, v) => u - v).join('-');
+      routeEdges.add(k);
+      if (!routeLabels[k]) routeLabels[k] = r.label;
+    }
+    if (p.length === 1) routeLabels['host-' + b.id] = r.label;
+  });
+  const ekey = (l) => [l.imps[0], l.imps[1]].sort((u, v) => u - v).join('-');
+
+  const out = [];
+  const wires = [];
+  const labels = [];
+
+  // host wires
+  const hostWire = (h, above) => {
+    const v = view(h.id);
+    const cx = Math.round(h._x + BW / 2);
+    const xi = ximp[h.address.imp];
+    let cls = 'wire';
+    if (h.config !== 'active') cls += ' planned';
+    else if (v.s && v.s.imp_sees_ready) cls += ' ready';
+    if (routeHosts.has(h.id)) cls += ' route';
+    const d = above
+      ? `M${cx} ${h._y + BH} V${combA} H${xi} V${yBus - 9}`
+      : `M${xi} ${yBus + 9} V${combB} H${cx} V${h._y}`;
+    wires.push(`<path class="${cls}" d="${d}"/>`);
+    if (h.config === 'active' && v.s && v.s.pid) {
+      const ready = v.s.imp_sees_ready;
+      const txt = ready === true ? 'ready' : ready === false ? 'not ready' : '';
+      if (txt) {
+        const ly = above ? h._y + BH + 12 : combB + 14;
+        const lx = above ? cx + 5 : (cx === xi ? cx + 5 : cx + 5);
+        labels.push(`<text class="small ${ready ? 'f-up' : 'f-warn'}" x="${lx}" y="${ly}">${txt}</text>`);
+      }
+    }
+  };
+  cols.forEach((c) => {
+    c.above.forEach((h) => hostWire(h, true));
+    c.below.forEach((h) => hostWire(h, false));
+  });
+
+  // modem lines
+  const lineWord = (l) => {
+    const s = lineStatus(l.imps[0], l.imps[1]);
+    const st = s ? s.state : (l.config === 'active' ? 'unknown' : l.config);
+    return { st, word: ({ up: 'UP', half: 'HALF', down: 'DOWN', planned: 'PLANNED', inactive: 'INACTIVE' })[st] || '…' };
+  };
+  busEdges.forEach((l) => {
+    const [a, b] = l.imps;
+    const x1 = Math.min(ximp[a], ximp[b]);
+    const x2 = Math.max(ximp[a], ximp[b]);
+    const lw = lineWord(l);
+    const rt = routeEdges.has(ekey(l));
+    wires.push(`<path class="ln l-${lw.st}${rt ? ' route' : ''}" d="M${x1 + 9} ${yBus} H${x2 - 9}"/>`);
+    const mid = (x1 + x2) / 2;
+    const room = Math.floor((x2 - x1 - 30) / CW[11]);
+    let text = 'modem line ' + lw.word;
+    if (rt) text = routeLabels[ekey(l)] + ' · ' + lw.word;
+    if (text.length > room) text = rt ? fit(routeLabels[ekey(l)], room) : fit(lw.word, room);
+    const tw = text.length * CW[11];
+    labels.push(`<rect class="lbl-bg" x="${mid - tw / 2 - 4}" y="${yBus - 20}" width="${tw + 8}" height="14"/>`);
+    labels.push(`<text class="stw ${rt ? 'f-accent' : 'f-' + (lw.st === 'half' ? 'warn' : lw.st === 'inactive' ? 'planned' : lw.st)}" x="${mid}" y="${yBus - 9}" text-anchor="middle">${esc(text)}</text>`);
+    labels.push(`<text class="small" x="${x1 + 12}" y="${yBus + 13}">mi${l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 0 : 1]}</text>`);
+    labels.push(`<text class="small" x="${x2 - 12}" y="${yBus + 13}" text-anchor="end">mi${l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 1 : 0]}</text>`);
+  });
+  lanes.forEach((l, i) => {
+    const [a, b] = l.imps;
+    const x1 = Math.min(ximp[a], ximp[b]) - 6;
+    const x2 = Math.max(ximp[a], ximp[b]) - 6;
+    const y = yBus + 58 + 13 * i;
+    const lw = lineWord(l);
+    const rt = routeEdges.has(ekey(l));
+    wires.push(`<path class="ln l-${lw.st}${rt ? ' route' : ''}" d="M${x1} ${yBus + 9} V${y} H${x2} V${yBus + 9}"/>`);
+    const text = `line ${a}–${b} ${lw.word}`;
+    const tw = text.length * CW[10];
+    const mid = (x1 + x2) / 2;
+    labels.push(`<rect class="lbl-bg" x="${mid - tw / 2 - 3}" y="${y - 6}" width="${tw + 6}" height="12"/>`);
+    labels.push(`<text class="small f-${lw.st === 'half' ? 'warn' : lw.st}" x="${mid}" y="${y + 4}" text-anchor="middle">${esc(text)}</text>`);
+  });
+
+  // host boxes
+  const hostBox = (h, w, h4) => {
+    const v = view(h.id);
+    const sel = S.sel === h.id;
+    const planned = h.config !== 'active';
+    let bcls = 'box';
+    if (planned) bcls += ' ' + h.config;
+    else if (!v.s || !v.s.pid) bcls += ' down';
+    if (v.busy && (v.busy.action === 'up' || v.busy.action === 'down')) bcls += ' busy';
+    if (sel) bcls += ' sel';
+    const nchar = Math.floor((w - 24) / CW[11.5]);
+    const stw = v.word.length * CW[11];
+    const nameMax = Math.floor((w - 30 - stw) / CW[14]);
+    const tx = h._x + 12;
+    const p = [`<g class="g-node" data-id="${esc(h.id)}"><title>${esc(h.name)}: ${esc(v.word)}${v.s ? ' — ' + esc(v.s.evidence.join('; ')) : ''}</title>`];
+    p.push(`<rect class="${bcls}" x="${h._x}" y="${h._y}" width="${w}" height="${h4}"/>`);
+    p.push(`<text class="name${sel ? ' sel' : ''}${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 21}">${esc(fit(h.name, nameMax))}</text>`);
+    p.push(`<text class="stw f-${v.cls}" x="${h._x + w - 10}" y="${h._y + 20}" text-anchor="end">${esc(v.word)}</text>`);
+    let addr = `host ${h.address.number} = ${h.address.octal} octal`;
+    if (addr.length > nchar) addr = `host ${h.address.number} = ${h.address.octal}₈`;
+    p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 38}">${esc(addr)}</text>`);
+    if (h4 > 50) {
+      p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 53}">${esc(fit(shortMachine(h) || '—', nchar))}</text>`);
+      p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 68}">${esc(fit(shortOs(h), nchar))}</text>`);
+    }
+    if (v.s && v.s.net && v.state === 'up') {
+      // the net as the system sees it, on the address line
+      const nt = 'net ' + v.s.net;
+      if (addr.length + nt.length + 2 <= nchar) {
+        p.push(`<text class="stw ${v.s.net === 'on' ? 'f-up' : 'f-warn'}" x="${h._x + w - 10}" y="${h._y + 38}" text-anchor="end">${nt}</text>`);
+      }
+    }
+    p.push('</g>');
+    return p.join('');
+  };
+
+  // IMPs
+  const impMark = (imp, cx, cy, labelRight) => {
+    const v = view(imp.id);
+    const sel = S.sel === imp.id;
+    const p = [`<g class="g-node" data-id="${esc(imp.id)}"><title>${esc(imp.name)}: ${esc(v.word)}${v.s ? ' — ' + esc(v.s.evidence.join('; ')) : ''}</title>`];
+    p.push(`<rect x="${cx - 16}" y="${cy - 16}" width="32" height="32" fill="transparent"/>`);
+    if (sel) p.push(`<rect class="imp-sel" x="${cx - 13}" y="${cy - 13}" width="26" height="26"/>`);
+    p.push(`<rect class="imp-sq s-${v.cls === 'warn' ? 'up' : v.cls}" x="${cx - 9}" y="${cy - 9}" width="18" height="18"/>`);
+    const label = `IMP ${imp.number}${imp.site ? ' (' + imp.site + ')' : ''}`;
+    if (labelRight) {
+      p.push(`<text class="name${sel ? ' sel' : ''}${imp.config !== 'active' ? ' dim' : ''}" x="${cx + 14}" y="${cy + 26}" font-size="13">${esc(label)}</text>`);
+      p.push(`<text class="stw f-${v.cls}" x="${cx + 14}" y="${cy + 42}">${esc(v.word)}</text>`);
+    } else {
+      p.push(`<text class="det${sel ? ' f-accent' : ''}" x="${cx}" y="${cy + 26}" text-anchor="middle">${esc(label)}</text>`);
+      p.push(`<text class="stw f-${v.cls}" x="${cx}" y="${cy + 40}" text-anchor="middle">${esc(v.word)}</text>`);
+    }
+    p.push('</g>');
+    return p.join('');
+  };
+
+  const nodes = [];
+  cols.forEach((c) => {
+    c.above.concat(c.below).forEach((h) => nodes.push(hostBox(h, BW, BH)));
+    nodes.push(impMark(c.imp, ximp[c.n], yBus, true));
+  });
+  // a host whose route has both ends on one IMP: label near it
+  Object.keys(routeLabels).filter((k) => k.startsWith('host-')).forEach((k) => {
+    const h = T.hosts.find((x) => 'host-' + x.id === k);
+    if (h && h._x !== undefined) {
+      labels.push(`<text class="small f-accent" x="${h._x + BW / 2 + 6}" y="${h._y > yBus ? h._y - 6 : h._y + BH + 26}">${esc(routeLabels[k])}</text>`);
+    }
+  });
+
+  // the band below: planned IMPs with their hosts; hosts not on the net
+  const planned = T.imps.filter((i) => i.config !== 'active');
+  const lost = T.hosts.filter((h) => h.config === 'offline' || !impBy[h.address.imp]
+    || (impBy[h.address.imp].config !== 'active' && !planned.includes(impBy[h.address.imp])));
+  const band = [];
+  if (planned.length || lost.length) {
+    let by = bottom + 34;
+    let bx = MX;
+    const PW = 172;
+    const PH = 44;
+    const groups = [];
+    planned.forEach((imp) => {
+      const hs = hostsOf(imp.number);
+      const w = 104 + hs.length * (PW + 10);
+      groups.push({ kind: 'imp', imp, hs, w });
+    });
+    lost.forEach((h) => groups.push({ kind: 'lost', h, w: 210 }));
+    let rowH = 0;
+    let first = true;
+    groups.forEach((g) => {
+      if (!first && bx + g.w > W - MX) { bx = MX; by += rowH + 26; rowH = 0; }
+      first = false;
+      if (g.kind === 'imp') {
+        const lines = T.lines.filter((l) => l.imps.includes(g.imp.number))
+          .map((l) => 'IMP ' + (l.imps[0] === g.imp.number ? l.imps[1] : l.imps[0]));
+        band.push(`<text class="small" x="${bx}" y="${by - 8}">${esc(g.imp.config)}${lines.length ? ' · lines to ' + esc(lines.join(', ')) : ''}</text>`);
+        band.push(`<rect class="group" x="${bx}" y="${by}" width="${g.w}" height="${PH + 20}"/>`);
+        const cx = bx + 46;
+        const cy = by + 22;
+        g.hs.forEach((h, i) => {
+          h._x = bx + 96 + i * (PW + 10);
+          h._y = by + 10;
+          band.push(hostBox(h, PW, PH));
+        });
+        band.push(impMark(g.imp, cx, cy, false));
+        rowH = Math.max(rowH, PH + 20);
+      } else {
+        const h = g.h;
+        h._x = bx; h._y = by;
+        band.push(`<text class="small" x="${bx}" y="${by - 8}">not on the net</text>`);
+        band.push(hostBox(h, g.w, BH));
+        rowH = Math.max(rowH, BH);
+      }
+      bx += g.w + 22;
+    });
+    bottom = by + rowH;
+  }
+
+  const H = Math.max(bottom + 14, 100);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('preserveAspectRatio', 'xMidYMin meet');
+  svg.style.height = (H * Math.min(1, Wpanel / W) > Hpanel ? Hpanel : H * Math.min(1, Wpanel / W)) + 'px';
+  svg.innerHTML = wires.join('') + nodes.join('') + band.join('') + labels.join('');
+
+  // nothing running: invite "up all"
+  const emp = $('graph-empty');
+  const st = S.st && S.st.status;
+  if (st) {
+    const act = st.imps.concat(st.hosts).filter((n) => n.config === 'active');
+    const running = act.filter((n) => n.pid);
+    const busy = S.st.busy && Object.keys(S.st.busy).length;
+    if (act.length && !running.length && !busy) {
+      const ni = st.imps.filter((n) => n.config === 'active').length;
+      const nh = act.length - ni;
+      const notInst = act.filter((n) => n.installed === false).map((n) => n.name);
+      emp.innerHTML = `<p><b>Everything is down.</b></p><p>UP ALL starts the ${ni} IMP${ni === 1 ? '' : 's'}, then the ${nh} host${nh === 1 ? '' : 's'}, each in a window of arpa's tmux; the systems take a minute or two to come up and on the net.</p>`
+        + (notInst.length ? `<p class="muted">Not installed (skipped): ${esc(notInst.join(', '))}.</p>` : '')
+        + '<button type="button" class="primary" id="empty-upall">UP ALL</button>';
+      emp.hidden = false;
+      $('empty-upall').onclick = upAll;
+    } else {
+      emp.hidden = true;
+    }
+  }
+}
+
+// =====================================================================
+// Header, host table, selected node, jobs
+
+function drawHeader() {
+  const T = S.topo;
+  const st = S.st && S.st.status;
+  if (T) $('netname').textContent = `${T.name} · port offset ${T.portoffset}`;
+  if (!st) return;
+  const all = st.imps.concat(st.hosts);
+  const c = {};
+  all.forEach((n) => { const v = view(n.id); c[v.cls] = (c[v.cls] || 0) + 1; });
+  const parts = [];
+  [['up', 'up'], ['warn', 'net off'], ['starting', 'booting'], ['stopping', 'halting'], ['halted', 'halted'],
+    ['down', 'down'], ['unknown', 'unknown'], ['planned', 'planned'], ['offline', 'offline']].forEach(([k, w]) => {
+    if (c[k]) parts.push(`<b class="st-${k}">${c[k]} ${w}</b>`);
+  });
+  $('summary').innerHTML = parts.join(' · ');
+  const busy = S.st.busy || {};
+  const anyBusy = Object.keys(busy).length > 0;
+  const act = all.filter((n) => n.config === 'active');
+  $('btn-upall').disabled = anyBusy || act.every((n) => n.pid);
+  $('btn-downall').disabled = anyBusy || !act.some((n) => n.pid);
+  $('btn-test').disabled = anyBusy || !act.some((n) => n.pid);
+}
+
+function drawTable() {
+  const T = S.topo;
+  if (!T) return;
+  const rows = [];
+  const hosts = T.hosts.slice().sort((a, b) => {
+    const r = (h) => (h.config === 'active' ? 0 : h.config === 'planned' ? 1 : 2);
+    return r(a) - r(b);
+  });
+  hosts.forEach((h) => {
+    const v = view(h.id);
+    const cls = [h.config !== 'active' ? h.config : '', S.sel === h.id ? 'sel' : ''].join(' ');
+    const ih = h.config === 'offline' ? '—' : `${h.address.imp}/${h.address.host}`;
+    rows.push(`<tr class="${cls}" data-id="${esc(h.id)}" title="${esc(h.os || '')}"><td>${esc(h.name)}${h.local ? ' *' : ''}</td><td>${h.address.number}</td><td>${h.address.octal}</td><td>${ih}</td><td>${esc(shortOs(h) || '—')}</td><td><span class="state st-${v.cls}">${esc(v.word)}</span></td></tr>`);
+  });
+  T.imps.forEach((i) => {
+    const v = view(i.id);
+    const cls = ['improw', i.config !== 'active' ? i.config : '', S.sel === i.id ? 'sel' : ''].join(' ');
+    rows.push(`<tr class="${cls}" data-id="${esc(i.id)}"><td>IMP ${i.number}</td><td></td><td></td><td>${esc(i.site || '')}</td><td>H316 IMP</td><td><span class="state st-${v.cls}">${esc(v.word)}</span></td></tr>`);
+  });
+  $('host-table').tBodies[0].innerHTML = rows.join('');
+}
+
+function button(label, act, opts) {
+  opts = opts || {};
+  return `<button type="button" data-act="${act}" class="${opts.cls || ''}"${opts.disabled ? ' disabled' : ''} title="${esc(opts.title || '')}">${label}</button>`;
+}
+
+function jobFor(id) {
+  if (!S.st) return null;
+  return S.st.jobs.find((j) => j.nodes.includes(id) && (j.state === 'running' || (j.nodes.length === 1 && Date.now() - new Date(j.ended).getTime() < 15 * 60000)));
+}
+
+function drawSelected() {
+  const body = $('sel-body');
+  const id = S.sel;
+  const t = topoNode(id);
+  if (!t) {
+    $('sel-title').textContent = 'Selected node';
+    body.innerHTML = '<p class="muted">Click a node in the network or a row of the host table.</p>';
+    return;
+  }
+  const v = view(id);
+  const s = v.s;
+  const isImp = !t.address;
+  $('sel-title').textContent = isImp ? 'Selected IMP' : 'Selected host';
+  const running = !!(s && s.pid);
+  const busy = !!v.busy;
+  const con = consoleOf(id);
+  const facts = [];
+  if (isImp) {
+    facts.push(['site', esc(t.site || '—') + (t.local ? ' (local overlay)' : '')]);
+    const ls = S.topo.lines.filter((l) => l.imps.includes(t.number)).map((l) => {
+      const me = l.imps[0] === t.number ? 0 : 1;
+      const peer = l.imps[1 - me];
+      const lst = lineStatus(l.imps[0], l.imps[1]);
+      const w = lst ? lst.state : l.config;
+      return `mi${l.mi[me]} → IMP ${peer} <span class="st-${w === 'half' ? 'warn' : w}">${esc(w)}</span>`;
+    });
+    facts.push(['lines', ls.join(' · ') || '—']);
+    const hs = S.topo.hosts.filter((h) => h.address.imp === t.number && h.config !== 'offline')
+      .map((h) => `h${h.address.host} ${esc(h.name)}${h.config !== 'active' ? ' (' + h.config + ')' : ''}`);
+    facts.push(['hosts', hs.join(' · ') || '—']);
+    facts.push(['machine', 'Honeywell H316, IMP program of Sep 1973 (Open SIMH h316)']);
+    facts.push(['console', `window ${esc(t.id)} · simulator break ^E`]);
+  } else {
+    facts.push(['address', `${t.address.number} = ${t.address.octal} octal, IMP ${t.address.imp} host ${t.address.host}`]);
+    if (t.nicknames && t.nicknames.length) facts.push(['names', esc(t.nicknames.join(', '))]);
+    facts.push(['machine', esc(t.machine || '—')]);
+    facts.push(['system', esc(t.os || '—')]);
+    const ports = [];
+    if (t.tty) ports.push(`terminal lines on TCP ${t.tty}`);
+    if (t.simh) ports.push(`console: tmux window ${esc(t.id)}`);
+    else if (t.cage) ports.push(`window ${esc(t.id)}`);
+    facts.push(['cage', esc(t.cage || 'none') + (t.local ? ' (local overlay)' : '') + (ports.length ? ' · ' + ports.join(' · ') : '')]);
+    if (s && running) {
+      const netw = s.net ? `<span class="${s.net === 'on' ? 'st-up' : 'st-warn'}">${s.net}</span>` : '—';
+      const rd = s.imp_sees_ready === true ? `IMP ${t.address.imp} sees it ready` : s.imp_sees_ready === false ? `<span class="st-warn">IMP ${t.address.imp} sees it not ready</span>` : '';
+      facts.push(['net', netw + (rd ? ' · ' + rd : '')]);
+    }
+    if (t.note) facts.push(['note', esc(t.note)]);
+  }
+  if (s && s.pid) facts.push(['running', `since ${esc((s.since || '').slice(11))} (${ago(s.since)}) · pid ${s.pid}`]);
+
+  const ev = s ? s.evidence : [`configured ${t.config}`];
+  const j = jobFor(id);
+  let jl = '';
+  if (j) {
+    const last = j.lines.length ? j.lines[j.lines.length - 1].text : '';
+    if (j.state === 'running') jl = `<span class="st-starting">${esc(j.title)}… ${Math.round(j.seconds)} s</span> <span class="muted">${esc(last)}</span>`;
+    else jl = `<span class="${j.state === 'done' ? 'st-up' : 'st-failed'}">${esc(j.title)}: ${j.state === 'done' ? 'done' : 'FAILED'} after ${Math.round(j.seconds)} s</span> <span class="muted">${esc(last)}</span>`;
+  }
+
+  const lx = S.topo.linux ? statusOf(S.topo.linux) : null;
+  const lxUp = !!(lx && lx.state === 'up');
+  const canBoot = t.config === 'active' && !running && !busy && !(s && s.installed === false);
+  const bootWhy = t.config !== 'active' ? `${t.config}: make it active in an overlay`
+    : running ? 'running' : busy ? 'busy' : s && s.installed === false ? `not installed: arpa install ${t.id}` : 'arpa up ' + t.id;
+  const btns = [];
+  btns.push(button('BOOT', 'up', { disabled: !canBoot, title: bootWhy }));
+  btns.push(button('HALT', 'down', { disabled: !running || busy, title: running ? 'arpa down ' + t.id + ': halt it properly' : 'not running', cls: 'danger' }));
+  btns.push(button('CONSOLE', 'console', { disabled: !con, cls: con ? 'primary' : '', title: con ? 'the simulator console in the terminal panel' : 'no console window: not running' }));
+  if (!isImp) {
+    const okT = running && t.tty;
+    btns.push(button('TERMINAL LINE', 'tty', { disabled: !okT, title: t.tty ? `telnet 127.0.0.1 ${t.tty}` : 'this host has no terminal lines' }));
+    const tgtUp = v.state === 'up';
+    const why = !t.telnet ? 'not a server, or this is the Linux host' : !lxUp ? 'the Linux NCP host is not up' : !tgtUp ? `${t.name} is not up` : '';
+    btns.push(button('TELNET', 'telnet', { disabled: !!why, title: why || `arpa telnet ${t.id}: from ${S.topo.linux} over the ARPANET` }));
+    btns.push(button('FTP', 'ftp', { disabled: !!why, title: why || `arpa ftp ${t.id}: from ${S.topo.linux} over the ARPANET` }));
+  }
+  body.innerHTML = `<div class="sel-head"><strong>${esc(isImp ? `IMP ${t.number}${t.site ? ' (' + t.site + ')' : ''}` : t.name)}</strong><span class="state st-${v.cls}">${esc(v.word)}</span></div>`
+    + `<dl class="facts">${facts.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`
+    + `<div class="evidence" title="arpa status: how the state was judged">${ev.map((e) => `<div>${esc(e)}</div>`).join('')}</div>`
+    + `<div class="jobline">${jl}</div>`
+    + `<div class="actions">${btns.join('')}</div>`;
+}
+
+function drawJobs() {
+  const jobs = (S.st && S.st.jobs) || [];
+  const running = jobs.filter((j) => j.state === 'running').length;
+  $('jobs-badge').textContent = running ? `(${running} running)` : jobs.length ? `(${jobs.length})` : '';
+  if (S.tab !== 'jobs') return;
+  const box = $('tab-jobs');
+  if (!jobs.length) {
+    box.innerHTML = '<div class="jobs"><p class="muted pad">No jobs yet. BOOT, HALT, UP ALL, DOWN ALL and TEST run here: arpa up, down and test as child processes of the web server.</p></div>';
+    return;
+  }
+  const open = S.jobOpen || jobs[0].id;
+  const scroll = box.querySelector('pre') ? box.querySelector('pre').scrollTop : null;
+  const html = jobs.map((j) => {
+    const w = j.state === 'running' ? 'RUNNING' : j.state === 'done' ? 'DONE' : 'FAILED';
+    const cls = j.state === 'running' ? 'st-starting' : j.state === 'done' ? 'st-up' : 'st-failed';
+    let pre = '';
+    if (j.id === open) {
+      const full = S.jobFull[j.id];
+      const lines = full ? full.lines : j.lines;
+      pre = `<pre id="job-pre">${lines.map((l) => {
+        const c = /^PASS\b/.test(l.text) ? 'pass' : /^FAIL\b|FAILED|NOT STOPPED/.test(l.text) ? 'fail' : '';
+        return `<span class="${c}">${esc(l.t)} ${esc(l.text)}</span>`;
+      }).join('\n')}</pre>`;
+    }
+    return `<div class="job"><div class="job-head" data-job="${j.id}"><span>${esc(j.id)} ${esc(j.title)} <span class="cmdl">${esc(j.command)}</span></span><span class="state ${cls}">${w} ${Math.round(j.seconds)} s</span></div>${pre}</div>`;
+  }).join('');
+  box.innerHTML = `<div class="jobs">${html}</div>`;
+  const pre = $('job-pre');
+  if (pre) {
+    if (scroll === null || S.jobStick !== false) pre.scrollTop = pre.scrollHeight;
+    else pre.scrollTop = scroll;
+    pre.onscroll = () => { S.jobStick = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4; };
+  }
+}
+
+// full output of the shown job, while it runs
+async function jobLoop() {
+  for (;;) {
+    try {
+      const jobs = (S.st && S.st.jobs) || [];
+      const open = S.jobOpen || (jobs[0] && jobs[0].id);
+      const j = jobs.find((x) => x.id === open);
+      if (j && S.tab === 'jobs' && (j.state === 'running' || !S.jobFull[j.id] || S.jobFull[j.id].state === 'running')) {
+        S.jobFull[j.id] = await api('GET', '/api/job/' + j.id);
+        drawJobs();
+      }
+    } catch (e) { /* the state poll shows trouble */ }
+    await sleep(1000);
+  }
+}
+
+function drawAll() {
+  drawHeader();
+  drawGraph();
+  drawTable();
+  drawSelected();
+  drawJobs();
+  drawTermTabs();
+  updateLogNodes();
+}
+
+// =====================================================================
+// IMP panel
+
+function panelImp() {
+  const t = topoNode(S.sel);
+  if (!t) return null;
+  if (!t.address) return t.config === 'active' || t.config === 'planned' ? t.number : null;
+  const imp = S.topo.imps.find((i) => i.number === t.address.imp);
+  return imp ? imp.number : null;
+}
+
+function drawImp() {
+  const n = panelImp();
+  const body = $('imp-body');
+  if (n === null) {
+    $('imp-title').textContent = 'IMP panel';
+    $('imp-ready').innerHTML = '';
+    body.innerHTML = '<p class="muted">The IMP of the selected node: its host interfaces and modem lines.</p>';
+    return;
+  }
+  const d = S.imp && S.imp.imp === n ? S.imp : null;
+  const imp = S.topo.imps.find((i) => i.number === n);
+  $('imp-title').textContent = `IMP panel · IMP ${n}${imp && imp.site ? ' (' + imp.site + ')' : ''}`;
+  if (!d) { body.innerHTML = '<p class="muted">reading…</p>'; return; }
+  let rw;
+  if (d.config !== 'active') rw = `<span class="state st-planned">${d.config.toUpperCase()}</span>`;
+  else if (d.ready) rw = '<span class="state st-up">READY</span>';
+  else if (d.running) rw = '<span class="state st-halted">NOT RUNNING THE PROGRAM</span>';
+  else rw = '<span class="state st-down">DOWN</span>';
+  $('imp-ready').innerHTML = rw;
+  const num = (x) => (x === null || x === undefined ? '—' : String(x));
+  const hostCells = d.hosts.map((h) => {
+    const cls = !h.enabled ? 'off' : h.ready ? 'on' : 'idle';
+    const w = !h.enabled ? (h.host ? h.host_config || 'off' : 'off') : h.ready ? 'ready' : 'not ready';
+    const nm = h.host ? h.host : '—';
+    return `<div class="cell ${cls}" title="${esc(h.interface)}: ${esc(nm)}, host ${h.number}"><span class="lh"><i></i>${h.host_index}</span><span class="nm">${esc(nm)}</span><span class="w">${esc(w)}</span>`
+      + (h.enabled ? `<span class="counter"><span>in</span>${num(h.rx)}</span><span class="counter"><span>out</span>${num(h.tx)}</span>` : '') + '</div>';
+  }).join('');
+  const modemCells = d.modems.map((m) => {
+    const cls = !m.enabled ? 'off' : m.receiving ? 'on' : m.receiving === false ? 'idle' : '';
+    const w = !m.enabled ? (m.peer !== null ? m.config || 'off' : 'off') : m.receiving ? 'receiving' : m.receiving === false ? 'silent' : '…';
+    const nm = m.peer !== null ? `→ IMP ${m.peer}` : '—';
+    return `<div class="cell ${cls}" title="${esc(m.interface)}${m.peer !== null ? ' to IMP ' + m.peer + ' (its mi' + m.peer_line + ')' : ''}"><span class="lh"><i></i>${m.line}</span><span class="nm">${esc(nm)}</span><span class="w">${esc(w)}</span>`
+      + (m.enabled ? `<span class="counter"><span>in</span>${num(m.rx)}</span><span class="counter"><span>out</span>${num(m.tx)}</span>` : '') + '</div>';
+  }).join('');
+  const rates = d.modems.filter((m) => m.enabled && m.rx_rate !== null && m.rx_rate !== undefined);
+  const foot = [];
+  if (d.status_age !== null && d.running) foot.push(`status file ${d.status_age} s old`);
+  if (rates.length) foot.push('words/s in ' + rates.map((m) => `mi${m.line} ${Math.round(m.rx_rate)}`).join(', '));
+  if (d.pid) foot.push(`pid ${d.pid}`);
+  if (!d.running && d.config === 'active') foot.push('not running: BOOT starts it');
+  body.innerHTML = `<div class="lamp-row hosts"><span class="lamp-label">host<small>msgs</small></span>${hostCells}</div>`
+    + `<div class="lamp-row"><span class="lamp-label">modem<small>words</small></span>${modemCells}</div>`
+    + `<div class="imp-foot">${foot.map(esc).join('<span class="dim">·</span>')}</div>`;
+}
+
+async function impLoop() {
+  for (;;) {
+    const n = panelImp();
+    if (n !== null) {
+      try {
+        S.imp = await api('GET', '/api/imp/' + n);
+      } catch (e) { S.imp = null; }
+      drawImp();
+    } else {
+      drawImp();
+    }
+    await sleep(1000);
+  }
+}
+
+// =====================================================================
+// Terminals: the server reads the tmux pane, the page shows it and sends keys.
+
+function termInfo(id) {
+  return S.st ? S.st.terminals.find((t) => t.id === id) : null;
+}
+
+function openTab(id, focus) {
+  if (!S.tabs.includes(id)) S.tabs.push(id);
+  S.term = id;
+  S.screen = null;
+  drawTermTabs();
+  renderScreen();
+  termGen++;
+  termLoop(termGen);
+  if (focus) $('term').focus();
+}
+
+function drawTermTabs() {
+  const tabs = $('term-tabs');
+  // consoles of nodes that stopped disappear from the list; sessions stay as "ended"
+  const known = S.st ? S.st.terminals : [];
+  S.tabs = S.tabs.filter((id) => known.some((t) => t.id === id) || (S.screen && S.term === id));
+  if (!S.tabs.length) {
+    tabs.innerHTML = '<span class="muted pad">Console</span>';
+  } else {
+    tabs.innerHTML = S.tabs.map((id) => {
+      const t = termInfo(id);
+      const title = t ? t.title : id;
+      const ended = t && !t.alive;
+      return `<button type="button" class="tab${id === S.term ? ' on' : ''}${ended ? ' ended' : ''}" data-term="${esc(id)}">${esc(title)}<span class="x" data-close="${esc(id)}" title="${t && t.closable && t.alive ? 'end this session' : 'close the tab'}">×</span></button>`;
+    }).join('');
+  }
+  const t = termInfo(S.term);
+  const acts = [];
+  if (t && t.simh && t.alive) acts.push(`<button type="button" class="small danger" data-tact="simh" title="types the simulator's break character (${t.wru} octal): the simulation stops at sim>">SIMULATOR PROMPT…</button>`);
+  if (t && t.alive) acts.push('<button type="button" class="small" data-tact="ctrl" title="type a control character the browser keeps for itself (control-W, -N, -T)">CTRL…</button>');
+  if (t && t.closable && t.alive) acts.push('<button type="button" class="small" data-tact="close">END SESSION</button>');
+  acts.push(`<button type="button" class="small" data-tact="big" title="the terminal over the network graph">${$('screen').classList.contains('term-big') ? 'SMALLER' : 'LARGER'}</button>`);
+  $('term-actions').innerHTML = acts.join('');
+}
+
+// SGR attributes of tmux capture-pane -e: the 16 colours as classes
+// (c0-c15 foreground, k0-k15 background; the page's CSP allows no inline
+// styles), other colours as the nearest of them is not worth it: default.
+function sgr(a, codes) {
+  const c = codes === '' ? [0] : codes.split(';').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < c.length; i++) {
+    const k = c[i];
+    if (k === 0) { a.fg = null; a.bg = null; a.b = false; a.u = false; a.r = false; }
+    else if (k === 1) a.b = true;
+    else if (k === 22) a.b = false;
+    else if (k === 4) a.u = true;
+    else if (k === 24) a.u = false;
+    else if (k === 7) a.r = true;
+    else if (k === 27) a.r = false;
+    else if (k >= 30 && k <= 37) a.fg = k - 30;
+    else if (k >= 90 && k <= 97) a.fg = k - 90 + 8;
+    else if (k === 39) a.fg = null;
+    else if (k >= 40 && k <= 47) a.bg = k - 40;
+    else if (k >= 100 && k <= 107) a.bg = k - 100 + 8;
+    else if (k === 49) a.bg = null;
+    else if ((k === 38 || k === 48) && c[i + 1] === 5) {
+      const n = c[i + 2] < 16 ? c[i + 2] : null;
+      if (k === 38) a.fg = n; else a.bg = n;
+      i += 2;
+    } else if ((k === 38 || k === 48) && c[i + 1] === 2) {
+      i += 4;
+    }
+  }
+}
+// one line -> cells [{ch, a}]
+function cells(line, a) {
+  const out = [];
+  const re = /\x1b\[([0-9;]*)m|\x1b\[[0-9;?]*[A-Za-z]|\x1b./g;
+  let last = 0;
+  let m;
+  const push = (txt) => {
+    for (const ch of txt) out.push({ ch, a: { fg: a.fg, bg: a.bg, b: a.b, u: a.u, r: a.r } });
+  };
+  while ((m = re.exec(line)) !== null) {
+    push(line.slice(last, m.index));
+    if (m[1] !== undefined && m[0].endsWith('m')) sgr(a, m[1]);
+    last = re.lastIndex;
+  }
+  push(line.slice(last));
+  return out;
+}
+function styleOf(a, cur) {
+  const cls = [];
+  if (a.r) {
+    cls.push(a.bg !== null && a.bg !== undefined ? 'c' + a.bg : 'cbg');
+    cls.push(a.fg !== null && a.fg !== undefined ? 'k' + a.fg : 'kfg');
+  } else {
+    if (a.fg !== null && a.fg !== undefined) cls.push('c' + a.fg);
+    if (a.bg !== null && a.bg !== undefined) cls.push('k' + a.bg);
+  }
+  if (a.b) cls.push('b');
+  if (a.u) cls.push('u');
+  if (cur) cls.push('cur');
+  return { st: '', cls: cls.join(' ') };
+}
+
+let charW = null;
+function measure() {
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font-size:100px;font-family:' + getComputedStyle(document.body).getPropertyValue('--mono');
+  probe.textContent = 'MMMMMMMMMM';
+  document.body.appendChild(probe);
+  charW = probe.getBoundingClientRect().width / 1000;   // per px of font size
+  probe.remove();
+}
+
+function renderScreen() {
+  const pre = $('term-pre');
+  const box = $('term');
+  const sc = S.screen;
+  const t = termInfo(S.term);
+  if (!S.term) {
+    pre.innerHTML = '';
+    $('term-status').textContent = 'select a node and press CONSOLE, or type "console NODE" below';
+    return;
+  }
+  if (!sc) { pre.textContent = 'reading the screen…'; return; }
+  if (!charW) measure();
+  const cols = Math.max(sc.width || 80, 20);
+  const availW = box.clientWidth - 20;
+  const fs = Math.max(8, Math.min(15, Math.floor((availW / (cols * charW)) * 10) / 10));
+  const lh = Math.round(fs * 1.22);
+  pre.style.fontSize = fs + 'px';
+  pre.style.lineHeight = lh + 'px';
+  const rowsFit = Math.max(3, Math.floor((box.clientHeight - 8) / lh));
+  const lines = sc.lines || [];
+  let lastText = 0;
+  lines.forEach((l, i) => { if (l.replace(/\x1b\[[0-9;]*m/g, '').trim()) lastText = i; });
+  const cy = sc.cursor ? sc.cursor[1] : 0;
+  const end = Math.max(cy, lastText);
+  const start = Math.max(0, Math.min(end - rowsFit + 1, lines.length - rowsFit));
+  const a = { fg: null, bg: null, b: false, u: false, r: false };
+  const html = [];
+  for (let i = 0; i < lines.length; i++) {
+    const cs = cells(lines[i], a);
+    if (i < start || i >= start + rowsFit) continue;
+    const curX = !sc.ended && i === cy && sc.cursor ? sc.cursor[0] : -1;
+    while (curX >= 0 && cs.length <= curX) cs.push({ ch: ' ', a: { fg: null, bg: null } });
+    let row = '';
+    let run = '';
+    let runKey = null;
+    const flush = () => {
+      if (run === '') return;
+      row += runKey.st || runKey.cls ? `<span${runKey.cls ? ` class="${runKey.cls}"` : ''}${runKey.st ? ` style="${runKey.st}"` : ''}>${esc(run)}</span>` : esc(run);
+      run = '';
+    };
+    cs.forEach((c, x) => {
+      const k = styleOf(c.a, x === curX);
+      if (!runKey || k.st !== runKey.st || k.cls !== runKey.cls) { flush(); runKey = k; }
+      run += c.ch;
+    });
+    flush();
+    html.push(row);
+  }
+  pre.innerHTML = html.join('\n');
+  const where = lines.length > rowsFit ? ` · rows ${start + 1}–${Math.min(lines.length, start + rowsFit)} of ${lines.length}` : '';
+  const focus = document.activeElement === box;
+  let msg;
+  if (sc.ended) msg = 'this session has ended';
+  else if (sc.missing) msg = 'the window is gone';
+  else if (focus) msg = `typing goes to ${t ? t.title : S.term} · RETURN, ESC, control keys as on a terminal${t && t.simh ? ` · the simulator break (${t.wru} octal) only through SIMULATOR PROMPT` : ''}`;
+  else msg = `click here to type into ${t ? t.title : S.term}`;
+  $('term-status').innerHTML = esc(msg + where) + (S.termNote ? ` · <span class="warn">${esc(S.termNote)}</span>` : '');
+}
+
+let termGen = 0;
+async function termLoop(gen) {
+  let errors = 0;
+  while (gen === termGen && S.term) {
+    const id = S.term;
+    try {
+      const h = S.screen && S.screen.hash ? S.screen.hash : '';
+      const sc = await api('GET', `/api/term/${encodeURIComponent(id)}/screen?hash=${h}&wait=8`);
+      if (gen !== termGen || id !== S.term) return;
+      S.screen = sc;
+      renderScreen();
+      errors = 0;
+      if (sc.ended) {
+        drawTermTabs();
+        await sleep(2000);
+      }
+    } catch (e) {
+      if (gen !== termGen) return;
+      errors++;
+      if (e.status === 404) {
+        S.screen = { lines: [`[${id}: ${e.message}]`], cursor: [0, 0], width: 80, ended: true };
+        renderScreen();
+        return;
+      }
+      await sleep(Math.min(5000, 500 * errors));
+    }
+  }
+}
+
+// keys: queued, sent in order, one request at a time
+let keyQ = [];
+let keyBusy = false;
+async function sendKeys(bytes) {
+  if (!S.term) return;
+  keyQ.push(...bytes);
+  if (keyBusy) return;
+  keyBusy = true;
+  try {
+    while (keyQ.length) {
+      const b = keyQ.splice(0, 512);
+      const hex = b.map((x) => x.toString(16).padStart(2, '0')).join('');
+      try {
+        const r = await api('POST', `/api/term/${encodeURIComponent(S.term)}/keys`, { hex });
+        S.termNote = r.blocked ? r.note : '';
+      } catch (e) {
+        S.termNote = e.message;
+        keyQ = [];
+      }
+      renderScreen();
+    }
+  } finally {
+    keyBusy = false;
+  }
+}
+
+function keyBytes(e) {
+  const k = e.key;
+  if (e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (k.length === 1) {
+      const c = k.toUpperCase().charCodeAt(0);
+      if (c >= 64 && c <= 95) return [c - 64];       // @ A-Z [ \ ] ^ _
+      if (k === ' ' || k === '2') return [0];
+      if (k === '/' || k === '-') return [31];
+      if (k === '?') return [127];
+      if (k === '6') return [30];
+    }
+    return null;
+  }
+  if (e.metaKey) return null;
+  switch (k) {
+    case 'Enter': return [13];
+    case 'Backspace': return [127];
+    case 'Delete': return [127];
+    case 'Tab': return [9];
+    case 'Escape': return [27];
+    case 'ArrowUp': return [27, 91, 65];
+    case 'ArrowDown': return [27, 91, 66];
+    case 'ArrowRight': return [27, 91, 67];
+    case 'ArrowLeft': return [27, 91, 68];
+    default: break;
+  }
+  if (k.length === 1) {
+    const c = k.charCodeAt(0);
+    if (c < 256) return e.altKey ? [27, c] : [c];
+  }
+  return null;
+}
+
+function setupTerminal() {
+  const box = $('term');
+  box.addEventListener('keydown', (e) => {
+    if (!S.term || e.isComposing) return;
+    const t = termInfo(S.term);
+    if (t && !t.alive) return;
+    // control-C with text selected copies
+    if (e.ctrlKey && (e.key === 'c' || e.key === 'C') && String(window.getSelection())) return;
+    if (e.ctrlKey && e.shiftKey && (e.key === 'V' || e.key === 'C')) return;   // paste, copy
+    const b = keyBytes(e);
+    if (b === null) return;
+    e.preventDefault();
+    sendKeys(b);
+  });
+  box.addEventListener('paste', (e) => {
+    if (!S.term) return;
+    e.preventDefault();
+    const txt = (e.clipboardData.getData('text') || '').replace(/\r\n/g, '\r').replace(/\n/g, '\r');
+    const b = [];
+    for (const ch of txt) { const c = ch.charCodeAt(0); b.push(c < 256 ? c : 63); }
+    sendKeys(b);
+  });
+  box.addEventListener('focus', () => { box.classList.add('focus'); renderScreen(); });
+  box.addEventListener('blur', () => { box.classList.remove('focus'); renderScreen(); });
+  box.addEventListener('mouseup', () => { if (!String(window.getSelection())) box.focus(); });
+  window.addEventListener('resize', () => { renderScreen(); drawGraph(); });
+
+  $('term-tabs').addEventListener('click', async (e) => {
+    const x = e.target.closest('[data-close]');
+    if (x) {
+      e.stopPropagation();
+      const id = x.dataset.close;
+      const t = termInfo(id);
+      if (t && t.closable && t.alive) {
+        if (!(await confirmBox('End the session?', `${t.title}\n\nThe program in its window is stopped and the window closed.`, 'END SESSION'))) return;
+        try { await api('POST', `/api/term/${encodeURIComponent(id)}/close`, {}); } catch (err) { cmdResult(err.message, false); }
+      }
+      S.tabs = S.tabs.filter((i) => i !== id);
+      if (S.term === id) {
+        S.term = S.tabs.length ? S.tabs[S.tabs.length - 1] : null;
+        S.screen = null;
+        termGen++;
+        if (S.term) termLoop(termGen);
+      }
+      drawTermTabs();
+      renderScreen();
+      return;
+    }
+    const b = e.target.closest('[data-term]');
+    if (b) openTab(b.dataset.term, true);
+  });
+  $('term-actions').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-tact]');
+    if (!b) return;
+    const t = termInfo(S.term);
+    if (b.dataset.tact === 'big') {
+      $('screen').classList.toggle('term-big');
+      drawTermTabs();
+      renderScreen();
+      if (!$('screen').classList.contains('term-big')) drawGraph();
+      return;
+    }
+    if (!t) return;
+    if (b.dataset.tact === 'simh') {
+      const ok = await confirmBox('Simulator prompt?',
+        `This types the simulator's break character (${t.wru} octal) on ${t.title}.\n\nThe simulation stops at the sim> prompt: the system and its network connections stand still until you type CONT and RETURN.`, 'STOP AT sim>');
+      if (!ok) return;
+      try {
+        const r = await api('POST', `/api/term/${encodeURIComponent(t.id)}/simh`, { confirm: true });
+        S.termNote = r.note;
+      } catch (err) { S.termNote = err.message; }
+      renderScreen();
+      $('term').focus();
+    } else if (b.dataset.tact === 'ctrl') {
+      const k = await askCtrl();
+      if (k) sendKeys([k]);
+      $('term').focus();
+    } else if (b.dataset.tact === 'close') {
+      if (!(await confirmBox('End the session?', `${t.title}\n\nThe program in its window is stopped and the window closed.`, 'END SESSION'))) return;
+      try { await api('POST', `/api/term/${encodeURIComponent(t.id)}/close`, {}); } catch (err) { cmdResult(err.message, false); }
+    }
+  });
+}
+
+function askCtrl() {
+  return new Promise((resolve) => {
+    const v = window.prompt('Control character to type: a letter (W for control-W) or one of @ [ ] ^ _\n(the simulator break character is not typed this way)', 'W');
+    if (!v) return resolve(null);
+    const c = v.trim().toUpperCase().charCodeAt(0);
+    if (c >= 64 && c <= 95) {
+      const t = termInfo(S.term);
+      const code = c - 64;
+      if (t && t.simh && parseInt(t.wru, 8) === code) { S.termNote = 'not typed: that is the simulator break character'; renderScreen(); return resolve(null); }
+      return resolve(code);
+    }
+    resolve(null);
+  });
+}
+
+// =====================================================================
+// Operator log
+
+function logLine(e) {
+  return `<div class="ll ${e.src === 'oplog' ? 'oplog' : 'console'}" data-id="${esc(e.id)}" data-src="${esc(e.src)}"><span class="t">${esc(e.t.slice(11))}</span><span class="n">${esc(e.node)}</span><span class="s">${esc(e.src)}</span><span class="x">${esc(e.text)}</span></div>`;
+}
+function logMatch(e) {
+  const n = $('log-node').value;
+  const s = $('log-src').value;
+  const f = $('log-filter').value.trim().toLowerCase();
+  if (n && e.id !== n) return false;
+  if (s && (s === 'oplog' ? e.src === 'console' : e.src !== 'console')) return false;
+  if (f && !(e.text.toLowerCase().includes(f) || e.node.toLowerCase().includes(f))) return false;
+  return true;
+}
+function drawLog(full) {
+  const body = $('log-body');
+  if (full) {
+    const sel = S.log.filter(logMatch).slice(-1500);
+    body.innerHTML = sel.length ? sel.map(logLine).join('') : '<div class="ll empty">nothing yet: the consoles and operator\'s logs of the running nodes appear here</div>';
+  }
+  if (S.follow) body.scrollTop = body.scrollHeight;
+}
+function appendLog(entries) {
+  const body = $('log-body');
+  const empty = body.querySelector('.empty');
+  if (empty && entries.some(logMatch)) empty.remove();
+  const html = entries.filter(logMatch).map(logLine).join('');
+  if (html) body.insertAdjacentHTML('beforeend', html);
+  while (body.childElementCount > 2000) body.firstElementChild.remove();
+  if (S.follow) body.scrollTop = body.scrollHeight;
+}
+async function logLoop() {
+  let errors = 0;
+  for (;;) {
+    try {
+      const r = await api('GET', `/api/log?since=${S.logSeq}&wait=15&n=2000`);
+      const first = S.logSeq === 0;
+      if (r.entries.length) {
+        S.log.push(...r.entries);
+        if (S.log.length > 5000) S.log.splice(0, S.log.length - 5000);
+        S.logSeq = r.entries[r.entries.length - 1].seq;
+        if (first) drawLog(true); else appendLog(r.entries);
+      } else if (first) {
+        drawLog(true);
+      }
+      if (r.seq < S.logSeq) { S.logSeq = 0; S.log = []; }   // a new server
+      errors = 0;
+    } catch (e) {
+      errors++;
+      await sleep(Math.min(10000, 1000 * errors));
+    }
+  }
+}
+function updateLogNodes() {
+  const sel = $('log-node');
+  if (!S.topo || sel.dataset.v === String(S.topo.version)) return;
+  const cur = sel.value;
+  const opts = ['<option value="">all nodes</option>'];
+  S.topo.imps.concat(S.topo.hosts).filter((n) => n.config === 'active').forEach((n) => {
+    opts.push(`<option value="${esc(n.id)}">${esc(n.address ? n.name : 'IMP ' + n.number)}</option>`);
+  });
+  sel.innerHTML = opts.join('');
+  sel.value = cur;
+  sel.dataset.v = String(S.topo.version);
+}
+function setupLog() {
+  ['log-node', 'log-src'].forEach((id) => $(id).addEventListener('change', () => drawLog(true)));
+  $('log-filter').addEventListener('input', () => drawLog(true));
+  const body = $('log-body');
+  body.addEventListener('scroll', () => {
+    const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 6;
+    if (atEnd !== S.follow) {
+      S.follow = atEnd;
+      $('log-follow').textContent = atEnd ? 'following' : 'paused ↓';
+      $('log-follow').classList.toggle('paused', !atEnd);
+    }
+  });
+  $('log-follow').addEventListener('click', () => {
+    S.follow = true;
+    $('log-follow').textContent = 'following';
+    $('log-follow').classList.remove('paused');
+    body.scrollTop = body.scrollHeight;
+  });
+}
+
+// =====================================================================
+// Actions
+
+function cmdResult(msg, ok) {
+  const r = $('cmd-result');
+  r.textContent = msg;
+  r.className = 'cmd-result ' + (ok === true ? 'ok' : ok === false ? 'err' : '');
+}
+
+function confirmBox(title, text, okLabel) {
+  return new Promise((resolve) => {
+    const d = $('confirm');
+    $('confirm-title').textContent = title;
+    $('confirm-text').textContent = text;
+    $('confirm-ok').textContent = okLabel || 'OK';
+    d.returnValue = '';
+    d.onclose = () => resolve(d.returnValue === 'ok');
+    d.showModal();
+  });
+}
+
+function select(id) {
+  if (!topoNode(id)) return;
+  S.sel = id;
+  save();
+  S.imp = null;
+  drawAll();
+  drawImp();
+  // the console panel follows the selection unless a session is shown
+  const con = consoleOf(id);
+  const cur = termInfo(S.term);
+  if (con && (!cur || cur.kind === 'console' || !cur.alive)) openTab(con.id, false);
+}
+
+async function nodeAction(act) {
+  const id = S.sel;
+  const t = topoNode(id);
+  if (!t) return;
+  const name = t.address ? t.name : 'IMP ' + t.number;
+  try {
+    if (act === 'up' || act === 'down') {
+      if (act === 'down') {
+        const hostsOn = t.address ? [] : S.topo.hosts.filter((h) => h.address.imp === t.number && statusOf(h.id) && statusOf(h.id).pid).map((h) => h.name);
+        const ok = await confirmBox(`Halt ${name}?`,
+          `arpa down ${t.id}: ${t.address ? 'the system is shut down properly through its console, then the simulator left.' : 'the simulator is stopped.'}`
+          + (hostsOn.length ? `\n\nHosts on this IMP lose the net: ${hostsOn.join(', ')}.` : ''), 'HALT');
+        if (!ok) return;
+      }
+      const r = await api('POST', `/api/node/${encodeURIComponent(id)}/${act}`, {});
+      cmdResult(`job ${r.job}: ${r.title}`, true);
+    } else if (act === 'console') {
+      const con = consoleOf(id);
+      if (con) openTab(con.id, true);
+    } else {
+      const r = await api('POST', '/api/term/open', { kind: act, node: id });
+      cmdResult(`opened ${r.title}`, true);
+      await refresh();
+      openTab(r.id, true);
+    }
+  } catch (e) {
+    cmdResult(e.message, false);
+  }
+  refresh();
+}
+
+async function upAll() {
+  try {
+    const r = await api('POST', '/api/all/up', {});
+    cmdResult(`job ${r.job}: arpa up all`, true);
+  } catch (e) { cmdResult(e.message, false); }
+  refresh();
+}
+async function downAll() {
+  const running = S.st ? S.st.status.imps.concat(S.st.status.hosts).filter((n) => n.pid).map((n) => n.name) : [];
+  const ok = await confirmBox('Halt everything?', `arpa down all: every system is halted properly through its console (TENEX and TOPS-20 take up to a minute), then the IMPs.\n\nRunning: ${running.join(', ') || 'nothing'}.`, 'DOWN ALL');
+  if (!ok) return;
+  try {
+    const r = await api('POST', '/api/all/down', { confirm: true });
+    cmdResult(`job ${r.job}: arpa down all`, true);
+  } catch (e) { cmdResult(e.message, false); }
+  refresh();
+}
+async function runTest() {
+  try {
+    const r = await api('POST', '/api/test', {});
+    cmdResult(`job ${r.job}: arpa test (about four minutes)`, true);
+    showTab('jobs');
+    S.jobOpen = r.job;
+  } catch (e) { cmdResult(e.message, false); }
+  refresh();
+}
+
+function showTab(name) {
+  S.tab = name;
+  document.querySelectorAll('#p-tab .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  $('tab-hosts').hidden = name !== 'hosts';
+  $('tab-jobs').hidden = name !== 'jobs';
+  drawJobs();
+}
+
+const history = [];
+let histPos = 0;
+function setupCommands() {
+  $('cmd').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const line = $('cmd-in').value.trim();
+    if (!line) return;
+    history.push(line);
+    histPos = history.length;
+    $('cmd-in').value = '';
+    if (/^down\s+all$/i.test(line)) { downAll(); return; }
+    try {
+      const r = await api('POST', '/api/command', { line });
+      cmdResult(r.message, r.ok);
+      await refresh();
+      if (r.select) select(r.select);
+      if (r.term) openTab(r.term, true);
+      if (r.job && /test/.test(line)) { showTab('jobs'); S.jobOpen = r.job; }
+    } catch (err) {
+      cmdResult(err.message, false);
+    }
+  });
+  $('cmd-in').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' && histPos > 0) { histPos--; $('cmd-in').value = history[histPos]; e.preventDefault(); }
+    if (e.key === 'ArrowDown') { histPos = Math.min(history.length, histPos + 1); $('cmd-in').value = history[histPos] || ''; e.preventDefault(); }
+  });
+  $('btn-upall').onclick = upAll;
+  $('btn-downall').onclick = downAll;
+  $('btn-test').onclick = runTest;
+  $('graph').addEventListener('click', (e) => {
+    const g = e.target.closest('[data-id]');
+    if (g) select(g.dataset.id);
+  });
+  $('host-table').addEventListener('click', (e) => {
+    const r = e.target.closest('tr[data-id]');
+    if (r) select(r.dataset.id);
+  });
+  $('sel-body').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (b && !b.disabled) nodeAction(b.dataset.act);
+  });
+  document.querySelectorAll('#p-tab .tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  $('tab-jobs').addEventListener('click', (e) => {
+    const h = e.target.closest('[data-job]');
+    if (h) { S.jobOpen = h.dataset.job; S.jobStick = true; drawJobs(); }
+  });
+}
+
+// =====================================================================
+// Polling
+
+async function loadTopology() {
+  S.topo = await api('GET', '/api/topology');
+}
+
+let refreshing = null;
+async function refresh() {
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    try {
+      const st = await api('GET', '/api/state');
+      if (!S.topo || st.topology_version !== S.topo.version) await loadTopology();
+      S.st = st;
+      S.lastOk = Date.now();
+      const live = $('live');
+      if (!st.status) {
+        live.textContent = 'first look…';
+        live.className = 'live';
+      } else {
+        live.textContent = `status ${st.status.time.slice(11)}`;
+        live.className = 'live' + (st.status_age > 30 ? ' bad' : '');
+        live.title = `the status was judged ${st.status_age} s ago (took ${st.status_took} s)${st.status_error ? '; ' + st.status_error : ''}`;
+      }
+      if (S.sel && !topoNode(S.sel)) S.sel = null;
+      if (!S.sel && st.status) {
+        // something sensible to start with: the first host that runs, else the first IMP
+        const h = st.status.hosts.find((n) => n.pid) || st.status.imps.find((n) => n.config === 'active');
+        if (h) { S.sel = h.id; }
+      }
+      drawAll();
+      if (S.term === null && S.sel) {
+        const con = consoleOf(S.sel);
+        if (con) openTab(con.id, false);
+      }
+    } catch (e) {
+      const live = $('live');
+      live.textContent = 'no server';
+      live.className = 'live bad';
+      live.title = e.message;
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+
+async function stateLoop() {
+  for (;;) {
+    await refresh();
+    const busy = S.st && S.st.busy && Object.keys(S.st.busy).length;
+    await sleep(busy ? 1200 : 2500);
+  }
+}
+
+function main() {
+  setupTerminal();
+  setupLog();
+  setupCommands();
+  stateLoop();
+  impLoop();
+  logLoop();
+  jobLoop();
+  setInterval(() => { if (S.lastOk && Date.now() - S.lastOk > 15000) { $('live').textContent = 'no server'; $('live').className = 'live bad'; } }, 3000);
+}
+main();
