@@ -245,7 +245,7 @@ def load_segment(name, path):
         with open(path) as f:
             d = json.load(f)
     except FileNotFoundError:
-        die('foreign segment %s: no such file %s (arpa export on their side makes it)' % (name, path))
+        return None
     except json.JSONDecodeError as e:
         die('foreign segment %s: %s: %s' % (name, path, e))
     if not isinstance(d, dict) or d.get('format') != SEGMENT_FORMAT:
@@ -353,7 +353,8 @@ class Net:
                 die('foreign segment %s: give "file" (an arpa export of that segment)' % name)
             path = os.path.join(os.path.dirname(sc.get('_file') or self.files[0]), os.path.expanduser(sc['file']))
             data = load_segment(name, path)
-            self.segments[name] = {'name': name, 'file': path, 'data': data, 'cfg': sc}
+            self.segments[name] = {'name': name, 'file': path, 'data': data or {}, 'cfg': sc, 'missing': data is None}
+            data = data or {}
             def ours(lst, key, val):
                 for e in lst:
                     if key(e) == val:
@@ -461,11 +462,11 @@ class Net:
         """{machine: [UDP ports our nodes bind there]}"""
         out = {}
         for ln in self.lines:
-            if ln['foreign'] or not self.line_active(ln):
+            if ln['foreign'] or ln['state'] != 'active':
                 continue
             for n, k in ((ln['a'], ln['ka']), (ln['b'], ln['kb'])):
-                if k is not None:
-                    imp = self.impnum[n]
+                imp = self.impnum[n]
+                if k is not None and imp.active:
                     out.setdefault(imp.machine, []).append(self.port('modem', n, k, imp.mach))
         for h in self.hosts:
             if h.active:
@@ -480,6 +481,10 @@ class Net:
             if h.active and h.index == 0 and up and h.imp != min(up):
                 w.append('%s is host 0 of IMP %d: with the status-report deposit (3623=0) '
                          'it gets the reports of other IMPs (doc/design.md)' % (h, h.imp))
+        for sg in self.segments.values():
+            if sg['missing']:
+                w.append('foreign segment %s: no file %s yet (their arpa export); its placeholders stand, '
+                         'the lines to it stay off' % (sg['name'], sg['file']))
         for ln in self.lines:
             if ln['border'] and ln['state'] == 'active' and ln['far'] is None:
                 f = ln['a'] if self.impnum[ln['a']].foreign else ln['b']
@@ -1336,10 +1341,11 @@ def network_status(net, nodes=None):
                     e['state'] = 'down'
             elif len(got) == 2 and len(recv) == 2:
                 e['state'] = 'up'
+            elif any(st.get(i.id, {}).get('state') == 'unreachable' for i in (a, b)):
+                # one end cannot be looked at: say so, not 'half'
+                e['state'] = 'unreachable'
             elif recv:
                 e['state'] = 'half'
-            elif any(st.get(i.id, {}).get('state') == 'unreachable' for i in (a, b)):
-                e['state'] = 'unreachable'
             elif any(st.get(i.id, {}).get('state') == 'up' for i in (a, b)):
                 e['state'] = 'down'
         elif ln['border'] and ln['state'] == 'active' and ln['far'] is None:
@@ -1563,13 +1569,18 @@ def fetch_source(net, name, verbose=False):
         url = os.path.join(os.path.dirname(src['_file']), url)
     if not os.path.isdir(os.path.join(d, '.git')):
         print('%s: cloning %s' % (name, url))
-        git(['clone', '-q', '--no-checkout', url, d])
+        if os.path.isdir(d) and os.listdir(d):
+            # programs copied here by arpa deploy: a repository around them
+            git(['init', '-q', d])
+            git(['fetch', '-q', '--tags', url, '+refs/heads/*:refs/remotes/origin/*'], cwd=d)
+        else:
+            git(['clone', '-q', '--no-checkout', url, d])
     else:
-        git(['fetch', '-q', url], cwd=d, check=False)
+        git(['fetch', '-q', '--tags', url, '+refs/heads/*:refs/remotes/origin/*'], cwd=d, check=False)
     print('%s: %s, patches' % (name, src['ref']))
     # tracked files only: untracked ones (installed disk packs!) stay
-    git(['reset', '-q', '--hard'], cwd=d)
-    git(['checkout', '-q', '--detach', src['ref']], cwd=d)
+    git(['reset', '-q', '--hard'], cwd=d, check=False)
+    git(['checkout', '-q', '-f', '--detach', src['ref']], cwd=d)
     for p in src.get('am', []):
         git(['-c', 'user.name=arpa', '-c', 'user.email=arpa@localhost', 'am', '-q', '--keep-cr',
              os.path.join(REPO, p)], cwd=d)

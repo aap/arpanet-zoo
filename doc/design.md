@@ -132,11 +132,197 @@ NODE`; `arpa console NODE` is `tmux -S run/tmux.sock attach -t arpa:=ID`
 (a web terminal would attach there), `arpa tty NODE` a telnet to
 `ports.tty`.
 
-## Known limits of this round
+## Machines: one segment over several computers (mode A)
 
-* One machine: `"machine"` per node is reserved (the links are UDP, the
-  generated configs say 127.0.0.1); remote start is not implemented.
+A network can be spread over several computers that one person runs, with
+one control: `arpa` (and `arpa web`) on the **control machine** starts,
+stops, watches and opens consoles on every node, wherever it runs.
+
+    "machines": {
+      "vishnu": {"control": true, "address": "192.168.0.3"},
+      "soma":   {"ssh": "soma.local", "address": "192.168.0.14",
+                 "runtime": "/var/tmp/arpanet-zoo", "repo": "~/arpanet-zoo",
+                 "portoffset": 500}
+    },
+    "imps":  [{"number": 2, "machine": "soma"}],
+    "hosts": [{"name": "SRI-AI", "machine": "soma"}]
+
+* `machines` (merged by name, like `sources`): `control` marks the control
+  machine (exactly one; without a table there is one implicit machine
+  `local`, which is what every single-machine description gets).  `ssh` is
+  the ssh destination (default: the name), `address` the IPv4 address the
+  *other machines* send to.  An IP, not a name: the simulators resolve
+  names themselves (`localhost` became `::1` for the H316, see
+  wip/linux-ncp), the Linux NCP daemon speaks IPv4 only, and the UDP
+  sockets of simh are *connected* (below), so the address must be the one the
+  datagrams really come from.  `runtime` (default: the same path as on the
+  control) and `repo` (default `~/arpanet-zoo`) are where things live
+  there, `portoffset` its own offset (default: the network's).  `python`
+  and `ssh_options` are there for odd machines.
+* `"machine"` on an IMP or a host (default: the control machine) says where
+  it runs.  (Until now hosts used `machine` for the emulated hardware; that
+  is `hardware` now.)
+* **Ports and addresses are derived per end.**  Each end of a modem line or
+  host link is a UDP port on the machine of that end, with that machine's
+  offset (`port = base + 100*k + n + offset(machine)`).  An IMP's config
+  (`run/gen/impN.simh`) attaches each modem line as
+  `LOCALPORT:PEERADDR:PEERPORT`, PEERADDR `127.0.0.1` when the peer is on
+  the same machine, else the peer machine's `address`; a host's link
+  (`ARPA_IMPLINK`, `ARPA_IMPHOST`) the same way.  So links within one
+  machine keep using loopback, and a node can move without anything else
+  changing in the description.
+* **Bind and send.**  simh's UDP (H316 `h316_udp.c`, also used by the KA10
+  and KL10 IMP interfaces) binds the local port on the wildcard address of
+  the peer's family and `connect()`s the socket to the peer: it only
+  accepts datagrams from exactly that address and port.  The peer sends
+  from its own bound port, and the kernel picks as source the address of
+  the interface that leads to us; that must be the `address` we have for
+  it.  Hence one routable IPv4 address per machine.
+* **Firewalls.**  `arpa probe MACHINE` (with the nodes down: it binds their
+  ports) sends datagrams both ways on every port pair that crosses between
+  here and there and says which direction arrives.  When a direction fails
+  it prints the command to open the ports on that machine (firewalld:
+  `sudo firewall-cmd --add-port=LOW-HIGH/udp`); arpa never changes a
+  firewall.  A blocked line is not silent in `arpa status`: the line shows
+  `half` or `down` with the receiving counters of each end.
+
+### The remote agent
+
+Every remote operation is the same `arpa`, run on the other machine over
+ssh as `arpa _agent REQUEST` (`lib/arparemote.py`).  REQUEST is base64 JSON
+in an argument (stdin and the terminal stay free for `arpa console` and
+`arpa telnet`) with the description as the control has it (the contents of
+its files and of the imported segments), the machine's name and the arpa
+command.  The agent writes the files into its checkout and runtime, sets
+`ARPA_MACHINE`, `ARPA_NETWORK`, `ARPA_RUN` and becomes `arpa COMMAND`.  So
+the remote side never works from a stale description, and judges and acts
+on its own nodes with exactly the code of a single machine: its own tmux
+server, pid files, cwd checks, consoles, cage stops.  A machine may add an
+overlay of its own (`RUNTIME/net/machine.json`, written by `arpa deploy`:
+only `sources` and `settings`, i.e. its own paths, never topology).
+
+* `status`: nodes here judged here; for each other machine one call
+  (`arpa _status IDS`) in parallel; a machine that does not answer within the
+  call's timeout makes its nodes `unreachable` (with ssh's message as the
+  evidence); lines between machines are judged from both IMPs' counters as
+  before.
+* `up`/`down`/`install`/`hosts`: per machine in parallel (IMPs of every
+  machine first on up, hosts first on down), the remote output passed on
+  prefixed `[soma]`.
+* `console NODE`: `ssh -t` to the machine's tmux; `tty NODE`: telnet to the
+  machine's address (the terminal port listens on all addresses);
+  `telnet/ftp HOST` run where the Linux NCP host is.
+* `log`: the remote nodes' `*.log` (and an IMP's status file) are mirrored
+  with rsync into `run/machines/M/nodes/ID` on the control, which is what
+  `arpa log` and the web page read.
+* the web page's consoles of remote nodes: `arpa _screen ID HASH WAIT` (a
+  long poll on the remote side: it returns when the screen changes) and
+  `arpa _keys ID HEX DELAY` (all keys queued so far in one call).
+
+ssh is the only trust between machines: `BatchMode=yes` (no passwords, no
+questions), `ConnectTimeout=5`, `ServerAliveInterval`, and one master
+connection per machine (`ControlMaster=auto`, `ControlPersist=600`, socket
+`run/ssh/MACHINE` in the control's runtime: `~/.ssh` is never touched).
+A status call over the master connection costs about 0.1-0.3 s; every call
+has a timeout.  The web server stays on the control machine with its
+token and loopback rules; it reaches other machines only through the agent.
+
+### arpa deploy MACHINE
+
+Copies what a machine needs, never anything else:
+
+1. the checkout (`git ls-files -co --exclude-standard`) to `repo` there;
+2. **binaries** (default): what the cages of the nodes assigned there need,
+   as built here (`deploy_files()` of each cage: the H316 and the IMP
+   program for IMPs; the KA10/KI10 simulators and tenex-zoo without the
+   monitor sources and other systems' disks for TENEX; the linux-ncp
+   programs) into the same paths under its runtime.  The simulators built
+   here are dynamically linked; `arpa machines` lists the remote programs,
+   `ldd` there shows missing libraries.  Or **`--sources`**: each source the
+   cages need, pushed with `git push` over the same ssh connection into a
+   bare repository under `RUNTIME/mirrors/` (objects borrowed from
+   alternates here go along; nothing comes from the internet), the
+   machine's overlay pointing `sources.*.mirror` (and tenex-zoo's
+   submodules) there, then `arpa build` run there by its agent with its
+   own compiler;
+3. the **disks** (`state_files()`: a TENEX's `media/`, `installed-hosts`) of
+   the nodes assigned there, but only when the machine has none yet
+   (`--disks` copies them again).  A node's disks move with it: the copy left
+   behind is stale.  A node that runs here is never copied.
+
+## Foreign segments: somebody else's network (mode B)
+
+Another person's segment is known only as a description: what a host
+table needs and where its end of each joining modem line is.  No admin:
+nothing of it is started, stopped or opened here.
+
+* `arpa export` prints this segment's description for a peer:
+  `{"format": "arpanet-zoo-segment", "segment", "exported", "contact",
+  "imps": [{number, name, site, state}], "hosts": [{name, nicknames, imp,
+  host, type, os, hardware, server, user, new, state}], "lines": [its own
+  lines], "border": [{"imps": [ours, theirs], "address", "port", "mi"}],
+  "udp": {address: [ports it binds]}}`.  Nothing in it says how to run it.
+* The peer saves it and imports it in its description (an overlay):
+  `"foreign": {"vishnu": {"file": "peers/vishnu.json"}}` (paths relative
+  to the file that says it).  Its IMPs and hosts become **foreign nodes**
+  (`config: foreign`, `segment: NAME`).
+* **The joining lines** are ordinary lines of each side's own description
+  between one of its IMPs and an IMP of the other's, e.g. `{"imps": [2, 49]}`.
+  Each side numbers its own end (mi k, port) as always; the other end's
+  address and port come from the other side's export (`border`).  So both
+  sides declare the line, then export, then import the other's export: one
+  round.  Before the peer's export says where its end is, the line is
+  `unjoined` (in `list`, `status`, the map) and its IMP leaves it off.  An
+  IMP that is to be the other side's can be named before the import as a
+  placeholder `{"number": 49, "state": "foreign", "segment": "vishnu"}`, which
+  the import replaces.
+* **Conflicts are detected**, never resolved silently: an IMP number, host
+  name or host address that both segments claim (other than a placeholder)
+  stops `arpa` with both files named; so does a foreign host on one of our
+  IMPs, and a UDP port that a foreign segment binds on an address that is
+  also one of our machines and that we bind too (two segments on one
+  computer must use port offsets that do not overlap).
+* **What is seen of them** (`arpa status`, the page): a foreign IMP is
+  `seen` when one of our IMPs receives on its line to it, `silent` when our
+  IMP runs and hears nothing, `unknown` otherwise (no line of ours to it);
+  a foreign host is judged by its IMP and its own state stays `unknown`
+  (probing whether a host answers is not done: it would mean opening a
+  connection to it).  A joining line is `up` when our end receives.
+* **Admin is refused**: `arpa up|down|console|tty|install|hosts` on a
+  foreign node stop with exit status 2 and "belongs to segment NAME"; the
+  web API answers 403; the page shows a NOT OURS mark instead of the
+  BOOT/HALT/CONSOLE buttons.  TELNET and FTP to foreign hosts work like to
+  ours (they are in every host table).
+
+## Host tables
+
+Every system's table holds every host of the network: ours (on any
+machine, active or planned) and the foreign ones, **sorted by host number**
+so that the same network gives the same table on every machine and in every
+segment (before this round the order of the description).  The table is
+part of a system's disks or binary, so after a change of the hosts (a new
+host, a peer's new export) `arpa status` says "host table changed" and:
+
+* **TENEX**: `arpa hosts NODE` (the system up) loads the new table into the
+  running system without reinstalling: a 7-track DUMPER tape with
+  `<SYSTEM>HOSTS.TXT` (tenex-zoo's `mini-dumper`, `cat36`), attached at
+  `sim>`, loaded with DUMPER as enabled OPERATOR on the console and renamed
+  to a new version of `<SYSTEM>HOST-NAME/DESCRIPTOR-FILE.TXT` (as the install
+  does it); then the system is halted properly and booted, because the
+  monitor reads the table at start-up.  About a minute and a half; the disks
+  keep everything else.  Every entry carries the NEW flag (tenex-zoo's
+  userland/README.md: an entry without it is declared dead at an IMP reset).
+* **TOPS-20, ELF**: `arpa install NODE` (the table is part of the install,
+  75 s, or of the ELF binary, seconds).
+* Unpacked images (`arpa images unpack`) carry the table of the time they
+  were packed: `arpa hosts` afterwards.
+
+## Known limits
+
+* A machine needs one IPv4 address that every other machine can reach and
+  that its datagrams come from; NAT between machines is not handled.
+* The page's TELNET/FTP buttons need the Linux NCP host on the control
+  machine (`arpa telnet` works from anywhere).
+* Whether a foreign host answers is not probed.
 * `arpa telnet/ftp` need the Linux NCP host up; ncp-telnet has no command
   mode (`^]` leaves).
-* A host table on disk changes only with `arpa install NODE`
-  (`status` says when the generated table differs from the installed one).

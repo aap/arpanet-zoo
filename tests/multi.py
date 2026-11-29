@@ -181,7 +181,7 @@ class Multi(nettest.Test):
             sys.path.insert(0, os.path.dirname(__file__))
             import web as webtest
             C = webtest.Client(url)
-            C.page_token()
+            C.token = C.page_token()[1]
             for path in ('/api/node/%s/up' % n.id, '/api/node/%s/down' % n.id):
                 code, d = C.post(path)
                 out.append('POST %s -> %d %s\n' % (path, code, d))

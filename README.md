@@ -4,7 +4,7 @@ A small ARPANET of the 1970s under emulation, described in one file and run
 with one command.  Three IMPs (the original IMP program on simulated
 Honeywell 316s) joined by modem lines carry five hosts of four kinds:
 
-| Host | Address | System | Machine |
+| Host | Address | System | Hardware |
 |---|---|---|---|
 | BBN-TENEX (BBN-SYSTEM-C, BBNC) | IMP 49 host 3 = 241 = 361 octal | BBN TENEX 1.34.0 (1975) | KA10 with BBN pager, SA-10 and 3330s |
 | SRI-AI | IMP 2 host 1 = 66 = 102 octal | SRI-AIC TENEX 1.33.23 (1975) | KA10, RP10 and RP02s |
@@ -237,6 +237,73 @@ do-files must answer.  The host table on their disks is the 1972 one; to
 have them know the others, install `$ARPA_HOSTS_TENEX` the way their
 install does.)  `arpa test dummy-cage` checks the mechanism with a dummy
 host from `tests/dummy-overlay.json`.
+
+## Several machines, other people's segments
+
+doc/design.md (Machines, Foreign segments) has the design; here is what to
+type.
+
+**One segment over several machines, one control (mode A).**  Describe the
+machines and say where nodes run, in an overlay (machine-specific, so a
+`*.local.json` or a file of your own):
+
+    {
+      "machines": {
+        "vishnu": {"control": true, "address": "192.168.0.3"},
+        "soma":   {"ssh": "soma.local", "address": "192.168.0.14", "portoffset": 500}
+      },
+      "imps":  [{"number": 2, "machine": "soma"}],
+      "hosts": [{"name": "SRI-AI", "machine": "soma"}]
+    }
+
+`address` is the IPv4 address the other machines reach it by (and that its
+datagrams come from); ssh to the other machine must work without a
+password.  Then, on the control machine:
+
+    arpa machines                 # reachable? deployed? which programs are there
+    arpa deploy soma              # this checkout, the simulators built here, SRI-AI's disks
+    arpa deploy soma --sources    # or: the sources, built there with its own compiler
+    arpa probe soma               # (nodes down) UDP both ways on the ports that cross
+    arpa up all                   # IMPs everywhere first, then the hosts
+    arpa status                   # one table, WHERE says the machine
+    arpa console sri-ai           # ssh -t to soma's tmux
+    arpa web                      # the page shows and runs both machines' nodes
+    arpa down all
+
+**Moving a node to another machine**: halt it (`arpa down NODE`), give it
+`"machine": "M"` in your overlay, `arpa deploy M` (copies its disks there
+when M has none: the copy left behind is stale from then on; `--disks`
+copies them again), `arpa up NODE`.  Nothing else changes: the ports and
+addresses of every link are derived from where each end runs.
+
+**Joining somebody else's segment (mode B).**  Each person runs their own
+arpanet-zoo with their own control.  You agree on the joining modem
+lines (which IMP of yours to which of theirs) and both declare them in
+your own descriptions; the other side's IMPs and hosts are known only from
+their export:
+
+    # on your side: name their IMP (a placeholder), the line, and the import
+    {
+      "imps":  [{"number": 2, "state": "foreign", "segment": "oscar"}],
+      "lines": [{"imps": [49, 2]}],
+      "foreign": {"oscar": {"file": "peers/oscar.json"}}
+    }
+
+    arpa export > mynet.json      # send this to the peer; they send theirs
+    cp theirs.json peers/oscar.json
+    arpa list                     # their nodes as [oscar]; the line joined, or "unjoined"
+    arpa hosts                    # TENEX: the new table into the running systems
+                                  # (TOPS-20, ELF: arpa install NODE)
+    arpa up all; arpa status      # their IMP "seen" when our line from it receives
+    arpa telnet THEIR-HOST        # by name, like ours
+
+Their nodes cannot be booted, halted or opened from here (`arpa up THEIR-HOST`
+says it belongs to segment oscar); the page shows them with a NOT OURS
+mark.  Clashes (an IMP number or host address both claim, UDP ports on one
+computer) stop `arpa` with both files named.  When they export again (a new
+host), copy the file again and `arpa hosts`.
+
+`arpa test --multi` repeats the checks of both modes (tests/multi.py).
 
 ## What each cage needs
 

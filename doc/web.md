@@ -196,6 +196,38 @@ page, key presses, the console's errors.  The pictures in
 | ![](screenshots/9-after-down-all.png) | after DOWN ALL: the job's output |
 | ![](screenshots/10-overlay-ring-branch.png) | a test overlay (not committed): IMP 5 made active closes a ring 49-2-5 (the line 5-2 in a lane below), a new IMP 7 on a branch from IMP 4 with a host whose cage path is wrong (UNKNOWN, with the reason) |
 
+## Several machines and foreign segments
+
+The web server runs on the control machine only (doc/design.md, Machines);
+everything about the other machines goes through their agent over ssh:
+
+* the status poller judges remote nodes with one `arpa _status` call per
+  machine per round; a machine that does not answer makes its nodes
+  UNREACHABLE (red) and the header says "machine M unreachable";
+* `/api/topology` has `machines`, `here`, `control`, `segments`, and per node
+  `machine`, `segment` and `admin` (false for foreign nodes); `/api/state`
+  has `machines` (`reachable`, `error`, `took`);
+* the map: every node says where it runs (`on soma`), lines between
+  machines say `(LAN)`; foreign IMPs and hosts are drawn dashed in violet
+  with their segment, the lines to them say `(to SEGMENT)`, a line whose far
+  end is not declared yet `NOT JOINED`;
+* a remote node's console is an ordinary terminal tab: the screen comes from
+  `arpa _screen` (a long poll on the remote side), keys go in one
+  `arpa _keys` call per burst, the simulator prompt button works the same;
+* BOOT/HALT/UP ALL/DOWN ALL are jobs of `arpa up/down`, which go to the
+  other machines themselves;
+* the remote nodes' logs (and an IMP's status file, for the IMP panel) are
+  mirrored every 3 s into `run/machines/M/nodes/ID` (rsync over the ssh
+  master connection) and appear in the operator log like the local ones;
+* foreign nodes: NOT OURS instead of BOOT/HALT/CONSOLE/TERMINAL LINE;
+  TELNET and FTP (from the Linux host) work.  The API refuses
+  `/api/node/F/up|down` and consoles and terminal lines of foreign nodes
+  with 403.
+* The TELNET/FTP buttons need the Linux NCP host on the control machine.
+
+`arpa web --stop` ends the server of `run/web.pid` (it writes `PID PORT CWD`
+there when it starts).
+
 ## Limits
 
 * The terminal shows the pane's current screen (40 rows of 132 columns),

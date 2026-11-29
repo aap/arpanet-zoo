@@ -1238,12 +1238,24 @@ def serve(port, bind='127.0.0.1', quiet=False):
     def term(*a):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, term)
+    # run/web.pid: 'PID PORT CWD', for arpa web --stop
+    pidf = os.path.join(app.net.run, 'web.pid')
+    try:
+        with open(pidf, 'w') as f:
+            f.write('%d %d %s\n' % (os.getpid(), port, os.getcwd()))
+    except OSError:
+        pidf = None
     try:
         httpd.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
         pass
     finally:
         httpd.server_close()
+        try:
+            if pidf and open(pidf).read().split()[0] == str(os.getpid()):
+                os.unlink(pidf)
+        except (OSError, IndexError):
+            pass
         running = [j for j in app.jobs.jobs.values() if j.state == 'running']
         for j in running:
             print('arpa web: job %s (%s) goes on without the web server (pid %d)' % (

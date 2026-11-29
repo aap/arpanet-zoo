@@ -44,6 +44,13 @@ class Cage(CageBase):
                  GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='protocol.file.allow', GIT_CONFIG_VALUE_0='always')
         # local mirrors of tenex-zoo's submodules (settings.tenex.submodule-mirrors)
         mirrors = self.net.setting('tenex', 'submodule-mirrors') or {}
+        # copies of submodules that arpa deploy put here (no .git): the
+        # checkout takes their place
+        import shutil
+        for sub in ('tenex', 'imsss', 'build-tenex', 'tools'):
+            p = os.path.join(z, 'ext', sub)
+            if os.path.isdir(p) and not os.path.exists(os.path.join(p, '.git')):
+                shutil.rmtree(p)
         for sub, url in mirrors.items():
             subprocess.run(['git', 'submodule', 'init', 'ext/' + sub], cwd=z, capture_output=True)
             subprocess.run(['git', 'config', 'submodule.ext/%s.url' % sub, url], cwd=z)
@@ -178,7 +185,8 @@ class Cage(CageBase):
             con.quiet(1.5, 6)
             m = con.mark()
             con.send('LOGIN OPERATOR OPERATOR 1\r')
-            r = con.wait(r'JOB \d+ ON TTY|\?|ALREADY|NOT|INCORRECT', 20, since=m)
+            # (a login can take half a minute: SRI-AI after its net had been cut)
+            r = con.wait(r'JOB \d+ ON TTY|\?|ALREADY|NOT|INCORRECT', 60, since=m)
             if not r or 'JOB' not in r.group(0):
                 # logged in already (as somebody): log out, then in again
                 con.quiet(1.5, 6)
@@ -192,7 +200,7 @@ class Cage(CageBase):
                     con.quiet(2, 6)
                 m = con.mark()
                 con.send('LOGIN OPERATOR OPERATOR 1\r')
-                if not con.wait(r'JOB \d+ ON TTY', 20, since=m):
+                if not con.wait(r'JOB \d+ ON TTY', 60, since=m):
                     return False, 'could not log in as OPERATOR'
             con.quiet(1.5, 8)
             m = con.mark()

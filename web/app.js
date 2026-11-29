@@ -451,14 +451,16 @@ function drawGraph() {
     p.push(`<rect x="${cx - 16}" y="${cy - 16}" width="32" height="32" fill="transparent"/>`);
     if (sel) p.push(`<rect class="imp-sel" x="${cx - 13}" y="${cy - 13}" width="26" height="26"/>`);
     p.push(`<rect class="imp-sq s-${v.cls === 'warn' ? 'up' : v.cls}${imp.segment ? ' foreign' : ''}" x="${cx - 9}" y="${cy - 9}" width="18" height="18"/>`);
-    const label = `IMP ${imp.number}${imp.site ? ' (' + imp.site + ')' : ''}${whereOf(imp) ? ' · ' + whereOf(imp) : ''}`;
-    if (labelRight && cx + 14 + label.length * CW[13] > svgW - 4) {
+    const label = `IMP ${imp.number}${imp.site ? ' (' + imp.site + ')' : ''}`;
+    // where it runs goes with the state word, under the name
+    const vword = v.word + (whereOf(imp) && labelRight ? ' · ' + whereOf(imp) : '');
+    if (labelRight && cx + 14 + Math.max(label.length * CW[13], vword.length * CW[11]) > svgW - 4) {
       // the last IMP on the right: its label to the left of it
       p.push(`<text class="name${sel ? ' sel' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx - 14}" y="${cy + 26}" font-size="13" text-anchor="end">${esc(label)}</text>`);
-      p.push(`<text class="stw f-${v.cls}" x="${cx - 14}" y="${cy + 42}" text-anchor="end">${esc(v.word)}</text>`);
+      p.push(`<text class="stw f-${v.cls}" x="${cx - 14}" y="${cy + 42}" text-anchor="end">${esc(vword)}</text>`);
     } else if (labelRight) {
       p.push(`<text class="name${sel ? ' sel' : ''}${!onMap(imp) ? ' dim' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx + 14}" y="${cy + 26}" font-size="13">${esc(label)}</text>`);
-      p.push(`<text class="stw f-${v.cls}" x="${cx + 14}" y="${cy + 42}">${esc(v.word)}</text>`);
+      p.push(`<text class="stw f-${v.cls}" x="${cx + 14}" y="${cy + 42}">${esc(vword)}</text>`);
     } else {
       p.push(`<text class="det${sel ? ' f-accent' : ''}" x="${cx}" y="${cy + 26}" text-anchor="middle">${esc(label)}</text>`);
       p.push(`<text class="stw f-${v.cls}" x="${cx}" y="${cy + 40}" text-anchor="middle">${esc(v.word)}</text>`);

@@ -19,7 +19,7 @@
   arpa test [CHECK...]             the network test, PASS/FAIL lines
   arpa test --web [--url URL] [--node NODE]   the web interface's API test (tests/web.py)
   arpa test --multi [--url URL] [CHECK...]    several machines, foreign segments (tests/multi.py)
-  arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md)
+  arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md); --stop ends it
 
 Several machines (doc/design.md, Machines; "machines" in the description):
   arpa machines                    the machines, whether ssh reaches them, what is deployed there
@@ -546,6 +546,29 @@ def c_test(net, args):
     sys.exit(nettest.main(net, args))
 
 
+def web_stop(net):
+    """SIGTERM to the web server of run/web.pid, if that pid is an arpa web
+    of this checkout."""
+    pf = os.path.join(net.run, 'web.pid')
+    try:
+        pid, port, cwd = open(pf).read().split(None, 2)
+        pid = int(pid)
+        cmd = open('/proc/%d/cmdline' % pid, 'rb').read().split(b'\0')
+    except (OSError, ValueError):
+        print('no arpa web running (%s)' % pf)
+        return
+    if b'web' not in cmd or not any(c.endswith(b'arpa') for c in cmd) or \
+            os.path.realpath(os.readlink('/proc/%d/cwd' % pid)) != os.path.realpath(cwd.strip()):
+        print('pid %d is not the arpa web of %s: left alone' % (pid, pf))
+        return
+    os.kill(pid, 15)
+    for _ in range(50):
+        if not os.path.exists('/proc/%d' % pid):
+            break
+        time.sleep(0.1)
+    print('arpa web on port %s (pid %d) stopped' % (port, pid))
+
+
 def c_web(net, args):
     port, bind = net.port('web', 0, 0), '127.0.0.1'
     it = iter(args)
@@ -554,8 +577,10 @@ def c_web(net, args):
             port = int(next(it))
         elif a == '--bind':
             bind = next(it)
+        elif a == '--stop':
+            return web_stop(net)
         else:
-            Z.die('usage: arpa web [--port N] [--bind ADDR]')
+            Z.die('usage: arpa web [--port N] [--bind ADDR] | arpa web --stop')
     import arpaweb
     arpaweb.serve(port, bind)
 
@@ -827,8 +852,14 @@ def c_probe(net, args):
             bad += 1
         print('  %-22s %s:%d -> %s:%d  %s' % (what, net.here, a, m, b, w1))
         print('  %-22s %s:%d -> %s:%d  %s' % ('', m, b, net.here, a, w2))
-    if 'clock' in th:
-        print('clock: %s is %+.2f s from here' % (m, th['clock'] - res['here'].get('clock', th['clock'])))
+    t0 = time.time()
+    x = r.shell('date +%s.%N', timeout=10)
+    t1 = time.time()
+    try:
+        print('clock: %s is %+.2f s from here (an IMP status file older than 20 s counts as stale)' % (
+            m, float(x.stdout) - (t0 + t1) / 2))
+    except ValueError:
+        pass
     if bad:
         print('\nSome directions failed.  If datagrams to %s do not arrive, its firewall may block them: on %s,\n'
               '  sudo firewall-cmd --add-port=%d-%d/udp      (and with --permanent to keep it)\n'
@@ -907,6 +938,7 @@ def main():
         return R.agent(a[1])
     if a[0] not in CMDS:
         Z.die('no command %r (arpa help)' % a[0])
+    R.action_mode()
     CMDS[a[0]](Z.Net(), a[1:])
 
 

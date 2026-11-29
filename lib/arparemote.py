@@ -56,7 +56,8 @@ class Remote:
     def control_path(self):
         d = os.path.join(self.net.run, 'ssh')
         os.makedirs(d, mode=0o700, exist_ok=True)
-        return os.path.join(d, self.m.name)
+        # per destination (%C: a hash of it): a changed ssh target gets its own master
+        return os.path.join(d, '%C')
 
     def ssh_opts(self):
         o = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=%d' % CONNECT_TIMEOUT,
@@ -221,6 +222,38 @@ def unreachable(n, machine, why):
 # ---------------------------------------------------------------------------
 # The agent: the remote end of Remote.run.
 
+class Tolerant:
+    """stdout of an action run by the agent: also into run/agent.log, and a
+    closed connection does not stop the action (SIGHUP is ignored too)."""
+
+    def __init__(self, out, log):
+        self.out, self.log, self.broken = out, open(log, 'a', buffering=1), False
+
+    def write(self, s):
+        self.log.write(s)
+        if not self.broken:
+            try:
+                self.out.write(s)
+                self.out.flush()
+            except (BrokenPipeError, OSError):
+                self.broken = True
+        return len(s)
+
+    def flush(self):
+        pass
+
+
+def action_mode():
+    log = os.environ.get('ARPA_AGENT_ACTION')
+    if not log:
+        return
+    import signal
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+    sys.stdout = Tolerant(sys.stdout, log)
+    sys.stderr = sys.stdout
+    sys.stdout.log.write('---- %s arpa %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), ' '.join(sys.argv[1:])))
+
 def agent(arg):
     try:
         r = json.loads(base64.b64decode(arg))
@@ -260,6 +293,9 @@ def agent(arg):
         paths.append(own)
     env = dict(os.environ, ARPA_MACHINE=r['machine'], ARPA_NETWORK=':'.join(paths), ARPA_RUN=run)
     env.pop('ARPA_PORTOFFSET', None)
+    if r['argv'] and r['argv'][0] in ('up', 'down', 'install', 'hosts', 'build', 'images'):
+        # an action goes on to its end when the ssh connection breaks
+        env['ARPA_AGENT_ACTION'] = os.path.join(run, 'agent.log')
     if r.get('portoffset') is not None:
         env['ARPA_PORTOFFSET'] = str(r['portoffset'])
     os.execve(sys.executable, [sys.executable, Z.ARPA] + r['argv'], env)

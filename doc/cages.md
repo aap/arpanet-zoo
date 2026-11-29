@@ -38,14 +38,16 @@ by `arpa gen`):
 | `ARPA_IMP`, `ARPA_HOSTINDEX` | the address: IMP number and host interface (0-3) |
 | `ARPA_HOST`, `ARPA_HOSTOCT` | the host number, decimal and octal (`ARPA_HOST = 64*index + IMP`) |
 | `ARPA_IMPPORT`, `ARPA_HOSTPORT` | UDP ports of the link to the IMP: the IMP's end and the host's |
-| `ARPA_IMPLINK` | the same as simh wants it: `HOSTPORT:127.0.0.1:IMPPORT` (`attach -u imp $ARPA_IMPLINK` on the KA10) |
+| `ARPA_IMPHOST` | the IPv4 address of the IMP's machine as seen from the host's (`127.0.0.1` on one machine) |
+| `ARPA_IMPLINK` | the same as simh wants it: `HOSTPORT:IMPHOST:IMPPORT` (`attach -u imp $ARPA_IMPLINK` on the KA10) |
 | `ARPA_SYSTEM` | the host entry's `"system"` (which system of the cage), or empty |
 | `ARPA_TTYPORT` | a TCP port for the host's terminal lines (DC10 etc.), if it has any |
 | `ARPA_CONSOLEPORT` | a TCP port reserved for the simulator's console, if wanted |
 | `ARPA_HOSTS_TENEX` | the host table in TENEX's format (`HOST-NAME/DESCRIPTOR-FILE.TXT`, CRLF) |
 | `ARPA_HOSTS_TOPS20` | the same for TOPS-20 (`HSTNAM.TXT`, LF, type `TOPS20`) |
 | `ARPA_HOSTS_ELF` | ELF-I's tables as MACRO-11 source (`elftbl.m11`'s `$DFH`/`$DFDIR` lists) |
-| `ARPA_PORTOFFSET` | the network's port offset |
+| `ARPA_PORTOFFSET` | the port offset of the node's machine |
+| `ARPA_MACHINE` | the machine the node runs on (`"machines"`; `local` without a table) |
 | `ARPA` | (shell cages) the arpa program, for `$ARPA _send` / `$ARPA _expect` |
 
 The host tables list every active and planned host of the network (not the
@@ -96,6 +98,20 @@ defaults are in `lib/arpazoo.py` (`CageBase`).
 | `oplogs(node)` | `[(label, path)]`: files the system writes its operator's log to; arpa follows them into `run/nodes/ID/LABEL.log` with times (`arpa log`) |
 | `tty(node)` | the TCP port of a terminal line, or None |
 | `images(op, dir)` | `'pack'`/`'unpack'` ready-to-run disks into/from `dir`; a message, or None if it has none |
+| `deploy_files()`, `deploy_exclude` | for `arpa deploy MACHINE` (binaries): paths under the runtime directory that a node of this cage needs on another machine as built here, and rsync exclude patterns (anchored at the runtime directory) |
+| `state_files(node)` | the node's own state (its disks, `installed-hosts` in `node.home`): copied by `arpa deploy` when the machine has none yet; moves with the node |
+| `submodule_sources()` | `{name: checkout}` of further git trees the cage's `build()` fetches itself; `arpa deploy --sources` pushes them to the machine and writes `settings.CAGE.submodule-mirrors` there |
+| `update_hosts(node, con)` | with the system up: load the generated host table into it without reinstalling; `(ok, message)`; `arpa hosts` then halts and boots it (TENEX: a DUMPER tape, doc/design.md) |
+
+On another machine (doc/design.md, Machines) a cage runs unchanged: the
+agent there is the same arpa with `ARPA_MACHINE` set, so `node.dir`,
+`net.run` and the environment are that machine's.  `ARPA_IMPHOST` is the
+address the host sends to its IMP from its own machine (`127.0.0.1` when
+both are on one machine), and `ARPA_IMPLINK` already has it: a cage that
+passes `ARPA_IMPLINK` on (or uses `ARPA_IMPHOST`, never a literal
+`127.0.0.1`) works across machines.  `node.home` is the node's directory on
+the machine that runs it, `node.dir` the same there, and on the control a
+mirror of its logs.
 
 What arpa does around the cage: it writes the node's pid (the window's
 process) to `run/nodes/ID/pid` and judges "alive" by `/proc/PID` with the
