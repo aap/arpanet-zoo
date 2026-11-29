@@ -131,7 +131,8 @@ def c_list(net, args):
         if n.foreign:
             return '[' + n.foreign + ']'
         return n.machine if multi else ''
-    print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % ('NODE', 'ADDRESS', 'CONFIG', 'CAGE', 'PORTS', 'WHERE', 'WHAT'))
+    print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % ('NODE', 'ADDRESS', 'CONFIG', 'CAGE', 'PORTS',
+                                              'WHERE' if multi or net.segments else '', 'WHAT'))
     for i in net.imps:
         print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % (i.name, i.number, i.cfgstate + ('*' if i.local and not i.foreign else ''),
               'imp' if not i.foreign else '-',
@@ -163,7 +164,7 @@ def c_list(net, args):
             st = 'unjoined (their export has no end for it)'
         print('line %s <-> %s   UDP %s/%s   %s%s' % (end(a, ln['ka']), end(b, ln['kb']), port(a, ln['ka']),
               port(b, ln['kb']), st, '*' if ln['local'] else ''))
-    if any(n.local for n in net.imps + net.hosts):
+    if any(n.local and not n.foreign for n in net.imps + net.hosts):
         print('\n* from a local overlay (%s)' % ', '.join(os.path.basename(f) for f in net.files[1:]))
 
 
@@ -388,8 +389,14 @@ def c_hosts(net, args):
     bad = 0
     for n in here:
         c = net.cage(n)
+        if not c.tables:
+            continue
         if not hasattr(c, 'update_hosts'):
-            print('%-10s its table is part of its install: arpa install %s' % (n.id, n.id))
+            ev = c.status(n, Z.Console(net, n)).get('evidence', []) if Z.Proc(n).alive() else []
+            if any('host table changed' in e for e in ev):
+                print('%-10s its table is part of its install: arpa install %s' % (n.id, n.id))
+            elif Z.Proc(n).alive():
+                print('%-10s host table up to date' % n.id)
             continue
         if not Z.Proc(n).alive():
             print('%-10s not running: arpa up %s first (the table goes into the running system)' % (n.id, n.id))
@@ -737,7 +744,7 @@ def c_deploy(net, args):
                 continue
             rel = [os.path.relpath(pth, net.run) for pth in paths]
             print('%s: cage %s: %s' % (m, c.spec, ', '.join(rel)), flush=True)
-            args2 = ['-aS', '-R', '--stats'] + dry + ['--exclude=' + e for e in excl] + \
+            args2 = ['-aS', '-R', '--stats', '--exclude=.arpa-recipe'] + dry + ['--exclude=' + e for e in excl] + \
                 [os.path.join(net.run, '.', x) for x in rel] + [r.dest(r.runtime + '/')]
             q = r.rsync(args2, quiet=True)
             if q.returncode:

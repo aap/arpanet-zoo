@@ -319,6 +319,18 @@ host, a peer's new export) `arpa status` says "host table changed" and:
 
 ## Known limits
 
+* **A machine that runs nodes must not suspend.**  When soma's desktop
+  (KDE powerdevil) suspended it for 1.5 minutes during the test, the H316
+  carried on afterwards, but the KA10 simulator's timer calibration did not
+  recover (`show clocks`: 24.7e9 cycles/s, idle sleeps of 6 s): SRI-AI
+  answered its console one character every few seconds and could only be
+  halted by hand.  Turn off automatic suspend on such machines (KDE:
+  System Settings, Power Management, or `AutoSuspendAction=0` in
+  `~/.config/powerdevilrc`); `systemd-inhibit` needs interactive
+  authorisation over ssh, so arpa cannot hold the machine awake itself.
+  While a machine is away its nodes are `unreachable` and the lines to it
+  `unreachable`; actions that were running there go on (the agent ignores
+  the hang-up) and are logged in `RUNTIME/agent.log` there.
 * A machine needs one IPv4 address that every other machine can reach and
   that its datagrams come from; NAT between machines is not handled.
 * The page's TELNET/FTP buttons need the Linux NCP host on the control

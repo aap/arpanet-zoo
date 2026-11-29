@@ -225,6 +225,12 @@ everything about the other machines goes through their agent over ssh:
   with 403.
 * The TELNET/FTP buttons need the Linux NCP host on the control machine.
 
+| | |
+|---|---|
+| ![](screenshots/11-two-machines.png) | one segment over two machines (mode A): SRI-AI and IMP 2 run on soma, the rest on vishnu; SRI-AI's console (on soma) with LOGIN and SYSTAT typed through the page |
+| ![](screenshots/12-soma-unreachable.png) | the same with soma's ssh made to fail: its nodes and the lines to it UNREACHABLE, the header says so |
+| ![](screenshots/13-foreign-segment.png) | vishnu's own segment with soma's as a foreign one (mode B): SRI-AI and IMP 2 SEEN, NOT OURS |
+
 `arpa web --stop` ends the server of `run/web.pid` (it writes `PID PORT CWD`
 there when it starts).
 

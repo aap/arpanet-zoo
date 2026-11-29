@@ -1388,13 +1388,18 @@ def foreign_status(net, n, lines):
         if e['state'] == 'up':
             r['state'] = 'seen'
             r['evidence'].append('IMP %d receives on its line from IMP %d' % (ours, imp))
-        elif e['state'] == 'down' and r['state'] != 'seen':
+        elif e['state'] == 'down' and e['evidence'] and r['state'] != 'seen':
+            # (our IMP runs: its counter is the evidence)
             r['state'] = 'silent'
             r['evidence'].append('IMP %d hears nothing on its line from IMP %d' % (ours, imp))
         elif r['state'] == 'unknown':
             r['evidence'].append('line %d-%d %s' % (ln['a'], ln['b'], e['state']))
     if r['state'] == 'unknown' and len(r['evidence']) == 1:
         r['evidence'].append('no line of ours to IMP %d' % imp)
+    if n.get('their_state', 'active') != 'active':
+        # planned in their description: nothing of it to be seen
+        r['state'] = 'unknown'
+        r['evidence'].insert(1, '%s in their description' % n.get('their_state'))
     if n.kind == 'host':
         r['evidence'].append('the host itself is not probed')
     return r
@@ -1561,7 +1566,7 @@ def fetch_source(net, name, verbose=False):
     d = os.path.join(net.ext, name)
     rid = recipe_id(src)
     stamp = os.path.join(d, '.arpa-recipe')
-    if os.path.exists(stamp) and open(stamp).read().strip() == rid:
+    if os.path.exists(stamp) and open(stamp).read().strip() == rid and os.path.isdir(os.path.join(d, '.git')):
         return d
     os.makedirs(net.ext, exist_ok=True)
     url = src.get('mirror') or src['git']

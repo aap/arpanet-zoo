@@ -123,7 +123,7 @@ function view(id) {
   if (!s && !(t && t.config !== 'active')) cls = 'unknown';
   if (t && t.config === 'foreign') {
     // only what our IMPs see of it
-    cls = state === 'seen' ? 'seen' : state === 'silent' ? 'down' : 'foreign';
+    cls = state === 'seen' ? 'seen' : state === 'silent' ? 'silent' : 'foreign';
     word = s ? (state === 'unknown' ? 'FOREIGN' : WORDS[state] || state.toUpperCase()) : 'FOREIGN';
   }
   return { state, cls, word, s, t, busy: b };
@@ -558,7 +558,7 @@ function drawHeader() {
   const parts = [];
   [['up', 'up'], ['warn', 'net off'], ['starting', 'booting'], ['stopping', 'halting'], ['halted', 'halted'],
     ['down', 'down'], ['unreachable', 'unreachable'], ['unknown', 'unknown'], ['planned', 'planned'],
-    ['offline', 'offline'], ['seen', 'foreign seen'], ['foreign', 'foreign']].forEach(([k, w]) => {
+    ['offline', 'offline'], ['seen', 'foreign seen'], ['silent', 'foreign silent'], ['foreign', 'foreign']].forEach(([k, w]) => {
     if (c[k]) parts.push(`<b class="st-${k}">${c[k]} ${w}</b>`);
   });
   const ms = S.st.machines || {};
@@ -569,7 +569,7 @@ function drawHeader() {
   const busy = S.st.busy || {};
   const anyBusy = Object.keys(busy).length > 0;
   const act = all.filter((n) => n.config === 'active');
-  $('btn-upall').disabled = anyBusy || act.every((n) => n.pid);
+  $('btn-upall').disabled = anyBusy || act.every((n) => n.pid || n.state === 'unreachable');
   $('btn-downall').disabled = anyBusy || !act.some((n) => n.pid);
   $('btn-test').disabled = anyBusy || !act.some((n) => n.pid);
 }
@@ -677,10 +677,12 @@ function drawSelected() {
 
   const lx = S.topo.linux ? statusOf(S.topo.linux) : null;
   const lxUp = !!(lx && lx.state === 'up');
-  const canBoot = t.config === 'active' && !running && !busy && !(s && s.installed === false) && v.state !== 'unknown';
+  const canBoot = t.config === 'active' && !running && !busy && !(s && s.installed === false) && v.state !== 'unknown'
+    && v.state !== 'unreachable';
   const bootWhy = t.config !== 'active' ? `${t.config}: make it active in an overlay`
     : running ? 'running' : busy ? 'busy' : s && s.installed === false ? `not installed: arpa install ${t.id}`
-      : v.state === 'unknown' ? 'its cage could not be judged (see the evidence)' : 'arpa up ' + t.id;
+      : v.state === 'unknown' ? 'its cage could not be judged (see the evidence)'
+        : v.state === 'unreachable' ? `machine ${t.machine} does not answer` : 'arpa up ' + t.id;
   const btns = [];
   if (foreign) {
     const why = `${t.name} belongs to segment ${t.segment}: no admin here`;
@@ -783,7 +785,7 @@ function drawAll() {
 function panelImp() {
   const t = topoNode(S.sel);
   if (!t) return null;
-  if (!t.address) return t.config === 'active' || t.config === 'planned' ? t.number : null;
+  if (!t.address) return t.config === 'active' || t.config === 'planned' || t.config === 'foreign' ? t.number : null;
   const imp = S.topo.imps.find((i) => i.number === t.address.imp);
   return imp ? imp.number : null;
 }
@@ -800,6 +802,12 @@ function drawImp() {
   const d = S.imp && S.imp.imp === n ? S.imp : null;
   const imp = S.topo.imps.find((i) => i.number === n);
   $('imp-title').textContent = `IMP panel · IMP ${n}${imp && imp.site ? ' (' + imp.site + ')' : ''}`;
+  if (imp && imp.segment) {
+    $('imp-ready').innerHTML = '<span class="state st-foreign">FOREIGN</span>';
+    body.innerHTML = `<p class="muted">IMP ${n} belongs to segment ${esc(imp.segment)}: its interfaces cannot be seen from here. `
+      + 'What our IMPs see of it is in its status (select it in the map).</p>';
+    return;
+  }
   if (!d) { body.innerHTML = '<p class="muted">reading…</p>'; return; }
   let rw;
   if (d.config !== 'active') rw = `<span class="state st-planned">${d.config.toUpperCase()}</span>`;
