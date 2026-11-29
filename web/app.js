@@ -1242,6 +1242,7 @@ function setupLog() {
 function cmdResult(msg, ok) {
   const r = $('cmd-result');
   r.textContent = msg;
+  r.title = msg;
   r.className = 'cmd-result ' + (ok === true ? 'ok' : ok === false ? 'err' : '');
 }
 

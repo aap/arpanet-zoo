@@ -1130,6 +1130,10 @@ def serve(port, bind='127.0.0.1', quiet=False):
         print('arpa web: WARNING: listening on %s: anybody who can reach port %d can see the consoles '
               'and, with the page\'s token, type on them and halt the machines.  There is no password.'
               % (bind, port), file=sys.stderr, flush=True)
+    import signal
+    def term(*a):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, term)
     try:
         httpd.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
