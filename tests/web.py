@@ -494,7 +494,8 @@ def t_ftp(R, net, C):
     nosrv = [h for h in topo['hosts'] if not h.get('ftp') and h['config'] == 'active']
     bad = [C.post('/api/ftp', {'node': (tenex or servers[0] if servers else {'id': 'x'})['id'], 'op': 'frob',
                                'user': 'A', 'password': 'B'})[0],
-           C.post('/api/ftp', {'node': (tenex or {'id': 'x'})['id'], 'op': 'list', 'user': 'A B', 'password': 'C'})[0]]
+           C.post('/api/ftp', {'node': (tenex or (servers[0] if servers else {'id': 'x'}))['id'], 'op': 'list',
+                               'user': 'A B', 'password': 'C'})[0]]
     if nosrv:
         bad.append(C.post('/api/ftp', {'node': nosrv[0]['id'], 'op': 'list', 'user': 'A', 'password': 'B'})[0])
     if any(b != 400 for b in bad):
