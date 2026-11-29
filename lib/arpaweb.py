@@ -75,6 +75,24 @@ def lookup(net, name):
     raise NoSuchNode(name)
 
 
+def cage_of(net, n):
+    """The node's cage, or None when there is none or it cannot be loaded
+    (Z.die on a wrong path from an overlay: said once, then remembered)."""
+    bad = net.__dict__.setdefault('_web_bad', {})
+    if n.id in bad:
+        return None
+    import contextlib
+    import io
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            return net.cage(n)
+    except SystemExit:
+        bad[n.id] = err.getvalue().strip().replace('arpa: ', '') or '%s: no cage' % n.id
+        print('arpa web: %s' % bad[n.id], file=sys.stderr)
+        return None
+
+
 # ---------------------------------------------------------------------------
 # The network description, reloaded when one of its files changes.
 
@@ -140,7 +158,7 @@ class Poller(threading.Thread):
             t0 = time.time()
             try:
                 net = self.holder.get()
-                st = Z.network_status(net)
+                st = self.judge(net)
                 self.error = None
             except BaseException as e:         # also SystemExit from Z.die
                 st, self.error = None, 'status failed: %r' % e
@@ -152,6 +170,28 @@ class Poller(threading.Thread):
                 if not self.poked:
                     self.cond.wait(self.interval)
                 self.poked = False
+
+    def judge(self, net):
+        """network_status, but a node whose cage cannot be loaded (a wrong
+        path in an overlay: Z.die) is judged 'unknown' instead of vanishing
+        from the status, and its complaint is printed once, not every round."""
+        for n in net.imps + net.hosts:
+            if n.active:
+                cage_of(net, n)
+        self._bad = net.__dict__.get('_web_bad', {})
+        good = [n for n in net.imps + net.hosts if n.id not in self._bad]
+        st = Z.network_status(net, good)
+        if self._bad:
+            def fake(n):
+                r = {'id': n.id, 'name': n.name, 'kind': n.kind, 'config': n.cfgstate, 'state': 'unknown',
+                     'net': None, 'pid': Z.Proc(n).alive(), 'evidence': [self._bad[n.id]], 'since': None}
+                if n.kind == 'host':
+                    r['address'] = {'imp': n.imp, 'host': n.index, 'number': n.number, 'octal': n.octal}
+                return r
+            for k, nodes in (('imps', net.imps), ('hosts', net.hosts)):
+                have = {x['id']: x for x in st[k]}
+                st[k] = [have[n.id] if n.id in have else fake(n) for n in nodes if n.id in have or n.id in self._bad]
+        return st
 
     def wait_newer(self, seq, timeout):
         end = time.time() + timeout
@@ -308,7 +348,7 @@ class Terminals:
         with self.lock:
             t = self.consoles.get(tid)
             if t is None:
-                c = self.holder.get().cage(node)
+                c = cage_of(self.holder.get(), node)
                 t = Term(tid, 'console', node.id, node.id, '%s console' % node.name,
                          wru=getattr(c, 'wru', b'\034') if c else b'\034',
                          simh=getattr(c, 'simulator', True) if c else False)
@@ -347,7 +387,8 @@ class Terminals:
             title = '%s %s → %s' % (kind.upper(), linux.name, node.name)
             route = [linux.id, node.id]
         elif kind == 'tty':
-            port = net.cage(node).tty(node)
+            c = cage_of(net, node)
+            port = c.tty(node) if c else None
             if not port:
                 raise BadRequest('%s has no terminal lines' % node.name)
             argv = ['telnet', '127.0.0.1', str(int(port))]
@@ -503,9 +544,9 @@ class LogTail(threading.Thread):
             if not n.active:
                 continue
             try:
-                c = net.cage(n)
+                c = cage_of(net, n)
                 labels = ['console'] + [l for l, _ in (c.oplogs(n) if c else [])]
-            except BaseException:
+            except Exception:
                 labels = ['console']
             for lab in labels:
                 out.append((n, lab, os.path.join(n.dir, lab + '.log')))
@@ -694,11 +735,7 @@ class App:
         linux = self.linux()
         for h in r['hosts']:
             n = lookup(net, h['id'])
-            c = None
-            try:
-                c = net.cage(n) if n.active else None
-            except BaseException:
-                c = None
+            c = cage_of(net, n) if n.active else None
             h['tty'] = c.tty(n) if c else None
             h['simh'] = bool(c is not None and getattr(c, 'simulator', True))
             h['wru'] = '%03o' % c.wru[0] if c else None
@@ -735,7 +772,7 @@ class App:
         if action == 'up' and not n.active:
             raise BadRequest('%s is %s in the description: an overlay can make it active' % (n.name, n.cfgstate))
         if action == 'up':
-            c = net.cage(n)
+            c = cage_of(net, n)
             if c is None or not c.installed(n):
                 raise BadRequest('%s is not installed: arpa install %s' % (n.name, n.id))
             if Z.Proc(n).alive():

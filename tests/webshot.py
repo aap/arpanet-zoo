@@ -122,6 +122,8 @@ class Browser:
             if ch in special:
                 k, code = special[ch]
                 ev = {'key': k, 'code': k, 'windowsVirtualKeyCode': code}
+                if ch == '\r':
+                    ev['text'] = '\r'          # so that RETURN also submits a form
             elif ord(ch) < 32:
                 k = chr(ord(ch) + 96)
                 ev = {'key': k, 'code': 'Key' + k.upper(), 'windowsVirtualKeyCode': ord(k.upper()), 'modifiers': 2}

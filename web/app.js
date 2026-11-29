@@ -625,9 +625,10 @@ function drawSelected() {
 
   const lx = S.topo.linux ? statusOf(S.topo.linux) : null;
   const lxUp = !!(lx && lx.state === 'up');
-  const canBoot = t.config === 'active' && !running && !busy && !(s && s.installed === false);
+  const canBoot = t.config === 'active' && !running && !busy && !(s && s.installed === false) && v.state !== 'unknown';
   const bootWhy = t.config !== 'active' ? `${t.config}: make it active in an overlay`
-    : running ? 'running' : busy ? 'busy' : s && s.installed === false ? `not installed: arpa install ${t.id}` : 'arpa up ' + t.id;
+    : running ? 'running' : busy ? 'busy' : s && s.installed === false ? `not installed: arpa install ${t.id}`
+      : v.state === 'unknown' ? 'its cage could not be judged (see the evidence)' : 'arpa up ' + t.id;
   const btns = [];
   btns.push(button('BOOT', 'up', { disabled: !canBoot, title: bootWhy }));
   btns.push(button('HALT', 'down', { disabled: !running || busy, title: running ? 'arpa down ' + t.id + ': halt it properly' : 'not running', cls: 'danger' }));
@@ -803,7 +804,15 @@ function drawTermTabs() {
   const tabs = $('term-tabs');
   // consoles of nodes that stopped disappear from the list; sessions stay as "ended"
   const known = S.st ? S.st.terminals : [];
-  S.tabs = S.tabs.filter((id) => known.some((t) => t.id === id) || (S.screen && S.term === id));
+  S.tabs = S.tabs.filter((id) => known.some((t) => t.id === id));
+  if (S.term && !S.tabs.includes(S.term)) {
+    // its window went away (the node stopped): show another tab or nothing
+    S.term = S.tabs.length ? S.tabs[S.tabs.length - 1] : null;
+    S.screen = null;
+    termGen++;
+    if (S.term) termLoop(termGen);
+    renderScreen();
+  }
   if (!S.tabs.length) {
     tabs.innerHTML = '<span class="muted pad">Console</span>';
   } else {

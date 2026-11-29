@@ -192,7 +192,9 @@ page, key presses, the console's errors.  The pictures in
 | ![](screenshots/5-tenex-console-session.png) | LOGIN, SYSTAT on SRI-AI's console, typed through the key endpoint |
 | ![](screenshots/6-telnet-linux-utah-20.png) | TELNET from LINUX to UTAH-20 opened with the page's button, typed with key presses; the route in the graph |
 | ![](screenshots/7-test.png) | TEST: `arpa test`'s PASS lines in the jobs panel |
-| ![](screenshots/8-after-down-all.png) | after DOWN ALL |
+| ![](screenshots/8-halting.png) | DOWN ALL (button and confirmation in the page) ten seconds in: HALTING, SRI-AI's console at its HALT |
+| ![](screenshots/9-after-down-all.png) | after DOWN ALL: the job's output |
+| ![](screenshots/10-overlay-ring-branch.png) | a test overlay (not committed): IMP 5 made active closes a ring 49-2-5 (the line 5-2 in a lane below), a new IMP 7 on a branch from IMP 4 with a host whose cage path is wrong (UNKNOWN, with the reason) |
 
 ## Limits
 
