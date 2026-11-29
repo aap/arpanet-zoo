@@ -63,9 +63,9 @@ h1 { margin: 0; font-size: 22px; font-weight: 400; letter-spacing: 3px; }
 .left, .right { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .left { grid-area: left; }
 .right { grid-area: right; }
-.network { flex: 52 1 0; min-height: 300px; }
-.term { flex: 34 1 0; min-height: 200px; }
-.log { flex: 16 1 0; min-height: 110px; }
+.network { flex: 56 1 0; min-height: 300px; }
+.term { flex: 30 1 0; min-height: 200px; }
+.log { flex: 14 1 0; min-height: 110px; }
 .selected { flex: 0 0 auto; }
 .imp { flex: 0 0 auto; }
 .tables { flex: 1 1 0; min-height: 150px; }
@@ -109,9 +109,9 @@ button {
 }
 button:hover:not(:disabled) { border-color: var(--green); }
 button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
-button:disabled { color: #56625a; border-color: #2c362f; background: #111714; cursor: default; }
 button.primary { border-color: var(--accent); color: var(--accent); background: #172a27; }
 button.danger { border-color: #8a5a48; color: #f0b49a; }
+button:disabled, button.primary:disabled, button.danger:disabled { color: #56625a; border-color: #2c362f; background: #111714; cursor: default; }
 button.small { min-height: 22px; padding: 1px 7px; font-size: 11px; }
 
 /* states: colour and word */
@@ -133,8 +133,8 @@ button.small { min-height: 22px; padding: 1px 7px; font-size: 11px; }
 .state.st-down::before, .state.st-planned::before, .state.st-offline::before { background: none; border: 1px solid currentColor; }
 
 /* the graph */
-.graph-wrap { position: relative; flex: 1 1 auto; min-height: 0; }
-#graph { display: block; width: 100%; height: 100%; }
+.graph-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+#graph { display: block; width: 100%; flex: 0 1 auto; min-height: 0; }
 #graph text { font-family: var(--mono); }
 #graph .g-node { cursor: pointer; }
 #graph .box { fill: #121a15; stroke: #56674d; stroke-width: 1; }
@@ -181,17 +181,19 @@ button.small { min-height: 22px; padding: 1px 7px; font-size: 11px; }
 #graph .lbl-bg { fill: var(--panel); }
 #graph .group { fill: none; stroke: #3c4741; stroke-dasharray: 3 5; }
 .graph-empty {
-  position: absolute;
-  left: 50%; top: 50%;
-  transform: translate(-50%, -50%);
-  width: min(520px, 90%);
-  padding: 18px 22px;
+  flex: 0 0 auto;
+  margin: 8px 12px 0;
+  padding: 8px 12px;
   border: 1px solid #506048;
-  background: rgba(16, 22, 20, 0.96);
-  font-size: 13px;
-  line-height: 19px;
+  background: #131c17;
+  font-size: 12.5px;
+  line-height: 18px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
 }
-.graph-empty p { margin: 0 0 12px; }
+.graph-empty b { font-weight: 400; color: var(--amber); }
+.graph-empty button { flex: 0 0 auto; }
 .legend { font-size: 11px; color: var(--dim); }
 .legend span { margin-left: 12px; }
 
@@ -357,6 +359,7 @@ table.hosts tr.improw td { color: var(--muted); }
   white-space: pre;
   color: var(--term);
 }
+.term-body .hint { white-space: normal; display: block; color: var(--dim); font-size: 13px; line-height: 19px; padding-top: 4px; }
 .term-body .cur { background: var(--green); color: #0b0f0d; }
 .term-body:not(.focus) .cur { background: none; color: inherit; box-shadow: inset 0 0 0 1px var(--green); }
 .term-body .b { font-weight: bold; }

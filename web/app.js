@@ -208,9 +208,29 @@ function drawGraph() {
   const svg = $('graph');
   const wrap = $('graph-wrap');
   if (!S.topo) return;
+  // nothing running: invite "up all"
+  const emp = $('graph-empty');
+  const st = S.st && S.st.status;
+  if (st) {
+    const act = st.imps.concat(st.hosts).filter((n) => n.config === 'active');
+    const running = act.filter((n) => n.pid);
+    const busy = S.st.busy && Object.keys(S.st.busy).length;
+    if (act.length && !running.length && !busy) {
+      const ni = st.imps.filter((n) => n.config === 'active').length;
+      const nh = act.length - ni;
+      const notInst = act.filter((n) => n.installed === false).map((n) => n.name);
+      emp.innerHTML = `<div><b>Everything is down.</b> UP ALL starts the ${ni} IMP${ni === 1 ? '' : 's'}, then the ${nh} host${nh === 1 ? '' : 's'}; a minute or two until they are on the net.`
+        + (notInst.length ? ` <span class="muted">Not installed (skipped): ${esc(notInst.join(', '))}.</span>` : '')
+        + '</div><button type="button" class="primary" id="empty-upall">UP ALL</button>';
+      emp.hidden = false;
+      $('empty-upall').onclick = upAll;
+    } else {
+      emp.hidden = true;
+    }
+  }
   const T = S.topo;
   const Wpanel = Math.max(600, wrap.clientWidth);
-  const Hpanel = Math.max(260, wrap.clientHeight);
+  const Hpanel = Math.max(200, wrap.clientHeight - (emp.hidden ? 0 : emp.offsetHeight + 8));
   const active = T.imps.filter((i) => i.config === 'active');
   const order = impOrder(active, T.lines);
   const impBy = {};
@@ -343,8 +363,8 @@ function drawGraph() {
     const tw = text.length * CW[11];
     labels.push(`<rect class="lbl-bg" x="${mid - tw / 2 - 4}" y="${yBus - 20}" width="${tw + 8}" height="14"/>`);
     labels.push(`<text class="stw ${rt ? 'f-accent' : 'f-' + (lw.st === 'half' ? 'warn' : lw.st === 'inactive' ? 'planned' : lw.st)}" x="${mid}" y="${yBus - 9}" text-anchor="middle">${esc(text)}</text>`);
-    labels.push(`<text class="small" x="${x1 + 12}" y="${yBus + 13}">mi${l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 0 : 1]}</text>`);
-    labels.push(`<text class="small" x="${x2 - 12}" y="${yBus + 13}" text-anchor="end">mi${l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 1 : 0]}</text>`);
+    labels.push(`<text class="small" x="${x1 + 17}" y="${yBus + 13}">mi${l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 0 : 1]}</text>`);
+    labels.push(`<text class="small" x="${x2 - 17}" y="${yBus + 13}" text-anchor="end">mi${l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 1 : 0]}</text>`);
   });
   lanes.forEach((l, i) => {
     const [a, b] = l.imps;
@@ -386,7 +406,7 @@ function drawGraph() {
       p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 53}">${esc(fit(shortMachine(h) || '—', nchar))}</text>`);
       p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 68}">${esc(fit(shortOs(h), nchar))}</text>`);
     }
-    if (v.s && v.s.net && v.state === 'up') {
+    if (v.s && v.s.net && v.state === 'up' && v.cls !== 'warn') {
       // the net as the system sees it, on the address line
       const nt = 'net ' + v.s.net;
       if (addr.length + nt.length + 2 <= nchar) {
@@ -456,16 +476,16 @@ function drawGraph() {
         const lines = T.lines.filter((l) => l.imps.includes(g.imp.number))
           .map((l) => 'IMP ' + (l.imps[0] === g.imp.number ? l.imps[1] : l.imps[0]));
         band.push(`<text class="small" x="${bx}" y="${by - 8}">${esc(g.imp.config)}${lines.length ? ' · lines to ' + esc(lines.join(', ')) : ''}</text>`);
-        band.push(`<rect class="group" x="${bx}" y="${by}" width="${g.w}" height="${PH + 20}"/>`);
+        band.push(`<rect class="group" x="${bx}" y="${by}" width="${g.w}" height="${PH + 26}"/>`);
         const cx = bx + 46;
-        const cy = by + 22;
+        const cy = by + 19;
         g.hs.forEach((h, i) => {
           h._x = bx + 96 + i * (PW + 10);
-          h._y = by + 10;
+          h._y = by + 13;
           band.push(hostBox(h, PW, PH));
         });
         band.push(impMark(g.imp, cx, cy, false));
-        rowH = Math.max(rowH, PH + 20);
+        rowH = Math.max(rowH, PH + 26);
       } else {
         const h = g.h;
         h._x = bx; h._y = by;
@@ -484,26 +504,6 @@ function drawGraph() {
   svg.style.height = (H * Math.min(1, Wpanel / W) > Hpanel ? Hpanel : H * Math.min(1, Wpanel / W)) + 'px';
   svg.innerHTML = wires.join('') + nodes.join('') + band.join('') + labels.join('');
 
-  // nothing running: invite "up all"
-  const emp = $('graph-empty');
-  const st = S.st && S.st.status;
-  if (st) {
-    const act = st.imps.concat(st.hosts).filter((n) => n.config === 'active');
-    const running = act.filter((n) => n.pid);
-    const busy = S.st.busy && Object.keys(S.st.busy).length;
-    if (act.length && !running.length && !busy) {
-      const ni = st.imps.filter((n) => n.config === 'active').length;
-      const nh = act.length - ni;
-      const notInst = act.filter((n) => n.installed === false).map((n) => n.name);
-      emp.innerHTML = `<p><b>Everything is down.</b></p><p>UP ALL starts the ${ni} IMP${ni === 1 ? '' : 's'}, then the ${nh} host${nh === 1 ? '' : 's'}, each in a window of arpa's tmux; the systems take a minute or two to come up and on the net.</p>`
-        + (notInst.length ? `<p class="muted">Not installed (skipped): ${esc(notInst.join(', '))}.</p>` : '')
-        + '<button type="button" class="primary" id="empty-upall">UP ALL</button>';
-      emp.hidden = false;
-      $('empty-upall').onclick = upAll;
-    } else {
-      emp.hidden = true;
-    }
-  }
 }
 
 // =====================================================================
@@ -741,14 +741,14 @@ function drawImp() {
   const num = (x) => (x === null || x === undefined ? '—' : String(x));
   const hostCells = d.hosts.map((h) => {
     const cls = !h.enabled ? 'off' : h.ready ? 'on' : 'idle';
-    const w = !h.enabled ? (h.host ? h.host_config || 'off' : 'off') : h.ready ? 'ready' : 'not ready';
+    const w = !h.enabled ? (h.host && h.host_config !== 'active' ? h.host_config : 'off') : h.ready ? 'ready' : 'not ready';
     const nm = h.host ? h.host : '—';
     return `<div class="cell ${cls}" title="${esc(h.interface)}: ${esc(nm)}, host ${h.number}"><span class="lh"><i></i>${h.host_index}</span><span class="nm">${esc(nm)}</span><span class="w">${esc(w)}</span>`
       + (h.enabled ? `<span class="counter"><span>in</span>${num(h.rx)}</span><span class="counter"><span>out</span>${num(h.tx)}</span>` : '') + '</div>';
   }).join('');
   const modemCells = d.modems.map((m) => {
     const cls = !m.enabled ? 'off' : m.receiving ? 'on' : m.receiving === false ? 'idle' : '';
-    const w = !m.enabled ? (m.peer !== null ? m.config || 'off' : 'off') : m.receiving ? 'receiving' : m.receiving === false ? 'silent' : '…';
+    const w = !m.enabled ? (m.peer !== null && m.config && m.config !== 'active' ? m.config : 'off') : m.receiving ? 'receiving' : m.receiving === false ? 'silent' : '…';
     const nm = m.peer !== null ? `→ IMP ${m.peer}` : '—';
     return `<div class="cell ${cls}" title="${esc(m.interface)}${m.peer !== null ? ' to IMP ' + m.peer + ' (its mi' + m.peer_line + ')' : ''}"><span class="lh"><i></i>${m.line}</span><span class="nm">${esc(nm)}</span><span class="w">${esc(w)}</span>`
       + (m.enabled ? `<span class="counter"><span>in</span>${num(m.rx)}</span><span class="counter"><span>out</span>${num(m.tx)}</span>` : '') + '</div>';
@@ -898,7 +898,8 @@ function renderScreen() {
   const sc = S.screen;
   const t = termInfo(S.term);
   if (!S.term) {
-    pre.innerHTML = '';
+    pre.innerHTML = '<span class="hint">No terminal open.  CONSOLE shows the selected node\'s simulator console; TERMINAL LINE, TELNET and FTP open sessions of their own.</span>';
+    pre.style.fontSize = '';
     $('term-status').textContent = 'select a node and press CONSOLE, or type "console NODE" below';
     return;
   }
@@ -1429,6 +1430,7 @@ async function stateLoop() {
 }
 
 function main() {
+  renderScreen();
   setupTerminal();
   setupLog();
   setupCommands();

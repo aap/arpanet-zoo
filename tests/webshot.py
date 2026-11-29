@@ -4,7 +4,7 @@ loaded its data, JavaScript evaluated in the page, console messages and
 exceptions collected.
 
     python3 tests/webshot.py URL OUT.png [--size 1600x1000] [--wait 6]
-            [--js 'expression' ...] [--after 2]
+            [--js 'expression' ...] [--keys 'text\\r' ...] [--after 2]
 
 Each --js is evaluated in order (awaiting promises), with --after seconds
 between them and before the shot.  Prints the console errors it saw and
@@ -114,6 +114,23 @@ class Browser:
             raise RuntimeError('page: %s' % json.dumps(r['exceptionDetails'])[:500])
         return r.get('result', {}).get('value')
 
+    def keys(self, text, delay=0.05):
+        """Type TEXT as key presses into the focused element (\r = RETURN,
+        \x1b = ESC, other control characters as control-letter)."""
+        special = {'\r': ('Enter', 13), '\x1b': ('Escape', 27), '\t': ('Tab', 9), '\x7f': ('Backspace', 8)}
+        for ch in text:
+            if ch in special:
+                k, code = special[ch]
+                ev = {'key': k, 'code': k, 'windowsVirtualKeyCode': code}
+            elif ord(ch) < 32:
+                k = chr(ord(ch) + 96)
+                ev = {'key': k, 'code': 'Key' + k.upper(), 'windowsVirtualKeyCode': ord(k.upper()), 'modifiers': 2}
+            else:
+                ev = {'key': ch, 'text': ch}
+            self.send('Input.dispatchKeyEvent', dict(ev, type='keyDown'))
+            self.send('Input.dispatchKeyEvent', dict(ev, type='keyUp'))
+            time.sleep(delay)
+
     def shot(self, path):
         r = self.send('Page.captureScreenshot', {'format': 'png'})
         with open(path, 'wb') as f:
@@ -163,6 +180,8 @@ def main(argv):
             after = float(next(it))
         elif a == '--js':
             js.append(next(it))
+        elif a == '--keys':
+            js.append(('keys', next(it).encode('latin-1').decode('unicode_escape')))
         else:
             pos.append(a)
     url, out = pos
@@ -172,6 +191,10 @@ def main(argv):
         b.open(url)
         time.sleep(wait)
         for e in js:
+            if isinstance(e, tuple):
+                b.keys(e[1])
+                time.sleep(after)
+                continue
             v = b.eval(e)
             if v is not None:
                 print('js: %s' % json.dumps(v)[:300])

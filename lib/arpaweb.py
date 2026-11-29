@@ -614,7 +614,7 @@ class ImpView:
         pid = Z.Proc(imp).alive()
         d, mtime, t = self.read(imp)
         age = time.time() - mtime if mtime else None
-        fresh = bool(pid) and age is not None and age < 5
+        fresh = bool(pid) and age is not None and age < 20
         r = {'imp': imp.number, 'id': imp.id, 'name': imp.name, 'site': imp.get('site'),
              'config': imp.cfgstate, 'running': bool(pid), 'pid': pid,
              'ready': fresh,
