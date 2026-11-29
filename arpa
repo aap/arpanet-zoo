@@ -8,6 +8,7 @@
   arpa build [SOURCE|CAGE...]      fetch and build simulators and tools (run/ext)
   arpa install NODE...             install a system afresh (its disks; uses the host table)
   arpa hosts [--force] [NODE...]   the generated host table into running systems (restarts them)
+  arpa hosts --all-stale           ... into every system of ours whose table is stale (arpa status says which)
   arpa up [NODE...|all]            start nodes (IMPs first), each in a window of our tmux
   arpa down [--force] [NODE...|all]  halt the systems properly, then the IMPs
   arpa console NODE                attach to the node's simulator console (C-b d detaches)
@@ -20,6 +21,7 @@
   arpa test --web [--url URL] [--node NODE]   the web interface's API test (tests/web.py)
   arpa test --multi [--url URL] [CHECK...]    several machines, foreign segments (tests/multi.py)
   arpa test --link                 line bridges and rendezvous server on loopback (tests/link.py)
+  arpa test --view                 the shared view's import rules, offline (tests/view.py)
   arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md); --stop ends it
   arpa profiles [--json]           the named configurations (profiles.json), which one is current
   arpa use NAME [--down]           make profile NAME current (for the CLI and the web page);
@@ -31,8 +33,13 @@ Several machines (doc/design.md, Machines; "machines" in the description):
                                    copy this checkout and what its nodes need there
   arpa probe MACHINE               do UDP datagrams get through between here and there?
   arpa remote MACHINE COMMAND...   any arpa command, run there by its agent
-Other people's segments (doc/design.md, Foreign segments):
-  arpa export                      this segment's description for a peer (JSON on stdout)
+Other people's segments (doc/design.md, Foreign segments, The shared view):
+  arpa export [--full]             this segment's description for a peer (JSON on stdout); --full: with
+                                   the segments we pass on (a file for peers/ on the manual path)
+  arpa peers [--json]              who we are joined to, what came over each line, conflicts
+  arpa peers accept|refuse NAME    take or refuse descriptions from a line (12-6), a neighbour or any segment
+  arpa peers direct-only yes|no    accept only what direct neighbours describe of themselves
+  arpa ping HOST                   NCP echo to HOST from the Linux NCP host (on request only)
 Joining lines through NAT (doc/design.md, Joining lines through NAT):
   arpa link new LINE --rendezvous HOST:PORT [--relay] | --listen PORT | --connect HOST:PORT
                                    a secret for a joining line; prints the token for the other side
@@ -139,13 +146,23 @@ def c_list(net, args):
             print('machine %-10s %s%s, address %s, port offset %d%s' % (
                 m.name, 'control' if m.control else 'ssh ' + m.ssh, ' (here)' if m is net.here else '',
                 m.address or '-', m.offset, '' if m.control else ', runtime %s' % (m.runtime or net.run)))
+    import arpaview
     for sg in net.segments.values():
         d = sg['data']
+        if sg.get('learned'):
+            print('segment %-10s foreign, learned: %s (exported %s)' % (sg['name'], arpaview.origin_text(sg['learned']),
+                                                                    d.get('exported', '?')))
+            continue
         print('segment %-10s foreign, from %s (exported %s by %s)' % (sg['name'], sg['file'], d.get('exported', '?'),
                                                                  d.get('segment', '?')))
+    for c in net.view.get('conflicts', []):
+        print('CONFLICT   %s claimed by segments %s: not used (arpa peers)' % (c['what'], ', '.join(c['segments'])))
     print()
     def where(n):
         if n.foreign:
+            lr = n.get('learned')
+            if lr and lr['hops'] > 1:
+                return '[%s via %s]' % (n.foreign, lr['via'])
             return '[' + n.foreign + ']'
         return n.machine if multi else ''
     print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % ('NODE', 'ADDRESS', 'CONFIG', 'CAGE', 'PORTS',
@@ -231,6 +248,26 @@ def c_status(net, args):
                      'out_port': v.get('listen'), 'relay': v.get('relay')}), arpalink.bridge_line_text(b)))
             if ln.get('via') and not ln.get('bridges') and ln['state'] not in ('unjoined', 'inactive', 'planned'):
                 print('     bridge %s: not running' % (ln['via'].get('id')))
+    import arpaview
+    v = st.get('view')
+    if v and not nodes:
+        for p in v['peers']:
+            bv = (p.get('bridge') or {}).get('view') or {}
+            print('peer %-7s %s: %s%s' % (p['line'] or '-', p.get('segment') or '?',
+                  'description %s %s, %d IMPs and %d hosts directly, %d and %d via them' % (
+                      p['version'], arpaview.ago(p['received']), p['imps']['direct'], p['hosts']['direct'],
+                      p['imps']['via'], p['hosts']['via']) if p.get('version') else 'no description received yet',
+                  '' if p['accept'] else ' (REFUSED: arpa peers accept %s)' % p['line']))
+        for c in v['conflicts']:
+            print('CONFLICT %s claimed by segments %s: neither is used (arpa peers)' % (c['what'], ', '.join(c['segments'])))
+    for t in st.get('host_tables', []):
+        if t['state'] == 'stale':
+            print('host table of %s is STALE (%s): %s, which %s' % (t['name'], t['why'], t['action'], t['how']))
+    if any(t['state'] == 'stale' and (t['action'] or '').startswith('arpa hosts') for t in st.get('host_tables', [])):
+        print('  (all of them: arpa hosts --all-stale)')
+    for t in st.get('host_tables', []):
+        if t['state'] == 'n/a' and t['cage'] == 'its' and v and v['segments']:
+            print('host table of %s: %s' % (t['name'], t['why']))
 
 
 def c_graph(net, args):
@@ -421,7 +458,19 @@ def c_down(net, args):
 
 def c_hosts(net, args):
     """The generated host table into running systems, without reinstalling."""
-    o, rest = opts(args, '--force')
+    o, rest = opts(args, '--force', '--all-stale')
+    if o['--all-stale']:
+        import arpaview
+        tr = arpaview.table_report(net)
+        stale = [t for t in tr if t['state'] == 'stale']
+        for t in stale:
+            if t['action'] and not t['action'].startswith('arpa hosts'):
+                print('%-10s %s (%s): not done here' % (t['id'], t['action'], t['how']))
+        rest = [t['id'] for t in stale if (t['action'] or '').startswith('arpa hosts')]
+        if not rest:
+            print('no TENEX of ours has a stale host table' + ('' if not stale else ' (the others: above)'))
+            return
+        print('stale: %s; each is loaded and restarted (about 70 s)' % ', '.join(rest), flush=True)
     nodes = [n for n in net.select(rest) if n.kind == 'host']
     no_admin(nodes, 'host table update')
     Z.gen(net, quiet=True)
@@ -589,6 +638,9 @@ def c_test(net, args):
     if '--link' in args:
         # the line bridge and the rendezvous server, on loopback (no IMP, no NAT)
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'link.py')]))
+    if '--view' in args:
+        # the shared view's import rules, offline (no simulator, no bridge)
+        sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'view.py')]))
     if '--multi' in args:
         import multi
         sys.exit(multi.main(net, [a for a in args if a != '--multi']))
@@ -976,8 +1028,146 @@ def c_link(net, args):
 
 
 def c_export(net, args):
-    o, rest = opts(args, '--contact')
+    o, rest = opts(args, '--contact', '--full')
+    if o['--full']:
+        import arpaview
+        out = arpaview.write_out(net) if net.view.get('sources') else None
+        if out is None:
+            exp = Z.export(net)
+            exp.pop('contact', None)
+            out = {'segment': net.name, 'own': {'segment': net.name, 'exported': exp['exported'],
+                                                'hash': arpaview.hash_of(exp), 'export': exp}, 'relay': [],
+                   'hop_limit': net.view['settings']['hop_limit']}
+        print(json.dumps(arpaview.bundle_for(out, None, None), indent=1))
+        return
     print(json.dumps(Z.export(net, contact=rest[0] if o['--contact'] and rest else None), indent=1))
+
+
+def c__view(net, args):
+    """(a bridge runs it when the description or a received bundle changed) RUNTIME/view/out.json"""
+    import arpaview
+    import fcntl
+    os.makedirs(arpaview.view_dir(net), exist_ok=True)
+    with open(os.path.join(arpaview.view_dir(net), '.lock'), 'w') as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        if arpaview.write_out(net) is not None:
+            # (touched also when unchanged: the bridges then know it is up to date, and look again at
+            # what they send, e.g. now that the peer's name is known)
+            os.utime(os.path.join(arpaview.view_dir(net), 'out.json'))
+
+
+def c_peers(net, args):
+    import arpaview
+    import arpalink
+    o, rest = opts(args, '--json')
+    if rest and rest[0] in ('accept', 'refuse'):
+        return peers_set(net, rest[0] == 'accept', rest[1:])
+    if rest and rest[0] == 'direct-only':
+        if len(rest) != 2 or rest[1] not in ('yes', 'no'):
+            Z.die('arpa peers direct-only yes|no')
+        d = arpalink.load_links()
+        d.setdefault('view', {})['direct_only'] = rest[1] == 'yes'
+        arpalink.save_links(d)
+        print('direct neighbours only: %s (%s)' % (rest[1], arpalink.links_path()))
+        return
+    if rest:
+        Z.die('arpa peers [--json] | accept NAME | refuse NAME | direct-only yes|no')
+    v = Z.view_summary(net)
+    # the bridges' side, read from their status files (cheap: no IMP is looked at)
+    for p in v['peers']:
+        if not p.get('line'):
+            continue
+        a, b = (int(x) for x in p['line'].split('-'))
+        for n in (a, b):
+            imp = net.impnum.get(n)
+            if imp is None or imp.foreign or not imp.here:
+                continue
+            for k, bs in arpalink.bridge_status(net, imp).items():
+                if {bs.get('imp'), bs.get('peer_imp')} == {a, b}:
+                    p['bridge'] = {'state': bs.get('state'), 'detail': bs.get('detail'), 'view': bs.get('view')}
+    if o['--json']:
+        print(json.dumps(v, indent=1))
+        return
+    st = v['settings']
+    print('segment %s: descriptions over the joining lines through bridges (hop limit %d%s%s)' % (
+        net.name, st['hop_limit'], ', direct neighbours only' if st['direct_only'] else '',
+        ', refused: %s' % ', '.join(st['refuse']) if st['refuse'] else ''))
+    if not v['peers']:
+        print('no joining line through a bridge (arpa link new/add); lines without one carry no descriptions: '
+              'arpa export, and peers/NAME.json by hand')
+    for p in v['peers']:
+        bv = (p.get('bridge') or {}).get('view') or {}
+        print()
+        print('%s %-6s link %s, neighbour %s; accept %s, publish %s' % (
+            'line' if p['kind'] == 'line' else 'file', p['line'] or os.path.relpath(p['file']), p.get('id') or '-',
+            p.get('segment') or '?', 'yes' if p['accept'] else 'NO', 'yes' if p['publish'] else 'NO'))
+        if p.get('bridge'):
+            alive = p['bridge']['state'] not in ('dead', 'starting')
+            print('     bridge %s%s' % (p['bridge']['state'], '' if not alive else '; the peer ' + (
+                  'speaks descriptions' if bv.get('peer_speaks') else
+                  'does not speak descriptions (an older arpa there, or not through yet)' if bv else
+                  'is not known: this bridge was started by an older arpa (arpa up IMP starts it again)')))
+            if bv.get('ours'):
+                print('     ours: version %s (%d bytes), %s' % (bv['ours'], bv.get('ours_size', 0),
+                      'the peer has it' if bv.get('peer_has_ours') else 'not confirmed by the peer yet'))
+            if bv.get('receiving'):
+                r = bv['receiving']
+                print('     receiving version %s: %d of %d fragments' % (r['version'], r['have'], r['of']))
+        elif p['kind'] == 'line':
+            print('     bridge not running here')
+        if p.get('version'):
+            print('     theirs: version %s from %s, received %s (made %s)' % (
+                p['version'], p.get('from'), arpaview.ago(p.get('received')),
+                time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(p['made'])) if p.get('made') else '?'))
+            print('     learned directly: %s; via them: %s' % (
+                ', '.join('%s (%d IMPs, %d hosts)' % (n, len(net.segments[n]['data'].get('imps', [])),
+                                                    len(net.segments[n]['data'].get('hosts', [])))
+                          for n in p['segments_direct']) or 'nothing',
+                ', '.join('%s (%s)' % (n, ' > '.join(net.segments[n]['learned']['path']))
+                          for n in p['segments_via']) or 'nothing'))
+        elif p['kind'] == 'line':
+            print('     nothing received yet')
+    for m in v['manual_wins']:
+        print('\nmanual file wins: segment %s from %s; line %s brings a newer view (remove the file to follow it)'
+              % (m['name'], m['file'], m['line']))
+    if v['rejected']:
+        print('\nnot accepted:')
+        for r in v['rejected']:
+            print('  %-12s %s (path %s)' % (r['segment'], r['why'], ' > '.join(r['path'])))
+    if v['conflicts']:
+        print('\nCONFLICTS (neither claim is used until one side changes):')
+        for c in v['conflicts']:
+            print('  %s claimed by %s' % (c['what'], ', '.join(c['segments'])))
+    for w in v['warnings']:
+        print('warning: ' + w)
+
+
+def peers_set(net, accept, names):
+    import arpaview
+    if len(names) != 1:
+        Z.die('arpa peers %s NAME (a line such as 12-6, a link id, or a segment)' % ('accept' if accept else 'refuse'))
+    ok, msgs = arpaview.set_accept(net, accept, names[0])
+    if not ok:
+        Z.die(msgs[0])
+    for x in msgs:
+        print(x)
+
+
+def c_ping(net, args):
+    import arpaview
+    if len(args) != 1:
+        Z.die('usage: arpa ping HOST')
+    n = net.find(args[0])
+    if n.kind != 'host':
+        Z.die('%s is not a host' % n)
+    lx = linux_node(net)
+    if not lx.here:
+        sys.exit(R.Remote(net, lx.machine).stream(['ping', n.id]))
+    r = arpaview.ping(net, n)
+    print(r['output'])
+    print('%s (%s octal): %s' % (n.name, n.octal, '%d of 3 echoes answered' % r['replies'] if r['ok'] else
+                                 'no echo answered'))
+    sys.exit(0 if r['ok'] else 1)
 
 
 # the agent's verbs (lib/arparemote.py): JSON on stdout
@@ -1023,6 +1213,7 @@ CMDS = {'list': c_list, 'status': c_status, 'graph': c_graph, 'gen': c_gen, 'bui
         'install': c_install, 'up': c_up, 'down': c_down, 'console': c_console, 'tty': c_tty,
         'telnet': c_telnet, 'ftp': c_ftp, 'log': c_log, 'images': c_images, 'test': c_test, 'web': c_web,
         'hosts': c_hosts, 'profiles': c_profiles, 'use': c_use, 'machines': c_machines, 'deploy': c_deploy, 'remote': c_remote, 'probe': c_probe, 'export': c_export, 'link': c_link,
+        'peers': c_peers, 'ping': c_ping, '_view': c__view,
         '_send': c__send, '_expect': c__expect, '_status': c__status, '_screen': c__screen, '_keys': c__keys,
         '_udp': c__udp}
 

@@ -46,7 +46,7 @@ PORTS = {
 
 STATES = ('planned', 'offline', 'down', 'starting', 'up', 'halted', 'stopping', 'unknown', 'unreachable')
 # what can be seen of a foreign segment's nodes from here (doc/design.md)
-FOREIGN_STATES = ('seen', 'silent', 'unknown')
+FOREIGN_STATES = ('seen', 'reachable', 'silent', 'no route', 'unknown')
 
 
 def die(msg, code=1):
@@ -356,6 +356,8 @@ def load_segment(name, path):
         return None
     except json.JSONDecodeError as e:
         die('foreign segment %s: %s: %s' % (name, path, e))
+    if isinstance(d, dict) and d.get('format') == 'arpanet-zoo-view':
+        return d            # arpa export --full: a bundle of segments (lib/arpaview.py)
     if not isinstance(d, dict) or d.get('format') != SEGMENT_FORMAT:
         die('foreign segment %s: %s is not an arpa export ("format": "%s")' % (name, path, SEGMENT_FORMAT))
     return d
@@ -408,7 +410,12 @@ class Net:
         self.segments = {}
         imps = list(d.get('imps', []))
         hosts = list(d.get('hosts', []))
+        import arpalink
+        import arpaview
+        self.links = arpalink.load_links()
         self.import_segments(imps, hosts)
+        # the segments our joining lines' bridges have learned (lib/arpaview.py): foreign as well
+        arpaview.import_learned(self, imps, hosts, d.get('lines', []))
         self.imps = [Node(self, c, 'imp') for c in imps]
         self.impnum = {}
         for i in self.imps:
@@ -418,8 +425,6 @@ class Net:
         self.hosts = [Node(self, c, 'host') for c in hosts]
         self.lines = []
         count = {}
-        import arpalink
-        self.links = arpalink.load_links()
         for c in d.get('lines', []):
             a, b = c['imps']
             for n in (a, b):
@@ -443,11 +448,15 @@ class Net:
                 f, o = (a, b) if fa else (b, a)
                 line['far'] = self.border_end(self.impnum[f], o)
             self.lines.append(line)
-        # the foreign segments' own lines, for the map only
+        # the foreign segments' own lines, for the map only (and the lines between two of them that a
+        # learned segment declares as its border)
+        pairs = {tuple(sorted((ln['a'], ln['b']))) for ln in self.lines}
         for seg in self.segments.values():
-            for c in seg['data'].get('lines', []):
-                a, b = c.get('imps', [None, None])
-                if a in self.impnum and b in self.impnum and self.impnum[a].foreign and self.impnum[b].foreign:
+            for c in seg['data'].get('lines', []) + (seg['data'].get('border', []) if seg.get('learned') else []):
+                a, b = (c.get('imps') or [None, None])[:2]
+                if a in self.impnum and b in self.impnum and self.impnum[a].foreign and self.impnum[b].foreign \
+                        and tuple(sorted((a, b))) not in pairs:
+                    pairs.add(tuple(sorted((a, b))))
                     self.lines.append({'a': a, 'b': b, 'ka': None, 'kb': None, 'cfg': c, 'state': 'foreign',
                                        'border': False, 'foreign': seg['name'], 'far': None, 'local': True})
         self.check()
@@ -483,7 +492,11 @@ class Net:
                 die('foreign segment %s: give "file" (an arpa export of that segment)' % name)
             path = os.path.join(os.path.dirname(sc.get('_file') or self.files[0]), os.path.expanduser(sc['file']))
             data = load_segment(name, path)
-            self.segments[name] = {'name': name, 'file': path, 'data': data or {}, 'cfg': sc, 'missing': data is None}
+            bundle = None
+            if data is not None and data.get('format') == 'arpanet-zoo-view':
+                bundle, data = data, {}       # its segments are imported like learned ones (arpaview)
+            self.segments[name] = {'name': name, 'file': path, 'data': data or {}, 'cfg': sc, 'missing': data is None,
+                                   'bundle': bundle}
             data = data or {}
             def ours(lst, key, val):
                 for e in lst:
@@ -588,6 +601,8 @@ class Net:
         # ports of the foreign segments that live on one of our computers
         mine = self.udp_ports()
         for seg in self.segments.values():
+            if seg.get('learned'):
+                continue        # (their "udp" is not passed on: arpaview.clean_export)
             for a, ports in (seg['data'].get('udp') or {}).items():
                 for m, pm in mine.items():
                     if self.machines[m].address == a or (a == '127.0.0.1' and self.machines[m].address in (None, '127.0.0.1')):
@@ -633,6 +648,17 @@ class Net:
             elif h.imp in up[:2]:
                 w.append('%s is host 0 of IMP %d: with IMP 5 down the IMPs send their status reports to host 0 '
                          'of the lowest-numbered IMP that is up (doc/design.md)' % (h, h.imp))
+        import arpaview
+        for c in self.view.get('conflicts', []):
+            w.append('conflict: %s is claimed by segments %s: %s (arpa peers)' % (c['what'], ', '.join(c['segments']),
+                                                                               c['action']))
+        for r in self.view.get('rejected', []):
+            if 'claims what is ours' in r['why']:
+                w.append('segment %s (over line %s) not accepted: %s' % (r['segment'], r['line'], r['why']))
+        for m in self.view.get('manual_wins', []):
+            w.append('segment %s: the manual file %s wins over the description line %s brings (remove it to '
+                     'follow the line)' % (m['name'], m['file'], m['line']))
+        w += ['host tables: ' + x for x in arpaview.table_warnings(self)]
         for sg in self.segments.values():
             if sg['missing']:
                 w.append('foreign segment %s: no file %s yet (their arpa export); its placeholders stand, '
@@ -1205,7 +1231,10 @@ def elf_table(net):
     out.append('')
     out.append('HCNT = .-$HLIST-2/HEL\t\t;NUMBER OF ELS IN LIST')
     out.append('')
-    names = sorted({(n.upper(), h.octal) for h in hs for n in [h.name] + h.get('nicknames', [])})
+    # (a foreign name longer than ELF takes is left out: ELF reaches that host by number; arpaview
+    # table_warnings says so; one of ours still stops gen)
+    names = sorted({(n.upper(), h.octal) for h in hs for n in [h.name] + h.get('nicknames', [])
+                    if not (h.foreign and len(n) > 12)})
     for i, (nm, oc) in enumerate(names):
         if len(nm) > 12:
             die('ELF table: name %s longer than 12' % nm)
@@ -1333,6 +1362,15 @@ def host_imp_options(net, h):
     return list(f(h)) if f else []
 
 
+def keep_table(node, path):
+    """A copy of the host table a system got (nodes/ID/installed-hosts.txt), beside its hash in
+    installed-hosts: arpa status names the hosts that changed since (lib/arpaview.py)."""
+    try:
+        shutil.copyfile(path, os.path.join(node.dir, 'installed-hosts.txt'))
+    except OSError:
+        pass
+
+
 def write_if_changed(path, text, binary=False):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     data = text if binary else text.encode('latin-1')
@@ -1365,6 +1403,9 @@ def gen(net, quiet=False):
         w(os.path.join(n.dir, 'env.sh'), ''.join('%s=%s; export %s\n' % (k, shlex.quote(str(v)), k)
                                                   for k, v in sorted(e.items())))
     w(os.path.join(net.gen, 'network.json'), json.dumps(resolved(net), indent=1) + '\n')
+    if net.view.get('sources'):
+        import arpaview
+        arpaview.write_out(net)         # what our bridges publish (lib/arpaview.py)
     if not quiet:
         for c in changed:
             print('wrote run/' + c)
@@ -1383,6 +1424,8 @@ def resolved(net):
                      'config': i.cfgstate, 'local': i.local, 'note': i.get('note'),
                      'machine': i.machine, 'segment': i.foreign,
                      'ports': {'console': i.port('imp-console')} if i.active else {}})
+        if i.get('learned'):
+            imps[-1]['learned'] = learned_public(i.get('learned'), False)
     for h in net.hosts:
         hosts.append({'name': h.name, 'id': h.id, 'nicknames': h.get('nicknames', []),
                       'aliases': h.get('aliases', []),
@@ -1395,6 +1438,8 @@ def resolved(net):
                       'ports': {'imp': h.port('imp-host'), 'host': h.port('host-imp'),
                                 'tty': h.port('tty'), 'console': h.port('console')}
                       if h.cfgstate not in ('offline', 'foreign') else {}})
+        if h.get('learned'):
+            hosts[-1]['learned'] = learned_public(h.get('learned'), False)
     for ln in net.lines:
         a, b = net.impnum[ln['a']], net.impnum[ln['b']]
         ports = [None if ln['ka'] is None else net.port('modem', ln['a'], ln['ka'], a.mach),
@@ -1424,10 +1469,57 @@ def resolved(net):
                  'imps': [e['number'] for e in s['data'].get('imps', [])],
                  'hosts': [e['name'].upper() for e in s['data'].get('hosts', [])]}
                 for s in net.segments.values()]
-    return {'name': net.name, 'description': net.d.get('description'), 'portoffset': net.offset,
-            'runtime': net.run, 'files': net.files, 'machines': machines, 'here': net.here.name,
-            'control': net.control.name, 'segments': segments,
-            'imps': imps, 'hosts': hosts, 'lines': lines}
+    for e, s in zip(segments, net.segments.values()):
+        if s.get('learned'):
+            e['learned'] = learned_public(s['learned'], False)
+        if net.view.get('sources') or net.view.get('conflicts') or s.get('learned') is not None:
+            e['source'] = 'line' if (s.get('learned') or {}).get('kind') == 'line' else 'file'
+    r = {'name': net.name, 'description': net.d.get('description'), 'portoffset': net.offset,
+         'runtime': net.run, 'files': net.files, 'machines': machines, 'here': net.here.name,
+         'control': net.control.name, 'segments': segments,
+         'imps': imps, 'hosts': hosts, 'lines': lines}
+    if net.view.get('sources') or net.view.get('conflicts'):
+        r['view'] = view_summary(net, False)
+    return r
+
+
+def learned_public(lr, live=True):
+    """Where a learned foreign node or segment comes from (arpa list/status --json; LIVE: with its age)."""
+    import arpaview
+    x = {k: lr.get(k) for k in ('origin', 'path', 'hops', 'via', 'line', 'received', 'version', 'exported',
+                                'signed_by_origin')}
+    if live:
+        x['age'] = round(time.time() - lr['received'], 1) if lr.get('received') else None
+        x['text'] = arpaview.origin_text(lr)
+    return x
+
+
+def view_summary(net, live=True):
+    """The shared view (lib/arpaview.py) for arpa peers, list/status --json: our joining lines through
+    bridges with what came over each, the settings, what was refused, the conflicts."""
+    import arpaview
+    now = time.time()
+    peers = []
+    for s in net.view.get('sources', []):
+        segs = [n for n, sg in net.segments.items() if (sg.get('learned') or {}).get('line') == s['line']
+                and s['kind'] == 'line']
+        direct = [n for n in segs if net.segments[n]['learned']['hops'] == 1]
+        p = {'line': s['line'], 'id': s.get('id'), 'kind': s['kind'], 'file': s['file'], 'from': s.get('from'),
+             'segment': direct[0] if direct else s.get('far_segment'),
+             'version': s.get('version'), 'received': s.get('received'),
+             'age': round(now - s['received'], 1) if s.get('received') and live else None,
+             'made': s.get('made'), 'accept': s['accept'], 'publish': s.get('publish', True),
+             'segments_direct': direct, 'segments_via': [n for n in segs if n not in direct],
+             'imps': {'direct': 0, 'via': 0}, 'hosts': {'direct': 0, 'via': 0}}
+        for n in segs:
+            k = 'direct' if n in direct else 'via'
+            p['imps'][k] += len(net.segments[n]['data'].get('imps', []))
+            p['hosts'][k] += len(net.segments[n]['data'].get('hosts', []))
+        peers.append(p)
+    return {'settings': net.view['settings'], 'peers': peers,
+            'segments': {n: learned_public(lr, live) for n, lr in net.view.get('segments', {}).items()},
+            'rejected': net.view.get('rejected', []), 'conflicts': net.view.get('conflicts', []),
+            'manual_wins': net.view.get('manual_wins', []), 'warnings': net.view.get('warnings', [])}
 
 
 # ---------------------------------------------------------------------------
@@ -1512,6 +1604,10 @@ def network_status(net, nodes=None):
     call per machine, in parallel); foreign nodes from what our IMPs see of
     them."""
     nodes = nodes or (net.imps + net.hosts)
+    want = {n.id for n in nodes}
+    if any(n.foreign for n in nodes):
+        # a foreign node is judged from our IMPs (their lines, their routing tables): look at those too
+        nodes = list(nodes) + [i for i in net.imps if not i.foreign and i.active and i.id not in want]
     st = {}
     machines = {}
     threads = []
@@ -1613,33 +1709,58 @@ def network_status(net, nodes=None):
         elif ln['state'] == 'active':
             e['state'] = 'inactive'
         lines.append(e)
-    # foreign nodes: what our IMPs see of them
-    want = {n.id for n in nodes}
+    # foreign nodes: what our IMPs see of them (their lines to them, their routing tables)
+    import arpaview
+    reach = arpaview.reach(net, st) if any(n.foreign for n in net.imps) else None
     for n in net.imps + net.hosts:
         if not n.foreign or n.id not in want:
             continue
-        st[n.id] = foreign_status(net, n, lines)
-    return {'network': net.name, 'time': datetime.datetime.now().isoformat(timespec='seconds'),
-            'portoffset': net.offset, 'runtime': net.run, 'machine': net.here.name,
-            'tmux': os.path.join(net.run, 'tmux.sock'), 'machines': machines,
-            'imps': [st[i.id] for i in net.imps if i.id in st],
-            'hosts': [st[h.id] for h in net.hosts if h.id in st],
-            'lines': lines}
+        st[n.id] = foreign_status(net, n, lines, reach)
+    r = {'network': net.name, 'time': datetime.datetime.now().isoformat(timespec='seconds'),
+         'portoffset': net.offset, 'runtime': net.run, 'machine': net.here.name,
+         'tmux': os.path.join(net.run, 'tmux.sock'), 'machines': machines,
+         'imps': [st[i.id] for i in net.imps if i.id in st and i.id in want],
+         'hosts': [st[h.id] for h in net.hosts if h.id in st and h.id in want],
+         'lines': lines}
+    if net.view.get('sources') or net.view.get('conflicts'):
+        r['view'] = view_summary(net)
+        for p in r['view']['peers']:
+            # the bridges' side of it: does the peer speak descriptions, has it ours
+            for imp in (net.impnum.get(int(x)) for x in p['line'].split('-')) if p.get('line') else ():
+                if imp is None or imp.foreign:
+                    continue
+                for k, b in ((st.get(imp.id) or {}).get('bridges') or {}).items():
+                    if b.get('line') == p['line'] or '%s-%s' % (b.get('imp'), b.get('peer_imp')) == p['line'] \
+                            or '%s-%s' % (b.get('peer_imp'), b.get('imp')) == p['line']:
+                        p['bridge'] = {'state': b.get('state'), 'view': b.get('view')}
+    if want == {n.id for n in net.imps + net.hosts}:
+        tr = arpaview.table_report(net, st)
+        if any(t['state'] == 'stale' for t in tr) or net.view.get('sources'):
+            r['host_tables'] = tr
+    return r
 
 
-def foreign_status(net, n, lines):
+def foreign_status(net, n, lines, reach=None):
     """A foreign node: 'seen' when one of our IMPs receives on its line to
-    the node's IMP, 'silent' when our IMP runs and hears nothing, else
-    'unknown'.  A host is judged by its IMP: whether the host itself
-    answers is not looked at (doc/design.md)."""
+    the node's IMP; 'reachable' when the routing table of one of our IMPs
+    has a path to it; 'silent' when our IMP on its line runs and hears
+    nothing, 'no route' when our IMPs' tables have none; else 'unknown'.  A
+    host is judged by its IMP: whether the host itself answers is not
+    looked at, except by `arpa ping` (doc/design.md)."""
     imp = n.number if n.kind == 'imp' else n.imp
     r = {'id': n.id, 'name': n.name, 'kind': n.kind, 'config': 'foreign', 'segment': n.foreign,
          'state': 'unknown', 'net': None, 'pid': None, 'since': None, 'machine': None, 'evidence': []}
     if n.kind == 'host':
         r['address'] = {'imp': n.imp, 'host': n.index, 'number': n.number, 'octal': n.octal}
     seg = net.segments.get(n.foreign)
-    r['evidence'].append('segment %s%s' % (n.foreign, ' (%s)' % os.path.basename(seg['file']) if seg else
-                                           ': not imported'))
+    lr = n.get('learned')
+    if lr:
+        import arpaview
+        r['origin'] = learned_public(lr)
+        r['evidence'].append('segment %s, %s' % (n.foreign, arpaview.origin_text(lr)))
+    else:
+        r['evidence'].append('segment %s%s' % (n.foreign, ' (%s)' % os.path.basename(seg['file']) if seg else
+                                               ': not imported'))
     for ln, e in zip(net.lines, lines):
         if not ln['border'] or imp not in (ln['a'], ln['b']):
             continue
@@ -1653,14 +1774,48 @@ def foreign_status(net, n, lines):
             r['evidence'].append('IMP %d hears nothing on its line from IMP %d' % (ours, imp))
         elif r['state'] == 'unknown':
             r['evidence'].append('line %d-%d %s' % (ln['a'], ln['b'], e['state']))
+    neighbour = len(r['evidence']) > 1
     if r['state'] == 'unknown' and len(r['evidence']) == 1:
         r['evidence'].append('no line of ours to IMP %d' % imp)
+    # the routing tables of our IMPs (IMP 3050's RUT): reachable is not "up", only that a path is there
+    if reach is not None:
+        by, tables = reach
+        r['reach'] = None
+        if tables:
+            via = by.get(imp, [])
+            r['reach'] = {'reachable': bool(via), 'imp': imp, 'tables': tables,
+                          'by': [{'imp': m, 'line': k, 'next': p} for m, k, p in via]}
+            if via:
+                m, k, p = via[0]
+                if p == imp:
+                    txt = 'IMP %d is reachable on our IMP %d\'s line %d to it (its routing table)' % (imp, m, k)
+                else:
+                    txt = 'IMP %d is reachable through IMP %d (routing table of our IMP %d: line %d%s)' % (
+                        imp, p if p is not None else m, m, k, ', to IMP %d' % p if p is not None else '')
+                if r['state'] in ('unknown', 'silent'):
+                    r['state'] = 'reachable'
+                r['evidence'].append(txt)
+            else:
+                r['evidence'].append('no route to IMP %d in the routing tables of our %d running IMP%s' % (
+                    imp, tables, 's' if tables > 1 else ''))
+                if r['state'] == 'unknown' and not neighbour:
+                    r['state'] = 'no route'
     if n.get('their_state', 'active') != 'active':
         # planned in their description: nothing of it to be seen
         r['state'] = 'unknown'
         r['evidence'].insert(1, '%s in their description' % n.get('their_state'))
     if n.kind == 'host':
-        r['evidence'].append('the host itself is not probed')
+        if r['state'] in ('seen', 'reachable'):
+            r['evidence'].append('judged by its IMP: the host itself is not probed (arpa ping %s)' % n.id)
+        else:
+            r['evidence'].append('the host itself is not probed')
+        import arpaview
+        p = arpaview.last_ping(net, n)
+        if p:
+            r['ping'] = p
+            r['evidence'].append('arpa ping %s: %s' % (
+                arpaview.ago(p.get('time')), '%d replies (%s ms)' % (p['replies'], ', '.join(map(str, p['ms'])))
+                if p.get('ok') else 'no reply: %s' % (p.get('output') or '').splitlines()[-1:]))
     return r
 
 

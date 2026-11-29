@@ -17,6 +17,9 @@ With several machines (mode A):
 With foreign segments (mode B):
   foreign-status  the foreign nodes listed with observed states only; the
                   lines to them up
+  view            over every joining line through bridges a description
+                  came from the other side (the shared view), nothing in
+                  conflict, the foreign nodes learned from it
   foreign-refused admin commands on a foreign node refused: arpa up/down/
                   console/install (exit 2 and a message), and the web API
                   (403) when --url is given
@@ -167,6 +170,25 @@ class Multi(nettest.Test):
             for s in fs:
                 f.write('%s %s %s: %s\n' % (s['name'], s['segment'], s['state'], '; '.join(s['evidence'])))
         self.result('foreign-status', not why, '; '.join(why))
+
+    def t_view(self):
+        v = Z.view_summary(self.net)
+        why = []
+        for p in v['peers']:
+            if p['kind'] != 'line':
+                continue
+            if not p['accept']:
+                why.append('line %s refuses descriptions' % p['line'])
+            elif not p.get('version'):
+                why.append('line %s: no description received' % p['line'])
+        if v['conflicts']:
+            why.append('conflicts: %s' % ', '.join(c['what'] for c in v['conflicts']))
+        learned = [n for n in self.net.imps + self.net.hosts if n.get('learned')]
+        with open(self.log('view'), 'w') as f:
+            json.dump(v, f, indent=1)
+        self.result('view', not why and bool(learned), '; '.join(why) if why else ('' if learned else 'nothing learned'))
+        print('     (%d nodes learned over %d lines: %s)' % (len(learned), len(v['peers']), ', '.join(
+            '%s %s' % (n, (lr or {}).get('text', '')) for n, lr in sorted(v['segments'].items()))))
 
     def t_foreign_refused(self, n, url=None):
         why = []
@@ -352,6 +374,8 @@ def main(net, args):
         for n in net.imps + net.hosts:
             if n.active and n.machine == m.name and (n.kind == 'imp' or n.get('cage') == 'tenex'):
                 checks.append(('remote-console-' + n.id, lambda n=n: t.t_remote_console(n)))
+    if net.view.get('sources'):
+        checks.append(('view', t.t_view))
     if net.segments:
         checks.append(('foreign-status', t.t_foreign_status))
         f = [n for n in net.hosts if n.foreign] or [n for n in net.imps if n.foreign]

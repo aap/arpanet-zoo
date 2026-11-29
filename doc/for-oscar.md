@@ -92,7 +92,32 @@ your HILTON hosts on IMP 62); it is yours.
 
 ## Exchanging the descriptions
 
-Each side exports what the other needs to know (the IMPs and hosts for the
+**Over lines through bridges (the usual case now, next section) you need
+not do anything**: after `arpa link add` and `arpa up` the other side's
+hosts appear by themselves, within seconds of the line being through, and
+follow when aap changes his (doc/design.md, "The shared view"):
+
+    ./arpa link add azlink1:...   # the tokens aap sends you (below)
+    ./arpa up all
+    ./arpa peers                  # line 6-12: neighbour zoo, its description and how old it is; what you sent
+    ./arpa list                   # aap's IMPs and hosts as [zoo] (and anybody behind him as [x via zoo])
+    ./arpa status                 # his IMPs "seen" or "reachable" (from IMP 6's routing table)
+    ./arpa telnet bbn-tenex       # by name (needs a Linux NCP host on your side: see below)
+
+If a `peers/zoo.json` from an earlier hand exchange is still there, it wins
+over what the line brings (`arpa peers` says "manual file wins"): delete it
+to follow the line.  Your ITS keep their own host table (assembled into
+SYSBIN;, see below), so nothing on your side needs reloading when aap adds
+a host; `arpa status` says so.  On aap's side `arpa status` names his
+TENEXes whose table is stale after your description changed, and he runs
+`arpa hosts` (or `arpa hosts --all-stale`).  If you would rather not take
+his description (or what he passes on of others): `arpa peers refuse 6-12`,
+`arpa peers direct-only yes`.  This needs the new arpa on both sides; with
+an older one on either side the line works as before and the descriptions
+are exchanged by hand as follows.
+
+**By hand** (lines without bridges, or an older arpa on one side).  Each
+side exports what the other needs to know (the IMPs and hosts for the
 host tables, and where its end of each joining line is: address and UDP
 port), and imports the other side's export:
 
@@ -115,7 +140,8 @@ address); nothing is silently resolved.
 Running:
 
     ./arpa up all                 # IMP 6 first, then the three ITS (each boots in about 20 s)
-    ./arpa status                 # states, with evidence; our IMPs as "seen" when your IMP 6 hears them
+    ./arpa status                 # states, with evidence; our IMPs "seen" when your IMP 6 hears them, the others
+                                  # "reachable" when IMP 6's routing table has a path to them
     ./arpa telnet bbn-tenex       # needs a Linux NCP host in your segment (not in segment-mit.json: see below)
     ./arpa console mit-ai         # the ITS console (tmux; control-B d detaches)
     ./arpa tty mit-ai             # its TK10 line (telnet to the host's tty port)
@@ -223,9 +249,8 @@ mail or chat: it contains the line's secret, so not in public).  You:
     ./arpa link show                    # the two links, kept in links.local.json (gitignored)
     ./arpa link test --server VPS:4004  # is the server there; your public address; what kind of NAT you have
 
-Then the exports as above (they now name the server and the line ids
-instead of addresses and ports; no secrets), `./arpa up all`, and
-`./arpa status`:
+Then `./arpa up all` (no exports needed: the bridges carry the
+descriptions, "Exchanging the descriptions" above), and `./arpa status`:
 
     line 6-12    up        IMP 6 mi1: receiving (78 words in 5 s); our end receives from segment zoo
          bridge IMP 6 line-6-12-3f1a (rendezvous VPS:4004, relay allowed): direct: to 198.51.100.7:58474 (public candidate) [...]
@@ -389,6 +414,21 @@ above):
 * `arpa test --multi` on aap's side (the foreign-segment checks: states,
   admin refused with exit 2 and HTTP 403, TENEX and Linux TELNET to all three
   ITS).
+
+The shared view (Nov 30, 2026, three segments on one machine, joined
+through bridges and a local rendezvous server, no ITS): each side listed
+the other's IMPs and hosts within a second or two of the line being
+through, a planned host added on one side appeared on the other within a
+few seconds, `arpa peers refuse` / `accept` took them away and back at
+once, restarting either side's IMP with its stored view deleted brought it
+back in about 5 s, TENEX TELNET and FTP by name both ways after `arpa
+hosts --all-stale`; with three in a row the far segment's IMP and host
+showed as "via" the middle one, `reachable` from the routing table (16 s
+after start), `no route` 13 s after the middle-to-far line was cut and
+reachable again 15 s after it came back; `arpa ping` to the far Linux host
+answered; the far segment claiming our IMP 49 was refused here and shown
+as a CONFLICT in the middle.  A bridge of the previous code on the other
+end: the line works, no descriptions (by hand as before).
 
 Not working: **ITS's user TELNET over NCP**.  The NCP program is `:NCPTN
 HOST` (in SYS; `TS NCPTN` is a link to `TS TELNET`, which then speaks NCP;

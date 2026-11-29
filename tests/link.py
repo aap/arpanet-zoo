@@ -57,7 +57,7 @@ class Env:
                                             stderr=subprocess.STDOUT)
         time.sleep(0.3)
 
-    def bridge(self, name, side, bind, impport, bport, outport, **via):
+    def bridge(self, name, side, bind, impport, bport, outport, arpa=None, **via):
         cfg = {'line': '2-49', 'imp': [2, 49][side], 'mi': 1, 'peer_imp': [49, 2][side], 'side': side,
                'mode': via.pop('mode', 'rendezvous'), 'id': via.pop('id', 'line-test'),
                'secret': via.pop('secret', SECRET), 'server_key': via.pop('server_key', None),
@@ -72,7 +72,7 @@ class Env:
         cfg['status'] = os.path.join(d, 'bridge-mi1.status')
         p = os.path.join(d, 'bridge-mi1.json')
         json.dump(cfg, open(p, 'w'))
-        self.procs[name] = subprocess.Popen([sys.executable, ARPA, '_bridge', p], cwd=d,
+        self.procs[name] = subprocess.Popen([sys.executable, arpa or ARPA, '_bridge', p], cwd=d,
                                             stderr=open(os.path.join(d, 'err'), 'a'))
         return cfg
 
@@ -149,6 +149,135 @@ def exchange(a, b, tag, n=5):
         time.sleep(0.05)
     ga, gb = set(a.drain(1.5)), set(b.drain(0.5))
     return sum(1 for x in sa if x in gb), sum(1 for y in sb if y in ga)
+
+
+def view_files(e, name, segment, hosts=1, pad=0):
+    """A bridge's "view" configuration and the out.json it publishes (lib/arpaview.py), in the test's
+    directory; returns (cfg, out path, in path)."""
+    d = os.path.join(e.dir, 'view-' + name)
+    os.makedirs(os.path.join(d, 'in'), exist_ok=True)
+    out = os.path.join(d, 'out.json')
+    write_out(out, segment, hosts, pad)
+    return {'out': out, 'in': os.path.join(d, 'in', 'line-2-49.json'), 'line': '2-49', 'peer_imp': 0,
+            'publish': True, 'store': True, 'watch': [], 'regen': None}, out, os.path.join(d, 'in', 'line-2-49.json')
+
+
+def write_out(out, segment, hosts, pad=0):
+    exp = {'format': 'arpanet-zoo-segment', 'segment': segment, 'exported': '2026-11-30T12:00:00',
+           'imps': [{'number': 2, 'name': 'IMP 2', 'state': 'active'}],
+           'hosts': [{'name': '%s-H%d' % (segment.upper(), i), 'imp': 2, 'host': i % 4, 'state': 'active',
+                      'note': os.urandom(pad).hex() if pad else None} for i in range(hosts)],
+           'lines': [], 'border': [], 'udp': {}}
+    d = {'format': 'arpanet-zoo-view-out', 'segment': segment, 'hop_limit': 4, 'lines': {}, 'relay': [],
+         'own': {'segment': segment, 'exported': exp['exported'], 'hash': 'x', 'export': exp}}
+    tmp = out + '.tmp'
+    json.dump(d, open(tmp, 'w'))
+    os.replace(tmp, out)
+
+
+def read_in(p):
+    try:
+        return json.load(open(p))
+    except (OSError, ValueError):
+        return {}
+
+
+def wait_in(p, pred, secs=20):
+    end = time.time() + secs
+    d = {}
+    while time.time() < end:
+        d = read_in(p)
+        if d and pred(d):
+            return d
+        time.sleep(0.25)
+    return d
+
+
+def view(e, P):
+    """The shared view: descriptions in DESC datagrams between two bridges (lib/arpaview.py)."""
+    srv = P + 3
+    e.server(ports=(srv,), relay=True)
+    ia, ib = FakeImp(P + 80, P + 81), FakeImp(P + 82, P + 83)
+    va, oa, ina = view_files(e, 'A', 'sega')
+    vb, ob, inb = view_files(e, 'B', 'segb', hosts=3)
+    e.bridge('A', 0, '127.0.0.2', P + 80, P + 81, P + 84, server='127.0.0.1:%d' % srv, view=va)
+    e.bridge('B', 1, '127.0.0.3', P + 82, P + 83, P + 85, server='127.0.0.1:%d' % srv, view=vb)
+    t0 = time.time()
+    da = wait_in(ina, lambda d: d.get('bundle', {}).get('from') == 'segb')
+    db = wait_in(inb, lambda d: d.get('bundle', {}).get('from') == 'sega')
+    check('desc-both-ways', da.get('bundle', {}).get('from') == 'segb' and db.get('bundle', {}).get('from') == 'sega'
+          and len(da['bundle']['segments'][0]['export']['hosts']) == 3,
+          'A has %s, B has %s after %.1f s' % (da.get('version'), db.get('version'), time.time() - t0))
+    x, y = exchange(ia, ib, b'view')
+    check('desc-data-unchanged', x == 5 and y == 5, 'IMP datagrams %d/5, %d/5 beside the descriptions' % (x, y))
+    v0 = da.get('version')
+    t0 = time.time()
+    write_out(ob, 'segb', 4)
+    da = wait_in(ina, lambda d: d.get('version') != v0)
+    sa, sb = e.status('A'), e.status('B')
+    check('desc-change-follows', len(da.get('bundle', {}).get('segments', [{}])[0].get('export', {}).get('hosts', []))
+          == 4, 'new version %s at A after %.1f s; B: peer has ours %s' % (
+              da.get('version'), time.time() - t0, (sb.get('view') or {}).get('peer_has_ours')))
+    # many fragments (about 60 KB that zlib cannot shrink much)
+    write_out(ob, 'segb', 40, pad=700)
+    t0 = time.time()
+    v1 = da.get('version')
+    da = wait_in(ina, lambda d: d.get('version') != v1, 30)
+    sb = e.status('B')
+    check('desc-fragments', len(da.get('bundle', {}).get('segments', [{}])[0].get('export', {}).get('hosts', [])) == 40,
+          '%d bytes in %s fragments after %.1f s (B sent %s FRAGs)' % (
+              da.get('size', 0), (da.get('size', 0) + 1023) // 1024, time.time() - t0,
+              (sb.get('view') or {}).get('counters', {}).get('frag_tx')))
+    # a forged DESC (made-up MAC) changes nothing
+    z = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    z.bind(('127.0.0.9', 0))
+    before = e.status('A')['counters']
+    b = RV.hdr(RV.T_DESC) + b'\x01' + os.urandom(8) + struct.pack('>Q', 10 ** 9) + bytes([RV.D_OFFER]) + os.urandom(30)
+    z.sendto(b + os.urandom(16), ('127.0.0.2', P + 84))
+    time.sleep(1.5)
+    after = e.status('A')['counters']
+    check('desc-forged-ignored', after['bad_mac'] > before['bad_mac'] and read_in(ina).get('version') == da.get('version'),
+          'bad_mac +%d' % (after['bad_mac'] - before['bad_mac']))
+    z.close()
+    # a restart of B: A still has B's description on disk, B gets A's again
+    e.stop('B')
+    os.unlink(inb)
+    e.bridge('B', 1, '127.0.0.3', P + 82, P + 83, P + 85, server='127.0.0.1:%d' % srv, view=vb)
+    t0 = time.time()
+    db = wait_in(inb, lambda d: d.get('bundle', {}).get('from') == 'sega', 30)
+    check('desc-after-restart', db.get('bundle', {}).get('from') == 'sega' and read_in(ina).get('version'),
+          'B has A\'s again after %.1f s' % (time.time() - t0))
+    e.stop('B')
+    # ------------------------------------------------ an older peer: no view (the same as a bridge of the code
+    # before the shared view; LINKTEST_OLD_ARPA=path/to/old/arpa runs that one)
+    old = os.environ.get('LINKTEST_OLD_ARPA')
+    e.bridge('B', 1, '127.0.0.3', P + 82, P + 83, P + 86, server='127.0.0.1:%d' % srv, arpa=old)
+    sb = e.wait('B', ['direct'], 30)
+    time.sleep(3)
+    before = e.status('A')['counters']
+    x, y = exchange(ia, ib, b'oldpeer')
+    time.sleep(6)
+    sa, sb = e.status('A'), e.status('B')
+    check('desc-old-peer', x == 5 and y == 5 and sa['counters'].get('desc_tx', 0) == before.get('desc_tx', 0) and
+          sb['counters'].get('stranger', 0) == 0 and not (sa.get('view') or {}).get('peer_speaks'),
+          '%s B: data %d/%d; A sent it no DESC (desc_tx %d), B strangers %d, A: peer speaks descriptions %s' % (
+              'old-code' if old else 'view-less', x, y, sa['counters'].get('desc_tx', 0),
+              sb['counters'].get('stranger', 0), (sa.get('view') or {}).get('peer_speaks')))
+    e.stop('A')
+    e.stop('B')
+    # ------------------------------------------------ through the relay (forced): descriptions too
+    os.unlink(ina)
+    e.bridge('A', 0, '127.0.0.2', P + 80, P + 81, P + 87, server='127.0.0.1:%d' % srv, view=va, relay='force')
+    e.bridge('B', 1, '127.0.0.3', P + 82, P + 83, P + 88, server='127.0.0.1:%d' % srv, view=vb, relay='force')
+    sa = e.wait('A', ['relayed'], 30)
+    da = wait_in(ina, lambda d: d.get('bundle', {}).get('from') == 'segb', 30)
+    check('desc-relayed', sa.get('state') == 'relayed' and da.get('bundle', {}).get('from') == 'segb',
+          'A %s; description %s' % (sa.get('state'), da.get('version')))
+    e.stop('A')
+    e.stop('B')
+    e.stop('srv')
+    ia.close()
+    ib.close()
 
 
 def ipv6(e, P):
@@ -297,6 +426,15 @@ def main():
     e = Env()
     P = BASE
     srv = P
+    if os.environ.get('LINKTEST_ONLY') == 'view':
+        try:
+            view(e, P)
+        finally:
+            e.close()
+        bad = [n for n, ok in RESULTS if not ok]
+        print('%d/%d PASS%s  (logs in %s)' % (len(RESULTS) - len(bad), len(RESULTS),
+                                             '; FAILED: ' + ', '.join(bad) if bad else '', e.dir))
+        sys.exit(1 if bad else 0)
     try:
         # ---------------------------------------------------------------- rendezvous, direct
         e.server(ports=(srv, srv + 1))
@@ -525,6 +663,7 @@ def main():
         e.stop('A')
         e.stop('B')
         e.stop('srv')
+        view(e, P)
         ipv6(e, P)
         conflict(e, P)
     finally:

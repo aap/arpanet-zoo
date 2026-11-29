@@ -164,7 +164,12 @@ processes looked at; cheap):
      "lines": [{"imps": [a, b], "mi": [ka, kb], "ports": [pa, pb], "config", "local", "note"}]}
 
 `config` is `active | planned | offline` (lines also `inactive`: an end is
-not active); `local` = the entry comes from an overlay.
+not active); `local` = the entry comes from an overlay.  With the shared
+view (below) a foreign node or segment learned over a line has `learned`:
+`{origin, path, hops, via, line, received, version, exported,
+signed_by_origin}`; a segment has `source` (`line` or `file`), and the
+whole `view` (as in `status --json`, without ages) when there are joining
+lines through bridges.
 
 `arpa status --json` is the live state (a few seconds: it may wait for an
 IMP's next status file):
@@ -178,6 +183,23 @@ IMP's next status file):
                 "address": {...}, "pid", "since", "evidence": [...],
                 "imp_sees_ready": true|false|null, "installed": false (only when not)}],
      "lines": [{"imps": [a, b], "state": "up|half|down|planned|inactive", "evidence": [...]}]}
+
+With foreign segments: a foreign node's `state` is one of `seen`,
+`reachable`, `silent`, `no route`, `unknown`; it has `reach` (`{reachable,
+imp, tables, by: [{imp, line, next}]}`: which of our IMPs' routing tables
+have a path, over which line, to which next IMP; null when none of our
+IMPs runs), `origin` (the `learned` facts plus `age` and a `text` such as
+"c via b (passed on, not signed by c), over line 49-2, 3 min ago") and,
+for a host after `arpa ping`, `ping` (`{time, ok, replies, ms, output,
+via}`).  At the top, with joining lines through bridges: `view` =
+`{settings, peers: [{line, id, segment, from, version, received, age,
+made, accept, publish, segments_direct, segments_via, imps: {direct, via},
+hosts: {direct, via}, bridge: {state, view: {peer_speaks, ours,
+peer_has_ours, theirs, receiving, counters}}}], segments, rejected:
+[{segment, path, line, why}], conflicts: [{kind, what, segments,
+action}], manual_wins, warnings}`, and `host_tables` = `[{id, name, cage,
+format, state, why, changes, action, how}]` (also whenever a table is
+stale).
 
 `arpa web` (doc/web.md) is that web view.  Join the two by `id` (nodes) and by `imps` (lines).  A web page polls
 `status --json` every 10-30 s; the actions map to `arpa up|down|install
@@ -336,11 +358,16 @@ nothing of it is started, stopped or opened here.
   also one of our machines and that we bind too (two segments on one
   computer must use port offsets that do not overlap).
 * **What is seen of them** (`arpa status`, the page): a foreign IMP is
-  `seen` when one of our IMPs receives on its line to it, `silent` when our
-  IMP runs and hears nothing, `unknown` otherwise (no line of ours to it);
-  a foreign host is judged by its IMP and its own state stays `unknown`
-  (probing whether a host answers is not done: it would mean opening a
-  connection to it).  A joining line is `up` when our end receives.
+  `seen` when one of our IMPs receives on its line to it, `reachable` when
+  the routing table of one of our IMPs has a path to it, `silent` when our
+  IMP on its line runs and hears nothing, `no route` when our running IMPs'
+  tables have none, `unknown` otherwise; a foreign host is judged by its
+  IMP (probing whether the host itself answers is done only on request:
+  `arpa ping HOST`, "The shared view").  A joining line is `up` when our
+  end receives.
+* Over a joining line through bridges the exports are exchanged by the
+  bridges themselves, and passed on to the segments behind: "The shared
+  view" below.
 * **Admin is refused**: `arpa up|down|console|tty|install|hosts` on a
   foreign node stop with exit status 2 and "belongs to segment NAME"; the
   web API answers 403; the page shows a NOT OURS mark instead of the
@@ -582,6 +609,146 @@ symmetric IPv4 NAT (direct over IPv6), one side without IPv6 (IPv4 as
 before), a server over IPv4 only (still direct over IPv6), no common
 family, and the relay joining it.
 
+## The shared view: everybody sees the whole network
+
+Exchanging `arpa export` files by hand gives each side its neighbour's
+hosts, but only while somebody remembers to do it again, and never the
+segments behind the neighbour.  Over a joining line *through bridges*
+there is an authenticated channel anyway; the descriptions now travel
+over it (`lib/arpaview.py`; the datagram layouts are in
+tools/rendezvous.py).  After `arpa link add` and `arpa up` the other
+side's IMPs and hosts appear by themselves, and so do those of the
+segments behind it.
+
+**What travels.**  A *bundle*: `{"format": "arpanet-zoo-view", "v": 1,
+"from": SENDER, "segments": [{"segment": ORIGIN, "path": [ORIGIN, ...,
+SENDER], "exported", "hash", "export": {...}}]}`.  The sender's own entry
+is its `arpa export` (IMPs, hosts, own lines, border ends: no secrets, no
+local paths; `contact` left out) with path `[SENDER]`; an entry it passes
+on keeps the path it came by, with the sender appended.  A sender passes
+on only what it accepted itself (the rules below), never what came to it
+over the same line (split horizon), never an entry whose path contains the
+peer, and nothing longer than its hop limit.  `arpa export --full` prints
+the same bundle (for the manual path: a bundle file named in `"foreign"`
+is imported like one that came over a line).
+
+**On the wire.**  DESC datagrams, a new type (10) of the bridge protocol,
+with the side, session, sequence number and HMAC of the line like DATA:
+the same key, the same replay window, accepted only from the peer's
+current session.  Operations: OFFER (hash, time, size, number of
+fragments), WANT (hash and a bitmap of the missing fragments), FRAG (at
+most 1024 bytes of the zlib-compressed JSON; 1103 bytes with the relay
+header, under every MTU we meet), HAVE (hash: complete).  The receiver
+pulls: it answers an OFFER of a version it does not have with WANT, asks
+again every second while fragments are missing (64 per WANT), checks the
+SHA-256 of the whole, decompresses at most 4 MB, checks the bundle's form
+and stores it; then HAVE.  The sender offers a version every 5 s until
+the peer has it, then every 60 s (one OFFER and one HAVE a minute), and at
+once when it changes or the peer restarts.  Limits: 512 fragments (512 KB
+compressed), 64 segments per bundle, 64 IMPs and 256 hosts per segment.
+
+**Compatibility.**  A bridge sets a new bit (P_DESC, 4) in the flags of
+its PEER datagrams and sends DESC only to a peer whose PEER datagrams have
+it.  A bridge of the previous code ignores unknown flag bits and never
+sets this one, so it never gets a DESC (it would count one as a
+`stranger` and drop it); the line itself is unchanged
+(tests/link.py `desc-old-peer`, also run against the previous commit's
+bridge).  The rendezvous server relays DESC only from this version on: a
+line that is **relayed** through a server of the previous code carries
+the IMPs' traffic as before but no descriptions (update tools/rendezvous.py
+on the server).  An `arpa up IMP` of the new code starts a bridge of the
+old code again (its configuration changed), which drops the line for a
+few seconds.
+
+**Where it is kept** (the runtime of the machine that runs the bridge,
+never the repository): `RUNTIME/view/out.json` (our export and what we
+pass on, written by `arpa gen` and by `arpa _view`, which a bridge runs
+when a file of the description, links.local.json, the profile or a
+received bundle is newer than out.json; the export's time stamp is kept
+while its content does not change, so that an unchanged description is
+an unchanged version), `RUNTIME/view/in/line-A-B.json` (the bundle
+received over line A-B, with when it came and its version).  What came
+stays when the peer goes away (the host tables do not flap); `arpa peers`
+and the page show its age.
+
+**Importing** (every `arpa` command, `Net`): each bundle received over a
+current joining line whose setting accepts descriptions gives foreign
+segments, as if their exports were in `peers/`.  Per origin the shortest
+path wins (then the newest).  Not accepted, with the reason in `arpa
+peers`:
+
+* our own description come back, or one whose path contains us (loops);
+* one that claims an IMP number, a host name, nickname or alias, or a host
+  address of ours, or puts a host on one of our IMPs ("a segment never
+  accepts a description that claims its own nodes"): the whole segment;
+* more hops than the hop limit (default 4), or more than one with
+  `"direct_only": true`; a segment named in `"refuse"`; anything over a
+  line with `accept_description: false`.
+
+Two other segments that claim the same IMP number, host name or host
+address are a **conflict**: shown in `arpa list`, `arpa status`, `arpa
+peers` and as a warning, and neither claim is used (no host table gets
+either; hosts on an IMP in conflict go with it) until one side changes.
+A manual `"foreign"` segment whose file is there wins over what a line
+brings of the same segment (`arpa peers` says so: remove the file to
+follow the line); one whose file is missing is taken over by the line (its
+placeholders included).  The local name of a learned segment: a manual
+segment of the same name, else the segment of a placeholder IMP it
+claims (so `examples/segment-mit.json`'s placeholders for `zoo` get aap's
+segment), else its own name.  Host names must be letters, digits and `-`,
+a letter first, at most 39 characters (what TENEX, TOPS-20 and ELF take;
+ELF at most 12: a longer foreign name is left out of ELF's table, which
+reaches that host by number); a host with another name is shown by number
+only and kept out of every table, an unacceptable nickname is dropped.
+IMP names are always `IMP n` (a learned name cannot collide with ours).
+
+**Settings.**  Per line: `"accept_description"` and
+`"publish_description"` (true or false) in the link's entry in
+links.local.json (`arpa link new/add` write both true: the peer is
+authenticated by the line's secret), or in the line's `via`; without
+either, true.  For the whole view: `"view": {"hop_limit": 4,
+"direct_only": false, "refuse": [SEGMENT...]}` in the description or in
+links.local.json (which wins; `arpa peers accept|refuse NAME` and `arpa
+peers direct-only yes|no` write it there).  `refuse` refuses a segment's
+own description wherever it comes from; refusing a direct neighbour
+(`arpa peers refuse mit` or `refuse 12-6`) turns off the line's
+`accept_description`, which refuses everything over it.
+
+**Trust.**  A direct neighbour's own description is authenticated by the
+line's secret: only the holder of the secret can have sent it.  A
+description it passes on is **not signed by its origin**: A shares no
+secret with C, so what A learns of C via B is what B says of C.  B can
+invent segments, leave hosts out, or claim free addresses for C.  It
+cannot take over A's own IMPs, names or addresses (refused), and it can
+make up nothing that A's IMPs would route to unless the line to it is
+real: the view only names hosts, it creates no lines.  Such nodes are
+marked "via B" (`arpa list` WHERE `[c via b]`, `learned.signed_by_origin:
+false`, `arpa peers`); `"direct_only": true` accepts only what each
+neighbour says of itself.  The host tables are not changed in the running
+systems by any of this (that needs `arpa hosts`, below), so a lie in a
+passed-on description costs at most a wrong name in a table that the
+operator chose to load.  Within the line's own threat model nothing
+changes: a party on the path can drop DESC datagrams (the view then stays
+as it was), not forge or replay them.
+
+**Lines without a bridge** (address and port in the exports, mode A
+machines) carry no descriptions: the manual path (`arpa export`, a file
+in `peers/`) stays as it was, `arpa export --full` adds what we pass on.
+
+**What is seen of the far nodes.**  IMP 3050's routing table (RUT, in the
+status file since the backbone round) says for every IMP whether it is
+reachable and over which of our IMP's lines.  A foreign IMP is now `seen`
+(our IMP receives on its line to it), `reachable` (the table of one of our
+running IMPs has a path to it: "IMP 4 is reachable through IMP 2 (routing
+table of our IMP 49: line 1, to IMP 2)"), `silent` (our IMP on its line
+hears nothing, and no table has a path), `no route` (our IMPs' tables have
+none) or `unknown` (no running IMP of ours to ask).  `reachable` says that
+a path is there, not that the IMP's hosts are up.  A foreign host gets its
+IMP's state (`seen` or `reachable`); the host itself is probed only by
+`arpa ping HOST` (one NCP echo, three times, from the Linux NCP host;
+the answer kept in RUNTIME/view/ping/ID.json and shown as `ping` in
+status), never periodically.
+
 ## Host tables
 
 Every system's table holds every host of the network: ours (on any
@@ -590,6 +757,15 @@ so that the same network gives the same table on every machine and in every
 segment (before this round the order of the description).  The table is
 part of a system's disks or binary, so after a change of the hosts (a new
 host, a peer's new export) `arpa status` says "host table changed" and:
+
+`arpa status` lists our systems whose table is stale (`host_tables` in
+`--json`: per host `current`, `stale` with the hosts that are new or gone
+since, `unknown` or `n/a`, and the command), compared with the table that
+the description gives now, so also right after a neighbour's description
+changed; the cages keep a copy of the table they installed
+(`nodes/ID/installed-hosts.txt`) for the list of changes.  `arpa hosts
+--all-stale` does the TENEXes among them.  Nothing is loaded by itself:
+loading restarts the system.
 
 * **TENEX**: `arpa hosts NODE` (the system up) loads the new table into the
   running system without reinstalling: a 7-track DUMPER tape with
@@ -624,6 +800,15 @@ host, a peer's new export) `arpa status` says "host table changed" and:
   except on lines through bridges ("Joining lines through NAT").
 * The page's TELNET/FTP buttons need the Linux NCP host on the control
   machine (`arpa telnet` works from anywhere).
-* Whether a foreign host answers is not probed.
+* Whether a foreign host answers is probed only by `arpa ping HOST` (an NCP
+  echo from the Linux NCP host, which must be on this machine).
+* Descriptions travel only over joining lines through bridges, and are
+  imported from the bridges of the control machine: a bridge on another
+  machine of a mode A segment keeps what it receives in that machine's
+  runtime, where the control does not read it yet (the agents get the
+  control's view, so every machine builds the same host tables).
+* A line relayed through a rendezvous server of the previous code carries
+  no descriptions (the server relays only PEER and DATA): update the
+  server.
 * `arpa telnet/ftp` need the Linux NCP host up; ncp-telnet has no command
   mode (`^]` leaves).

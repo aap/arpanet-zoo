@@ -400,7 +400,8 @@ class Bridge:
         self.fw = {} if cfg.get('simulate_firewall') else None    # destination -> last time we sent there
         self.c = dict.fromkeys(('imp_rx', 'imp_tx', 'imp_drop', 'peer_rx', 'peer_tx', 'relay_rx', 'relay_tx',
                                 'srv_rx', 'srv_tx', 'bad_mac', 'stranger', 'replay', 'stale', 'peer_restarts',
-                                'moves', 'relay_refused', 'fw_drop', 'rx4', 'rx6', 'tx4', 'tx6'), 0)
+                                'moves', 'relay_refused', 'fw_drop', 'rx4', 'rx6', 'tx4', 'tx6', 'desc_rx',
+                                'desc_tx'), 0)
         self.next_status = 0
         self.imp_seq = 0                # our own numbering of datagrams to the IMP (renumber)
         self.local = cfg.get('local', True)
@@ -416,6 +417,16 @@ class Bridge:
         self.look_v6(time.time(), first=True)
         if self.no6 and cfg.get('ipv6') is True:
             self.event('no IPv6: %s' % self.no6)
+        # the shared view (lib/arpaview.py): our description to the peer, its to us, in DESC datagrams --
+        # only when the peer's PEER datagrams say it speaks them (an older bridge never gets one)
+        self.view = None
+        if cfg.get('view'):
+            try:
+                import arpaview
+            except ImportError:         # (alone, as a test peer: no view)
+                arpaview = None
+            if arpaview:
+                self.view = arpaview.DescLink(self, cfg['view'])
 
     # -- bookkeeping
     def event(self, msg):
@@ -540,7 +551,7 @@ class Bridge:
 
     def peer_pkt(self, now):
         flags = (RV.P_HEAR_DIRECT if now - self.t_direct < DEAD else 0) | \
-            (RV.P_HEAR_RELAY if now - self.t_relay < DEAD else 0)
+            (RV.P_HEAR_RELAY if now - self.t_relay < DEAD else 0) | (RV.P_DESC if self.view else 0)
         b = RV.hdr(RV.T_PEER) + bytes([self.side]) + self.session + struct.pack(
             '>QQQ', self.sts, RV.ms(), self.next_seq()) + bytes([flags]) + (self.psess or b'\0' * 8)
         return b + RV.mac(self.key, b)
@@ -548,6 +559,24 @@ class Bridge:
     def data_pkt(self, payload):
         b = RV.hdr(RV.T_DATA) + bytes([self.side]) + self.session + struct.pack('>Q', self.next_seq()) + payload
         return b + RV.mac(self.key, b)
+
+    def peer_reachable(self, now):
+        """Something sent to the peer now gets there (as far as we know)."""
+        return bool((self.paddr and now - self.t_direct < DEAD) or (self.relaying and self.relay_both(now)))
+
+    def send_desc(self, op, body):
+        """A DESC datagram (lib/arpaview.py) the way the IMP's datagrams go."""
+        now = time.time()
+        b = RV.hdr(RV.T_DESC) + bytes([self.side]) + self.session + struct.pack('>Q', self.next_seq()) + \
+            bytes([op]) + body
+        b += RV.mac(self.key, b)
+        if self.direct_both(now) or (not self.relaying and self.paddr and now - self.t_direct < DEAD):
+            self.sendto(b, self.paddr, 'desc_tx')
+        elif self.relaying and self.peer_registered:
+            self.c['desc_tx'] += 1
+            self.via_relay(b, now)
+        elif self.paddr:
+            self.sendto(b, self.paddr, 'desc_tx')
 
     def relay_server(self, now):
         """The server we relay through: one that offers it and answers (IPv4 first)."""
@@ -675,7 +704,8 @@ class Bridge:
                 if any(x['rx'] for x in self.srv.values()) else None,
                 'simulate_firewall': self.fw is not None,
                 'imp_port': self.cfg.get('imp_port'), 'bridge_port': self.cfg.get('bridge_port'),
-                'counters': dict(self.c), 'events': self.events}
+                'counters': dict(self.c), 'events': self.events,
+                'view': self.view.status(now) if self.view else None, 'config': self.cfg.get('_sha')}
 
     def write_status(self, now):
         p = self.cfg.get('status')
@@ -760,6 +790,7 @@ class Bridge:
             if not RV.fresh(ts, now):
                 self.c['stale'] += 1
                 return
+            newsess = sess != self.psess
             if sess != self.psess:
                 if self.psess is not None and sts <= self.psts:
                     self.c['stale'] += 1        # an older session of the peer (a replay)
@@ -777,6 +808,8 @@ class Bridge:
                 return
             self.c['relay_rx' if relayed else 'peer_rx'] += 1
             self.learned(src, relayed, now)
+            if self.view:
+                self.view.on_peer_flags(flags, newsess)
             if heard == self.session:
                 if flags & RV.P_HEAR_DIRECT:
                     self.t_hears_direct = now
@@ -809,6 +842,26 @@ class Bridge:
                     self.c['imp_tx'] += 1
                 except OSError:
                     pass                        # the IMP is not running (yet): it will be
+        elif t == RV.T_DESC and self.view:
+            if len(b) < 4 + 1 + 8 + 8 + 1 + RV.MACLEN or len(b) > RV.MAXPKT:
+                self.c['stranger'] += 1
+                return
+            if not RV.ok_mac(self.key, b[:-RV.MACLEN], b[-RV.MACLEN:]):
+                self.c['bad_mac'] += 1
+                return
+            side, sess, seq = b[4], b[5:13], struct.unpack('>Q', b[13:21])[0]
+            if side == self.side:
+                self.c['bad_mac'] += 1
+                return
+            if sess != self.psess:
+                self.c['stale'] += 1
+                return
+            if not self.accept_seq(sess, seq):
+                self.c['replay'] += 1
+                return
+            self.c['desc_rx'] += 1
+            self.learned(src, relayed, now)
+            self.view.on_desc(b[21], b[22:-RV.MACLEN], now)
         else:
             self.c['stranger'] += 1
 
@@ -935,6 +988,8 @@ class Bridge:
             self.next_reg = now
             self.cands_t = now
             self.new_round(now, 'peer lost')
+        if self.view:
+            self.view.tick(now)
         # the relay: when allowed, offered, and punching has not worked
         if self.relay_cfg and self.relay_cfg != 'force' and self.mode == 'rendezvous':
             if self.direct_both(now):
@@ -1026,7 +1081,9 @@ class Bridge:
 def bridge_main(cfgfile):
     """arpa _bridge CONFIG"""
     import signal
-    cfg = json.load(open(cfgfile))
+    raw = open(cfgfile, 'rb').read()
+    cfg = json.loads(raw)
+    cfg['_sha'] = __import__('hashlib').sha256(raw).hexdigest()[:16]
     if not cfg.get('secret'):
         die('bridge %s: no secret for line id %r in links.local.json on this machine (arpa link add, '
               'or arpa deploy copies it)' % (cfgfile, cfg.get('id')))
@@ -1086,6 +1143,9 @@ def bridge_config(net, imp, k, ln):
         cfg['server'] = via['rendezvous'] if isinstance(via['rendezvous'], list) else str(via['rendezvous'])
     elif mode == 'connect':
         cfg['connect'] = via['connect'] if isinstance(via['connect'], list) else str(via['connect'])
+    if ln.get('border') and Z:
+        import arpaview
+        cfg['view'] = arpaview.bridge_view_cfg(net, imp, ln)
     return cfg
 
 
@@ -1129,9 +1189,30 @@ def bridge_pid(imp, k):
 def start_bridges(net, imp):
     """Start the bridges of IMP's line ends that have none running; [messages]."""
     msgs = []
+    import hashlib
     for k, p, cfg in write_bridge_configs(net, imp):
-        if bridge_pid(imp, k):
-            continue
+        pid = bridge_pid(imp, k)
+        if pid:
+            # a bridge started with another configuration (this arpa's view settings, a changed via):
+            # started again, so that it uses the present one (the line is down for a few seconds)
+            try:
+                run_sha = json.load(open(os.path.join(imp.dir, 'bridge-mi%d.status' % k))).get('config')
+            except (OSError, ValueError):
+                run_sha = None
+            new_sha = hashlib.sha256(open(p, 'rb').read()).hexdigest()[:16]
+            if run_sha == new_sha:
+                continue
+            import signal
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+            for _ in range(30):
+                if not bridge_pid(imp, k):
+                    break
+                time.sleep(0.1)
+            msgs.append('bridge mi%d: its configuration changed (%s): starting it again' % (
+                k, 'it was started by an older arpa' if run_sha is None else 'now %s' % new_sha))
         if not cfg.get('secret'):
             msgs.append('bridge mi%d: NO SECRET for line id %r in %s (arpa link new / add)' % (
                 k, cfg['id'], links_path()))
@@ -1362,7 +1443,10 @@ def link_new(net, args):
     if lid in d['links']:
         die('link id %s exists already (arpa link show; arpa link forget %s)' % (lid, lid))
     entry = {'id': lid, 'line': [a, b], 'secret': binascii.hexlify(os.urandom(32)).decode(), 'via': via,
-             'created': time.strftime('%Y-%m-%d %H:%M'), 'from': net.name}
+             'created': time.strftime('%Y-%m-%d %H:%M'), 'from': net.name,
+             # the shared view (lib/arpaview.py): the peer is authenticated by the secret, so its
+             # description is taken (arpa peers refuse NAME); ours goes to it
+             'accept_description': True, 'publish_description': True}
     if o['--server-key']:
         entry['server_key'] = o['--server-key']
     d['links'][lid] = entry
@@ -1403,7 +1487,12 @@ def link_add(net, args):
     if e['id'] in d['links'] and d['links'][e['id']].get('secret') != e['secret']:
         die('link id %s exists here with another secret (arpa link forget %s first)' % (e['id'], e['id']))
     entry = {'id': e['id'], 'line': e['line'], 'secret': e['secret'], 'via': via,
-             'created': time.strftime('%Y-%m-%d %H:%M'), 'from': e.get('from')}
+             'created': time.strftime('%Y-%m-%d %H:%M'), 'from': e.get('from'),
+             'accept_description': True, 'publish_description': True}
+    old = d['links'].get(e['id']) or {}
+    for k in ('accept_description', 'publish_description'):
+        if k in old:
+            entry[k] = old[k]           # (adding the same token again keeps what arpa peers set)
     if e.get('server_key'):
         entry['server_key'] = e['server_key']
     d['links'][e['id']] = entry
