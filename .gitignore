@@ -1,0 +1,7 @@
+# runtime (disk packs, logs, sockets, clones): never in git
+/run
+# local overlays: machines and paths of this computer only
+network.local.json
+*.local.json
+__pycache__/
+core.*

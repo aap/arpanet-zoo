@@ -1,0 +1,257 @@
+diff --git a/net/README.md b/net/README.md
+index 158808d..3925742 100644
+--- a/net/README.md
++++ b/net/README.md
+@@ -41,7 +41,11 @@ applies:
+   words, in FTP's paged mode) came back to the host as an incomplete
+   transmission: the IMP had filled its eighth packet without seeing the end
+   and took the message as too long.  (Shorter messages got an empty last
+-  packet, which did no harm.)  An `ext/open-simh` set up before this patch
++  packet, which did no harm.)  A message of exactly 32 bits (a
++  leader only, as the NOPs of hosts with 16- or 32-bit words: ELF, the
++  Linux NCP) is the exception: the IMP reads the leader in one transfer and
++  takes an end flagged with its second word as "less than 32 bits" (error
++  in leader), so its end comes in an empty transfer after it, as before.  An `ext/open-simh` set up before this patch
+   needs `./setup.sh` once more.
+ 
+ `imp.sh` also deposits two patches into the IMP program; its comments
+diff --git a/net/h316-eom.patch b/net/h316-eom.patch
+index 8f80acf..4043e48 100644
+--- a/net/h316-eom.patch
++++ b/net/h316-eom.patch
+@@ -15,7 +15,7 @@
+      // Make note of the host ready bit.
+      PHIDB(line)->ready = !! (PHIDB(line)->rxdata[0] & PFLG_READY);
+      // Exclude the flags from the count.
+-@@ -593,6 +595,13 @@
++@@ -593,6 +595,19 @@
+    for (i = 0; i < count; i ++)
+      * (pdata + i) = PHIDB(line)->rxdata[PHIDB(line)->rxnext++];
+    hi_debug_msg (line, next, count, "received");
+@@ -23,8 +23,14 @@
+ +  // word.  If this transfer took the rest of the final UDP packet, the message
+ +  // ends here, not in a separate empty transfer: an IMP that has filled its
+ +  // eighth packet must see the end now, or it takes the message as too long.
+++  //   Not so for a message of exactly 32 bits (only a leader, as the NOP of
+++  // a host with 16- or 32-bit words), whose end would come with the second
+++  // leader word: the IMP reads the leader in one two-word transfer and takes
+++  // an end of message seen right after it for a message "less than 32 bits"
+++  // (HISHRT: error in leader).  Its end comes with the next, empty transfer.
+ +  if (count > 0 && PHIDB(line)->rxnext >= PHIDB(line)->rxsize
+-+      && (PHIDB(line)->rxdata[0] & PFLG_FINAL))
+++      && (PHIDB(line)->rxdata[0] & PFLG_FINAL)
+++      && !(PHIDB(line)->rxsize == 3 && count == 2))
+ +    PHIDB(line)->eom = TRUE;
+  
+    // Now would be a good time to worry about whether a receive is pending!
+diff --git a/setup.sh b/setup.sh
+index 5fbadc8..5a99cbb 100755
+--- a/setup.sh
++++ b/setup.sh
+@@ -1,9 +1,13 @@
+ #!/bin/sh
+ # Fetch the submodules and build the host side: the KA10 simulator and the
+ # tools that write DECtapes and DUMPER tapes.
++# PDP10KA=file (and PDP10KI=file, H316=file): simulators built elsewhere (for
++# example by arpanet-zoo), which run.sh and imp.sh are then given the same
++# way; ext/ka10-simh (ext/open-simh) is then neither fetched nor built.
+ cd "$(dirname "$0")" || exit 1
+ git submodule update --init --depth 1 ext/tenex ext/imsss ext/build-tenex || exit 1
+-git submodule update --init ext/tools ext/ka10-simh || exit 1
++git submodule update --init ext/tools || exit 1
++[ -n "$PDP10KA" ] || git submodule update --init ext/ka10-simh || exit 1
+ # Fixes to the tools that are not upstream (lib/tools-patches), applied to the
+ # working tree only: the submodule stays at its pinned commit.
+ ( cd ext/tools &&
+@@ -14,15 +18,22 @@ git submodule update --init ext/tools ext/ka10-simh || exit 1
+ for t in tendmp mini-dumper cat36; do
+     [ -x ext/tools/$t ] || { echo "tool not built: ext/tools/$t"; exit 1; }
+ done
++if [ -n "$PDP10KA" ]; then
++    [ -x "$PDP10KA" ] || { echo "no simulator: PDP10KA=$PDP10KA"; exit 1; }
++else
+ ( cd ext/ka10-simh && make pdp10-ka >/dev/null 2>&1; [ -x BIN/pdp10-ka ] ) ||
+     { echo "simulator not built: ext/ka10-simh"; exit 1; }
+ # The KI10 simulator, for SUMEX (sumex/); the KA10 systems do not need it.
+ ( cd ext/ka10-simh && make pdp10-ki >/dev/null 2>&1; [ -x BIN/pdp10-ki ] ) ||
+     echo "KI10 simulator not built (ext/ka10-simh): the KA10 systems run, but not SUMEX"
++fi
+ # The IMP simulator: Open SIMH's H316 with net/h316-udp.patch (UDP errors are
+ # not fatal, the IMP's ready line is repeated) and net/h316-eom.patch (the
+ # host interface flags the end of a message with its last word), applied to
+ # the working tree; rebuilt when a patch was applied.
++if [ -n "$H316" ]; then
++    [ -x "$H316" ] || echo "no IMP simulator: H316=$H316"
++else
+ git submodule update --init ext/open-simh || exit 1
+ ( cd ext/open-simh &&
+   for p in ../../net/h316-udp.patch ../../net/h316-eom.patch; do
+@@ -30,4 +41,5 @@ git submodule update --init ext/open-simh || exit 1
+   done &&
+   { [ -x BIN/h316 ] || make h316 >/dev/null 2>&1; } && [ -x BIN/h316 ] ) ||
+     echo "IMP simulator not built (ext/open-simh): the systems run, but without network"
++fi
+ echo "ready: system-c/run.sh install"
+diff --git a/sri-ai/mkmedia.sh b/sri-ai/mkmedia.sh
+index 54fc446..1ef5341 100755
+--- a/sri-ai/mkmedia.sh
++++ b/sri-ai/mkmedia.sh
+@@ -4,6 +4,7 @@
+ # and media/userland.tap.  The monitor is taken from $MON (default: the seed);
+ # media/boot-mon says which one is on the DECtape.
+ if [ -n "$MON" ]; then MON=$(cd "$MON" 2>/dev/null && pwd) || { echo "no such directory: MON"; exit 1; }; fi
++if [ -n "$HOSTS" ]; then HOSTS=$(cd "$(dirname "$HOSTS")" 2>/dev/null && pwd)/$(basename "$HOSTS") || exit 1; export HOSTS; fi
+ cd "$(dirname "$0")" || exit 1
+ MON=${MON:-$PWD/../seed/sri-ai}
+ T=$PWD/../ext/tools; B=../ext/build-tenex/install
+@@ -41,7 +42,7 @@ echo "media/boot.dta: $MON"
+ # directory and a checksum of its files and those).
+ U=$(cd ../seed/userland && pwd)
+ [ -n "$USERLAND" ] && { U=$(cd "$USERLAND" 2>/dev/null && pwd) || { echo "no such directory: USERLAND"; exit 1; }; }
+-id="$U $(cat "$U"/* ../userland/hosts.txt ../userland/sysjob.run ../userland/mktape.sh | cksum)"
++id="$U $(cat "$U"/* "${HOSTS:-../userland/hosts.txt}" ../userland/sysjob.run ../userland/mktape.sh | cksum)"
+ if [ ! -e media/userland.tap ] || [ "$(cat media/userland-dir 2>/dev/null)" != "$id" ]; then
+     USERLAND=$U ../userland/mktape.sh media/userland.tap || exit 1
+     echo "$id" > media/userland-dir
+diff --git a/sri-ai/run.sh b/sri-ai/run.sh
+index f31bd60..4381588 100755
+--- a/sri-ai/run.sh
++++ b/sri-ai/run.sh
+@@ -18,14 +18,20 @@
+ # USERLAND=dir (install) takes the userland's built files from there instead
+ # of ../seed/userland, for example ../userland/work/bin (userland/rebuild.sh).
+ # PORTOFFSET=n moves the TCP and UDP ports.  Terminal lines: telnet localhost 12348+n.
++# For a network described elsewhere (arpanet-zoo) these can also be given
++# one by one: DCPORT=port (the terminal lines), IMPLINK=local:host:remote
++# (the UDP link to the IMP, as for simh's attach -u), HOSTS=file (the host
++# table instead of ../userland/hosts.txt), PDP10KA=file (another build of
++# the simulator).
+ # SRI-AI has no clock with the date: every start asks for it, and the do-files
+ # answer with SRIDATE (mm/dd/yy hh:mm), by default today and now in 1975.
+ if [ -n "$MON" ]; then MON=$(cd "$MON" 2>/dev/null && pwd) || { echo "no such directory: MON"; exit 1; }; fi
+ if [ -n "$USERLAND" ]; then USERLAND=$(cd "$USERLAND" 2>/dev/null && pwd) || { echo "no such directory: USERLAND"; exit 1; }; fi
++if [ -n "$HOSTS" ]; then HOSTS=$(cd "$(dirname "$HOSTS")" 2>/dev/null && pwd)/$(basename "$HOSTS") && [ -s "$HOSTS" ] || { echo "no such file: HOSTS"; exit 1; }; export HOSTS; fi
+ cd "$(dirname "$0")" || exit 1
+ NET=; MODE=
+ for a in "$@"; do case "$a" in net) NET=1;; *) MODE=$a;; esac; done
+-SIM=../ext/ka10-simh/BIN/pdp10-ka
++SIM=${PDP10KA:-../ext/ka10-simh/BIN/pdp10-ka}
+ [ -x $SIM ] || { echo "run ../setup.sh first"; exit 1; }
+ O=${PORTOFFSET:-0}
+ case "$MODE" in
+@@ -35,7 +41,7 @@ esac
+ MON=$(cd "${MON:-../seed/sri-ai}" 2>/dev/null && pwd)
+ [ -e "$MON/tenex.sav" ] || { echo "no monitor in ${MON:-../seed/sri-ai}"; exit 1; }
+ BOOTDIR=$MON SYSTAPE=media/boot.dta USERTAPE=media/userland.tap
+-DCPORT=$((12348+O)) DBUGSW=${DBUGSW:-1}
++DCPORT=${DCPORT:-$((12348+O))} DBUGSW=${DBUGSW:-1}
+ # today in 1975 (which has no 29 February), at the next minute, and never
+ # before the time TENEX had at the end of the last run on these packs
+ # (media/tenex-end, written below; or the packs' last change plus a minute):
+@@ -59,7 +65,7 @@ export MON BOOTDIR SYSTAPE USERTAPE DCPORT DBUGSW SRIDATE CTYNL
+     [ "$(cat media/boot-mon 2>/dev/null)" = "$MON" ] || ./mkmedia.sh || exit 1
+ # SRI-AI is host 102 octal = 66 = host 1 on IMP 2 (PARAMS.AI LHOSTN 102).
+ if [ -n "$NET" ]; then
+-    printf 'set imp ncp\nset imp nodhcp\nattach -u imp %s\n' $((24052+O)):localhost:$((24051+O)) > media/net.do
++    printf 'set imp ncp\nset imp nodhcp\nattach -u imp %s\n' ${IMPLINK:-$((24052+O)):localhost:$((24051+O))} > media/net.do
+ else
+     : > media/net.do
+ fi
+diff --git a/sumex/run.sh b/sumex/run.sh
+index 44584c1..2c86a6e 100755
+--- a/sumex/run.sh
++++ b/sumex/run.sh
+@@ -20,7 +20,7 @@
+ if [ -n "$MON" ]; then MON=$(cd "$MON" 2>/dev/null && pwd) || { echo "no such directory: MON"; exit 1; }; fi
+ cd "$(dirname "$0")" || exit 1
+ MODE=$1
+-SIM=../ext/ka10-simh/BIN/pdp10-ki
++SIM=${PDP10KI:-../ext/ka10-simh/BIN/pdp10-ki}
+ [ -x $SIM ] || { echo "no KI10 simulator: run ../setup.sh first"; exit 1; }
+ O=${PORTOFFSET:-0}
+ case "$MODE" in
+diff --git a/system-c/mkmedia.sh b/system-c/mkmedia.sh
+index 2d945eb..aafedba 100755
+--- a/system-c/mkmedia.sh
++++ b/system-c/mkmedia.sh
+@@ -4,6 +4,7 @@
+ # and media/userland.tap.  The monitor is taken from $MON (default: the seed);
+ # media/boot-mon says which one is on the DECtape.
+ if [ -n "$MON" ]; then MON=$(cd "$MON" 2>/dev/null && pwd) || { echo "no such directory: MON"; exit 1; }; fi
++if [ -n "$HOSTS" ]; then HOSTS=$(cd "$(dirname "$HOSTS")" 2>/dev/null && pwd)/$(basename "$HOSTS") || exit 1; export HOSTS; fi
+ cd "$(dirname "$0")" || exit 1
+ MON=${MON:-$PWD/../seed/system-c}
+ T=$PWD/../ext/tools; B=../ext/build-tenex/install
+@@ -39,7 +40,7 @@ echo "media/boot.dta: $MON"
+ # directory and a checksum of its files and those).
+ U=$(cd ../seed/userland && pwd)
+ [ -n "$USERLAND" ] && { U=$(cd "$USERLAND" 2>/dev/null && pwd) || { echo "no such directory: USERLAND"; exit 1; }; }
+-id="$U $(cat "$U"/* ../userland/hosts.txt ../userland/sysjob.run ../userland/mktape.sh | cksum)"
++id="$U $(cat "$U"/* "${HOSTS:-../userland/hosts.txt}" ../userland/sysjob.run ../userland/mktape.sh | cksum)"
+ if [ ! -e media/userland.tap ] || [ "$(cat media/userland-dir 2>/dev/null)" != "$id" ]; then
+     USERLAND=$U ../userland/mktape.sh media/userland.tap || exit 1
+     echo "$id" > media/userland-dir
+diff --git a/system-c/run.sh b/system-c/run.sh
+index 15f5c66..b608c76 100755
+--- a/system-c/run.sh
++++ b/system-c/run.sh
+@@ -17,12 +17,18 @@
+ # USERLAND=dir (install) takes the userland's built files from there instead
+ # of ../seed/userland, for example ../userland/work/bin (userland/rebuild.sh).
+ # PORTOFFSET=n moves the TCP and UDP ports.  Terminal lines: telnet localhost 12347+n.
++# For a network described elsewhere (arpanet-zoo) these can also be given
++# one by one: DCPORT=port (the terminal lines), IMPLINK=local:host:remote
++# (the UDP link to the IMP, as for simh's attach -u), HOSTS=file (the host
++# table instead of ../userland/hosts.txt), PDP10KA=file (another build of
++# the simulator).
+ if [ -n "$MON" ]; then MON=$(cd "$MON" 2>/dev/null && pwd) || { echo "no such directory: MON"; exit 1; }; fi
+ if [ -n "$USERLAND" ]; then USERLAND=$(cd "$USERLAND" 2>/dev/null && pwd) || { echo "no such directory: USERLAND"; exit 1; }; fi
++if [ -n "$HOSTS" ]; then HOSTS=$(cd "$(dirname "$HOSTS")" 2>/dev/null && pwd)/$(basename "$HOSTS") && [ -s "$HOSTS" ] || { echo "no such file: HOSTS"; exit 1; }; export HOSTS; fi
+ cd "$(dirname "$0")" || exit 1
+ NET=; MODE=
+ for a in "$@"; do case "$a" in net) NET=1;; *) MODE=$a;; esac; done
+-SIM=../ext/ka10-simh/BIN/pdp10-ka
++SIM=${PDP10KA:-../ext/ka10-simh/BIN/pdp10-ka}
+ [ -x $SIM ] || { echo "run ../setup.sh first"; exit 1; }
+ O=${PORTOFFSET:-0}
+ case "$MODE" in
+@@ -32,7 +38,7 @@ esac
+ MON=$(cd "${MON:-../seed/system-c}" 2>/dev/null && pwd)
+ [ -e "$MON/tenex.sav" ] || { echo "no monitor in ${MON:-../seed/system-c}"; exit 1; }
+ BOOTDIR=$MON SYSTAPE=media/boot.dta USERTAPE=media/userland.tap
+-DCPORT=$((12347+O)) DBUGSW=${DBUGSW:-1}
++DCPORT=${DCPORT:-$((12347+O))} DBUGSW=${DBUGSW:-1}
+ # the CTY's line end, for the do-files shared with SRI-AI (../lib/dumphalt.do,
+ # ../userland/test.do)
+ CTYNL='\r\n'
+@@ -42,7 +48,7 @@ export MON BOOTDIR SYSTAPE USERTAPE DCPORT DBUGSW CTYNL
+ [ "$MODE" != install ] && [ -e $SYSTAPE ] && [ -e $USERTAPE ] &&
+     [ "$(cat media/boot-mon 2>/dev/null)" = "$MON" ] || ./mkmedia.sh || exit 1
+ if [ -n "$NET" ]; then
+-    printf 'set imp ncp\nset imp nodhcp\nattach -u imp %s\n' $((23052+O)):localhost:$((23051+O)) > media/net.do
++    printf 'set imp ncp\nset imp nodhcp\nattach -u imp %s\n' ${IMPLINK:-$((23052+O)):localhost:$((23051+O))} > media/net.do
+ else
+     : > media/net.do
+ fi
+diff --git a/userland/mktape.sh b/userland/mktape.sh
+index 0d140d6..0f3590a 100755
+--- a/userland/mktape.sh
++++ b/userland/mktape.sh
+@@ -8,6 +8,8 @@
+ #                     userland/rebuild.sh made)
+ #   ext/build-tenex   Lars Brinkhoff's builds for SUMEX-AIM TENEX 1.31
+ #   ext/imsss         binaries of the IMSSS TENEX 1.31 tape that run unchanged
++# HOSTS=file takes the host table from there instead of userland/hosts.txt.
++if [ -n "$HOSTS" ]; then HOSTS=$(cd "$(dirname "$HOSTS")" 2>/dev/null && pwd)/$(basename "$HOSTS") || { echo "no such file: HOSTS" >&2; exit 1; }; fi
+ if [ -n "$USERLAND" ]; then USERLAND=$(cd "$USERLAND" 2>/dev/null && pwd) || { echo "no such directory: USERLAND" >&2; exit 1; }; fi
+ cd "$(dirname "$0")/.." || exit 1
+ OUT=${1:?usage: mktape.sh OUT.tap}; case "$OUT" in /*) ;; *) OUT=$OLDPWD/$OUT;; esac
+@@ -29,7 +31,7 @@ add $S/sysjob.sav   SYSTEM SYSJOB.SAV        # job 0 runs it; it runs what SYSJO
+ add userland/sysjob.run SYSTEM SYSJOB.RUN
+ add $S/netser.sav   SYSTEM NETSER.SAV
+ add $S/ftpsrv.sav   SYSTEM FTPSRV.SAV        # FTP and mail server; SYSJOB.RUN starts it
+-add userland/hosts.txt  SYSTEM HOSTS.TXT     # becomes HOST-NAME/DESCRIPTOR-FILE.TXT
++add ${HOSTS:-userland/hosts.txt} SYSTEM HOSTS.TXT  # becomes HOST-NAME/DESCRIPTOR-FILE.TXT; HOSTS=file: another table
+ add $S/pa1050.sav   SUBSYS PA1050.SAV
+ add $S/telnet.sav   SUBSYS TELNET.SAV
+ add $S/ftp.sav      SUBSYS FTP.SAV

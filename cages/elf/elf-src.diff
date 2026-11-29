@@ -1,0 +1,54 @@
+diff -ru src.pristine/elftc.m11 src/elftc.m11
+--- src.pristine/elftc.m11	2026-11-28 15:36:28.501086975 +0100
++++ src/elftc.m11	2026-11-28 15:36:58.380955881 +0100
+@@ -932,7 +932,7 @@
+ 
+ 
+ 
+-	.sbhed	RK05 cartridge backup and restore.
++	.SBTTL	RK05 cartridge backup and restore.
+ 
+ 	.globl	rdsk,wdsk,da,sercnt,hercnt,begblk,endblk
+ 	.globl	inidsk,inird,dskwt,toggle
+@@ -1070,13 +1070,13 @@
+ 
+ 
+ 
+-donem:	.ascii	<15,12>"done"
++donem:	.ascii	<15><12>"done"
+ 
+-stmess:	.ascii	"started"<15,12>		;Start-up message
++stmess:	.ascii	"started"<15><12>		;Start-up message
+ 
+-hermsg:	.ascii	<15,12><40,40,40,40,40>
++hermsg:	.ascii	<15><12><40><40><40><40><40>
+ hernum:	.ascii	" hard disk errors"
+-sermsg:	.ascii	<15,12><40,40,40,40,40>
++sermsg:	.ascii	<15><12><40><40><40><40><40>
+ sernum:	.ascii	" soft disk errors"
+ ermsgl	=	.-sermsg
+ 	.even
+@@ -1185,11 +1185,11 @@
+ 
+ QUEST:	.ASCII	" ?"
+ QUESTL	= 2
+-DADMSG:	.ASCII	<15,12>"STARTING DISK ADDRESS:  "
++DADMSG:	.ASCII	<15><12>"STARTING DISK ADDRESS:  "
+ DADMSL	= .-DADMSG
+-BLKMSG:	.ASCII	<15,12>"NUMBER OF BLOCKS (8):  "
++BLKMSG:	.ASCII	<15><12>"NUMBER OF BLOCKS (8):  "
+ BLKMSL	= .-BLKMSG
+-TRAMSG:	.ASCII	<15,12>"TRANSFER "
++TRAMSG:	.ASCII	<15><12>"TRANSFER "
+ TRAMSL	= .-TRAMSG
+ 
+ NOTIFY:	CMP	TCADCO(R2),$OPRO	;are we operator
+@@ -1225,7 +1225,7 @@
+ 	$POP	R2
+ 	JMP	THOOCH
+ 
+-NOTMSG:	.ASCII	<15,12>"Enter one line message ended with <cr>"
++NOTMSG:	.ASCII	<15><12>"Enter one line message ended with <cr>"
+ NOTMSL	= .-NOTMSG
+ 
+ GETFLG:	.WORD	0

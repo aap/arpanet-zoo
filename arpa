@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""arpa: run a simulated ARPANET described by network.json.
+
+  arpa list [--json]               the nodes, their addresses and ports
+  arpa status [--json] [NODE...]   state of every node and line, from evidence
+  arpa graph [--dot]               the topology with states
+  arpa gen                         write IMP configs, host tables, node environments (run/gen)
+  arpa build [SOURCE|CAGE...]      fetch and build simulators and tools (run/ext)
+  arpa install NODE...             install a system afresh (its disks; uses the host table)
+  arpa up [NODE...|all]            start nodes (IMPs first), each in a window of our tmux
+  arpa down [--force] [NODE...|all]  halt the systems properly, then the IMPs
+  arpa console NODE                attach to the node's simulator console (C-b d detaches)
+  arpa tty NODE                    a terminal line of the host (telnet to its port)
+  arpa telnet HOST                 TELNET to HOST over the ARPANET, from the Linux NCP host
+  arpa ftp HOST                    FTP to HOST from the Linux NCP host (commands on stdin)
+  arpa log [-n N] [-f] [NODE...]   operator logs and consoles, merged, with times
+  arpa images pack|unpack DIR      ready-to-run disk images of the cages that have them
+  arpa test [--quick]              the network test, PASS/FAIL lines
+
+The network is network.json, then network.local.json if it exists (never
+committed), or the files in ARPA_NETWORK=file[:file...].  ARPA_PORTOFFSET
+shifts every port, ARPA_RUN moves the runtime directory.  README.md has more.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib'))
+import arpazoo as Z  # noqa: E402
+
+
+def opts(args, *flags):
+    got = {f: False for f in flags}
+    rest = []
+    it = iter(args)
+    for a in it:
+        if a in flags:
+            got[a] = True
+        elif a == '-n' and '-n' in flags:
+            got['-n'] = int(next(it))
+        else:
+            rest.append(a)
+    return got, rest
+
+
+def short(ev, n=70):
+    s = '; '.join(ev)
+    return s if len(s) <= n else s[:n - 3] + '...'
+
+
+def c_list(net, args):
+    o, _ = opts(args, '--json')
+    r = Z.resolved(net)
+    if o['--json']:
+        print(json.dumps(r, indent=1))
+        return
+    print('%s: port offset %d, runtime %s' % (net.name, net.offset, net.run))
+    print()
+    print('%-12s %-7s %-11s %-8s %-9s %s' % ('NODE', 'ADDRESS', 'CONFIG', 'CAGE', 'PORTS', 'WHAT'))
+    for i in net.imps:
+        print('%-12s %-7s %-11s %-8s %-9s %s' % (i.name, i.number, i.cfgstate + ('*' if i.local else ''), 'imp',
+              'con %d' % i.port('imp-console') if i.active else '', i.get('site', '')))
+    for h in net.hosts:
+        print('%-12s %-7s %-11s %-8s %-9s %s' % (h.name, '%d/%d' % (h.imp, h.index), h.cfgstate + ('*' if h.local else ''),
+              (h.get('cage') or '-')[:8], 'tty %d' % net.cage(h).tty(h) if h.active and net.cage(h).tty(h) else '',
+              '%d = %s octal; %s' % (h.number, h.octal, h.get('os', ''))))
+    print()
+    for ln in net.lines:
+        print('line IMP %d mi%d <-> IMP %d mi%d   UDP %d/%d   %s%s' % (
+            ln['a'], ln['ka'], ln['b'], ln['kb'], net.port('modem', ln['a'], ln['ka']),
+            net.port('modem', ln['b'], ln['kb']), ln['state'], '*' if ln['local'] else ''))
+    if any(n.local for n in net.imps + net.hosts):
+        print('\n* from a local overlay (%s)' % ', '.join(os.path.basename(f) for f in net.files[1:]))
+
+
+def c_status(net, args):
+    o, rest = opts(args, '--json')
+    nodes = net.select(rest, include_inactive=True) if rest else None
+    st = Z.network_status(net, nodes)
+    if o['--json']:
+        print(json.dumps(st, indent=1))
+        return
+    print('%-12s %-6s %-9s %-4s %-7s %s' % ('NODE', 'ADDR', 'STATE', 'NET', 'PID', 'EVIDENCE'))
+    for s in st['imps'] + st['hosts']:
+        a = s['address']['octal'] if 'address' in s else ''
+        print('%-12s %-6s %-9s %-4s %-7s %s' % (s['name'], a, s['state'], s['net'] or '-',
+              s['pid'] or '-', short(s['evidence'][1:] if s['pid'] else s['evidence'], 80)))
+    if not nodes:
+        for ln in st['lines']:
+            print('line %-7s %-9s %s' % ('%d-%d' % tuple(ln['imps']), ln['state'], short(ln['evidence'], 80)))
+
+
+def c_graph(net, args):
+    o, _ = opts(args, '--dot', '--static')
+    st = None if o['--static'] else Z.network_status(net)
+    S = {}
+    if st:
+        for s in st['imps'] + st['hosts']:
+            S[s['id']] = s
+    def state(n):
+        s = S.get(n.id)
+        if not s:
+            return n.cfgstate if n.cfgstate != 'active' else ''
+        return s['state'] + (' net %s' % s['net'] if s.get('net') else '')
+    lst = {}
+    if st:
+        for ln, s in zip(net.lines, st['lines']):
+            lst[id(ln)] = s['state']
+    if o['--dot']:
+        print('graph "%s" {' % net.name)
+        print('  node [fontname="Helvetica"];')
+        for i in net.imps:
+            style = ',style=dashed' if not i.active else ''
+            print('  imp%d [shape=box,label="IMP %d\\n%s\\n%s"%s];' % (i.number, i.number, i.get('site', ''), state(i), style))
+        for h in net.hosts:
+            if h.cfgstate == 'offline':
+                print('  "%s" [shape=ellipse,style=dotted,label="%s\\n%s (offline)"];' % (h.id, h.name, h.octal))
+                continue
+            style = ',style=dashed' if not h.active else ''
+            print('  "%s" [shape=ellipse,label="%s\\n%s octal\\n%s"%s];' % (h.id, h.name, h.octal, state(h), style))
+            if h.imp in net.impnum:
+                print('  imp%d -- "%s" [label="h%d"%s];' % (h.imp, h.id, h.index, style.replace('style', 'style')))
+        for ln in net.lines:
+            s = lst.get(id(ln), ln['state'])
+            style = 'solid,penwidth=2' if s == 'up' else ('dashed' if s in ('planned', 'inactive') else 'dotted')
+            print('  imp%d -- imp%d [style="%s",label="%s"];' % (ln['a'], ln['b'], style, s))
+        print('}')
+        return
+    print('%s   (=== line up, --- line down, ... planned; port offset %d)' % (net.name, net.offset))
+    print()
+    for i in net.imps:
+        print('IMP %-3d %-6s %s' % (i.number, i.get('site', ''), state(i)))
+        hs = net.hosts_on(i)
+        for k, peer, pk, ln in net.lines_of(i):
+            s = lst.get(id(ln), ln['state'])
+            bar = {'up': '=======', 'half': '==-==-=', 'planned': '.......', 'inactive': '.......'}.get(s, '-------')
+            print('  |  mi%d %s IMP %d   (%s)' % (k, bar, peer, s))
+        for idx, h in enumerate(hs):
+            last = idx == len(hs) - 1
+            print('  %s h%d %-12s %4s  %-10s %s' % ('`--' if last else '+--', h.index, h.name, h.octal,
+                  state(h) or h.cfgstate, h.get('os', '')[:40]))
+        print()
+    off = [h for h in net.hosts if h.cfgstate == 'offline' or h.imp not in net.impnum]
+    for h in off:
+        print('(%s, %d = %s octal, %s: %s)' % (h.name, h.number, h.octal, h.cfgstate, h.get('note', '')))
+
+
+def c_gen(net, args):
+    Z.gen(net)
+
+
+def c_build(net, args):
+    names = args or None
+    if names is None:
+        # what the active nodes' cages need
+        need, cages = [], []
+        for n in net.imps + net.hosts:
+            if n.active:
+                c = net.cage(n)
+                if c and c not in cages:
+                    cages.append(c)
+        for c in cages:
+            for s in c.sources:
+                if s not in need:
+                    need.append(s)
+    else:
+        need = [a for a in names if a in net.sources]
+        cages = [net._cages.get(a) or net.cage(net.find(a)) for a in names if a not in net.sources]
+    for s in need:
+        Z.fetch_source(net, s)
+    ok = True
+    for c in cages:
+        print('cage %s: build' % c.spec)
+        if not c.build():
+            print('cage %s: build FAILED' % c.spec)
+            ok = False
+    Z.gen(net)
+    if not ok:
+        sys.exit(1)
+
+
+def c_install(net, args):
+    o, rest = opts(args, '--yes')
+    if not rest:
+        Z.die('install which node?')
+    Z.gen(net, quiet=True)
+    for n in net.select(rest):
+        if Z.Proc(n).alive():
+            Z.die('%s is running: arpa down %s first' % (n, n.id))
+        c = net.cage(n)
+        print('%s: install (%s cage)' % (n, c.spec))
+        t0 = time.time()
+        ok = c.install(n)
+        print('%s: install %s after %d s' % (n, 'done' if ok else 'FAILED', time.time() - t0))
+        if not ok:
+            sys.exit(1)
+
+
+def c_up(net, args):
+    nodes = net.select(args)
+    for n in nodes:
+        if not n.active:
+            Z.die('%s is %s: change its state in an overlay first' % (n, n.cfgstate))
+    Z.gen(net, quiet=True)
+    imps = [n for n in nodes if n.kind == 'imp']
+    hosts = [n for n in nodes if n.kind == 'host']
+    for n in imps + hosts:
+        c = net.cage(n)
+        if not c.installed(n):
+            print('%-10s not installed: arpa install %s' % (n.id, n.id))
+            continue
+        ok, msg = Z.start_node(net, n)
+        print('%-10s %s' % (n.id, msg))
+        if n.kind == 'imp':
+            time.sleep(0.5)
+    print('arpa status: states; arpa console NODE: a console (tmux socket %s)' % net.tmux.sock)
+
+
+def c_down(net, args):
+    o, rest = opts(args, '--force')
+    nodes = net.select(rest)
+    hosts = [n for n in nodes if n.kind == 'host' and Z.Proc(n).alive()]
+    imps = [n for n in nodes if n.kind == 'imp' and Z.Proc(n).alive()]
+    bad = 0
+    for group in (hosts, imps):
+        if not group:
+            continue
+        for n in group:
+            print('%-10s stopping' % n.id)
+        res = Z.run_parallel(group, lambda n: Z.stop_node(net, n, o['--force']))
+        for n in group:
+            ok, msg = res[n.id]
+            print('%-10s %s: %s' % (n.id, {True: 'stopped', False: 'NOT STOPPED', None: 'TERMINATED'}[ok], msg))
+            if ok is False:
+                bad += 1
+    if not hosts and not imps:
+        print('nothing running')
+    if bad:
+        print('%d node(s) could not be stopped cleanly: see arpa console NODE; '
+              'arpa down --force NODE sends SIGTERM' % bad)
+        sys.exit(1)
+    if not any(Z.Proc(n).alive() for n in net.imps + net.hosts) and net.tmux.alive():
+        w = net.tmux.windows()
+        if all(k == '_' or v[1] for k, v in w.items()):
+            net.tmux.cmd('kill-server')
+
+
+def c_console(net, args):
+    if len(args) != 1:
+        Z.die('usage: arpa console NODE')
+    n = net.find(args[0])
+    if not net.tmux.alive() or n.id not in net.tmux.windows():
+        Z.die('%s has no window (arpa up %s)' % (n, n.id))
+    print('%s: control-B d detaches; the simulator stays.' % n)
+    net.tmux.cmd('select-window', '-t', net.tmux.target(n.id))
+    os.execvp('tmux', ['tmux', '-S', net.tmux.sock, 'attach', '-t', net.tmux.target(n.id)])
+
+
+def c_tty(net, args):
+    if len(args) != 1:
+        Z.die('usage: arpa tty NODE')
+    n = net.find(args[0])
+    p = net.cage(n).tty(n)
+    if not p:
+        Z.die('%s has no terminal lines (arpa console %s)' % (n, n.id))
+    os.execvp('telnet', ['telnet', '127.0.0.1', str(p)])
+
+
+def linux_node(net):
+    for h in net.hosts:
+        if h.active and h.get('cage') == 'linux':
+            return h
+    Z.die('no Linux NCP host in the network')
+
+
+def c_telnet(net, args, prog='ncp-telnet'):
+    if len(args) < 1:
+        Z.die('usage: arpa %s HOST' % ('telnet' if prog == 'ncp-telnet' else 'ftp'))
+    target = net.find(args[-1])
+    lx = linux_node(net)
+    if not Z.Proc(lx).alive():
+        Z.die('%s is not up (arpa up %s)' % (lx, lx.id))
+    c = net.cage(lx)
+    argv = c.client(lx, prog, target, args[:-1])
+    os.execve(argv[0], argv, dict(os.environ, NCP=c.socket(lx)))
+
+
+def c_ftp(net, args):
+    c_telnet(net, args, 'ncp-ftp')
+
+
+def c_log(net, args):
+    o, rest = opts(args, '-f', '-n', '--raw')
+    n = o['-n'] or 40
+    nodes = net.select(rest, include_inactive=False)
+    def collect():
+        out = []
+        for node in nodes:
+            c = net.cage(node)
+            labels = ['console'] + [l for l, _ in (c.oplogs(node) if c else [])]
+            for lab in labels:
+                p = os.path.join(node.dir, lab + '.log')
+                for l in Z.readtext(p, -200000).splitlines()[-2000:]:
+                    if '\t' in l:
+                        t, txt = l.split('\t', 1)
+                        out.append((t, node.name, lab, txt))
+        out.sort(key=lambda x: x[0])
+        return out
+    seen = 0
+    lines = collect()
+    for t, nm, lab, txt in lines[-n:]:
+        print('%s %-10s %-7s %s' % (t[11:], nm, lab[:7], txt))
+    seen = len(lines)
+    while o['-f']:
+        time.sleep(1)
+        lines = collect()
+        for t, nm, lab, txt in lines[seen:]:
+            print('%s %-10s %-7s %s' % (t[11:], nm, lab[:7], txt))
+        seen = len(lines)
+
+
+def c_images(net, args):
+    if len(args) != 2 or args[0] not in ('pack', 'unpack'):
+        Z.die('usage: arpa images pack|unpack DIR')
+    op, d = args[0], os.path.abspath(args[1])
+    os.makedirs(d, exist_ok=True)
+    done = []
+    for n in net.hosts:
+        if not n.active or not n.get('cage'):
+            continue
+        if Z.Proc(n).alive():
+            Z.die('%s is running: arpa down first' % n)
+        c = net.cage(n)
+        if c.spec in done:
+            continue
+        r = c.images(op, d)
+        if r is not None:
+            done.append(c.spec)
+            print('%s: %s' % (c.spec, r))
+
+
+def c_test(net, args):
+    sys.path.insert(0, os.path.join(Z.REPO, 'tests'))
+    import nettest
+    sys.exit(nettest.main(net, args))
+
+
+# helpers for shell cages: send keys to / wait for a node's console
+def c__send(net, args):
+    n = net.find(args[0])
+    text = args[1].encode('latin-1').decode('unicode_escape')
+    Z.Console(net, n).send(text, float(args[2]) if len(args) > 2 else 0.1)
+
+
+def c__expect(net, args):
+    n = net.find(args[0])
+    con = Z.Console(net, n)
+    m = con.wait(args[1], float(args[2]) if len(args) > 2 else 30, since=0)
+    sys.exit(0 if m else 1)
+
+
+CMDS = {'list': c_list, 'status': c_status, 'graph': c_graph, 'gen': c_gen, 'build': c_build,
+        'install': c_install, 'up': c_up, 'down': c_down, 'console': c_console, 'tty': c_tty,
+        'telnet': c_telnet, 'ftp': c_ftp, 'log': c_log, 'images': c_images, 'test': c_test,
+        '_send': c__send, '_expect': c__expect}
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ('-h', '--help', 'help'):
+        print(__doc__.strip())
+        return
+    if a[0] == '_stamp':
+        return Z.cmd_stamp(a[1])
+    if a[0] == '_follow':
+        return Z.cmd_follow(a[1], a[2])
+    if a[0] not in CMDS:
+        Z.die('no command %r (arpa help)' % a[0])
+    CMDS[a[0]](Z.Net(), a[1:])
+
+
+if __name__ == '__main__':
+    main()

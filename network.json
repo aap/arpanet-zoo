@@ -1,0 +1,106 @@
+{
+  "name": "arpanet-zoo",
+  "description": "1970s ARPANET hosts under emulation: TENEX, TOPS-20, ELF and a Linux NCP host on simulated H316 IMPs",
+  "portoffset": 0,
+  "runtime": "run",
+
+  "sources": {
+    "ka10-simh": {
+      "git": "https://github.com/aap/ka10-simh", "ref": "5bd68975",
+      "am": ["patches/0001-KL10B-one-word-global-byte-pointers-only-in-a-non-ze.patch",
+             "patches/0002-KL10-the-interval-counter-starts-again-from-zero-at-.patch",
+             "patches/0003-KL10-executive-address-mapping-and-physical-vectors-.patch",
+             "patches/0004-KL10-AN20-IMP-interface-TOPS-20AN-device-AN.patch"],
+      "make": ["pdp10-ka", "pdp10-ki", "pdp10-kl"],
+      "note": "PDP-10 simulators: aap's branch fable/imp with the four KL10/AN20 commits of the TOPS-20 work"
+    },
+    "open-simh": {
+      "git": "https://github.com/open-simh/simh", "ref": "87eb7d5e",
+      "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/pdp11-ii.patch"],
+      "make": ["h316", "pdp11"], "makeargs": ["TESTS=0"],
+      "note": "H316 (the IMPs) and PDP-11 (ELF, with the ISI/ANTS IMP interface II)"
+    },
+    "tenex-zoo": {
+      "git": "https://github.com/aap/tenex-zoo", "ref": "b2f1202",
+      "apply": ["patches/tenex-zoo.diff"],
+      "note": "the TENEX cage's systems; its own setup.sh fetches its submodules (tenex, imsss, build-tenex, tools)"
+    },
+    "linux-ncp": {
+      "git": "https://github.com/larsbrinkhoff/linux-ncp", "ref": "f76665b",
+      "apply": ["patches/linux-ncp.patch"],
+      "note": "Lars Brinkhoff's NCP daemon for Linux, with the TENEX fixes, FTP client and mail server"
+    },
+    "macro11": {
+      "git": "https://gitlab.com/Rhialto/macro11", "ref": "c8fa73a",
+      "note": "MACRO-11 cross assembler for ELF"
+    },
+    "elf-operating-system": {
+      "git": "https://github.com/pdp11/elf-operating-system", "ref": "c541130",
+      "note": "the ELF sources (SAIL files)"
+    }
+  },
+
+  "imps": [
+    {"number": 49, "site": "BBN", "note": "System C's IMP in the zoo"},
+    {"number": 2,  "site": "SRI"},
+    {"number": 4,  "site": "UTAH"},
+    {"number": 5,  "site": "BBN", "state": "planned", "note": "the NCC's IMP; BBN's 1972 systems A and B (private tape: local overlay)"},
+    {"number": 50, "site": "BBN", "state": "planned", "note": "BBN-TENEXD; only in the host tables"}
+  ],
+
+  "lines": [
+    {"imps": [49, 2]},
+    {"imps": [2, 4], "note": "Utah's neighbour on the real net"},
+    {"imps": [49, 5], "state": "planned"},
+    {"imps": [5, 2], "state": "planned"}
+  ],
+
+  "hosts": [
+    {"name": "BBN-TENEX", "nicknames": ["BBN-SYSTEM-C", "BBNC"], "aliases": ["system-c", "c"],
+     "imp": 49, "host": 3, "cage": "tenex", "system": "system-c",
+     "type": "TENEX", "server": true, "user": true, "new": true,
+     "os": "BBN TENEX 1.34.0, BBN-SYSTEM-C (Dec 1975)",
+     "machine": "KA10 with BBN pager, 256K, SA-10 with five 3330-1 packs, DC10, BBN clock (pdp10-ka)"},
+    {"name": "SRI-AI", "aliases": ["sri"],
+     "imp": 2, "host": 1, "cage": "tenex", "system": "sri-ai",
+     "type": "TENEX", "server": true, "user": true, "new": true,
+     "os": "SRI-AIC TENEX 1.33.23 (May 1975)",
+     "machine": "KA10 with BBN pager, RP10 with eight RP02 packs, DC10 (pdp10-ka)"},
+    {"name": "UTAH-20", "aliases": ["utah", "tops-20"],
+     "imp": 4, "host": 3, "cage": "tops-20",
+     "type": "TOPS20", "server": true, "user": true, "new": true,
+     "os": "TOPS-20AN Release 4, Monitor 4(3247) (1980)",
+     "machine": "KL10 model B, 1 MW, RP06, TU45, AN20 IMP interface (pdp10-kl)",
+     "needs": "DEC's installation tape BB-5254D-BM and MTBOOT/BOOT, supplied by the user (cages/tops-20/README.md)"},
+    {"name": "ELF", "aliases": ["elf-i"],
+     "imp": 49, "host": 1, "cage": "elf",
+     "type": "ELF", "server": false, "user": true, "new": true,
+     "os": "ELF-I, ISI VOICE configuration (1974)",
+     "machine": "PDP-11/45, 64K, KW11-P, ISI IMP interface (Open SIMH pdp11 + II)"},
+    {"name": "LINUX", "aliases": ["linux-ncp"],
+     "imp": 49, "host": 2, "cage": "linux",
+     "server": true, "user": true, "new": true,
+     "os": "this Linux machine: linux-ncp's ncpd, ncp-telnet, ncp-ftp, ncp-mailsrv",
+     "machine": "the host computer (UDP to the IMP)"},
+
+    {"name": "BBN-TENEXA", "imp": 5, "host": 1, "state": "planned", "cage": null,
+     "type": "TENEX", "server": true, "user": true, "new": true,
+     "os": "BBN TENEX 1.29 (1972), System A", "machine": "KA10, Telefile disk",
+     "note": "private tape: add with a local overlay (README, 'Local machines')"},
+    {"name": "BBN-TENEXB", "imp": 5, "host": 2, "state": "planned", "cage": null,
+     "type": "TENEX", "server": true, "user": true, "new": true,
+     "os": "BBN TENEX 1.29 (1972), System B", "machine": "KA10, Telefile disk",
+     "note": "private tape: add with a local overlay (README, 'Local machines')"},
+    {"name": "BBN-TENEXD", "imp": 50, "host": 1, "state": "planned", "cage": null,
+     "type": "TENEX", "server": true, "user": true, "new": true,
+     "os": "BBN TENEX (1975)", "note": "only an entry in the host tables, as in tenex-zoo's"},
+    {"name": "UTAH-10", "imp": 4, "host": 1, "state": "planned", "cage": null,
+     "type": "TENEX", "server": true, "user": true, "new": true,
+     "os": "UTAH TENEX 1.28.03 (1972), from the 1.28 sources",
+     "note": "host 1, not 0: IMP 2 sends its status reports to host 0 of IMP 4"},
+    {"name": "SUMEX-AIM", "imp": 56, "host": 0, "state": "offline", "cage": "tenex", "system": "sumex",
+     "type": "TENEX", "server": true, "user": true, "new": true, "table": false,
+     "os": "SUMEX-AIM TENEX 1.31.82 (1977)", "machine": "KI10, 512K, RP10 with seven RP03, two RES-10 drums (pdp10-ki)",
+     "note": "runs in tenex-zoo (sumex/run.sh), not networked"}
+  ]
+}
