@@ -178,6 +178,10 @@ whatever state the console is in.
     patches/                to the simulators, tenex-zoo, linux-ncp (below)
     tests/nettest.py        arpa test; tests/dummy-cage + dummy-overlay.json: the cage interface's test
     tests/web.py            arpa test --web; tests/webshot.py: headless Chromium for screenshots
+    tests/link.py           arpa test --link: line bridges and rendezvous server on loopback
+    tests/natlink.py        the same through real NAT (netfilter in a user namespace, no root)
+    tools/rendezvous.py     the rendezvous server: one file, copied alone to a public machine
+    links.local.json        (gitignored) the secrets of joining lines through bridges (arpa link)
     doc/design.md           decisions, states, the --json schema for a web view
     doc/cages.md            how to write a cage
     doc/web.md              arpa web: the page, the API, safety; doc/screenshots/
