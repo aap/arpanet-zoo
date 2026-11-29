@@ -2161,12 +2161,15 @@ function ftpFiles() {
   });
   setHTML(box, `<table>${rows.join('')}</table>`);
 }
-// a listing line: "<DIR>" (TENEX), "PS:<DIR>" (TOPS-20), else NAME.EXT;VERSIONS
+// a listing line: "<DIR>" (TENEX), "PS:<DIR>" (TOPS-20), else a file:
+// NAME.EXT;VERSIONS (TENEX: 5,4,3) or NAME.EXT.GENERATION (TOPS-20)
 function ftpParse(lines) {
   return lines.filter((l) => l.trim()).map((l) => {
     const t = l.trim();
     if (/^([A-Z0-9-]+:)?<[^>]*>$/i.test(t)) return { dir: true, text: t };
-    const m = /^(\S+?);(\S+)$/.exec(t);
+    let m = /^(\S+?);(\S+)$/.exec(t);
+    if (m) return { name: m[1], versions: m[2] };
+    m = /^(\S+\.\S*)\.(\d+)$/.exec(t);
     if (m) return { name: m[1], versions: m[2] };
     return { name: t.split(/\s+/)[0], versions: t.split(/\s+/).slice(1).join(' ') };
   });
@@ -2194,9 +2197,8 @@ async function ftpRun(op, extra) {
   if (F.busy || !F.host) return null;
   ftpKeep();
   const h = topoNode(F.host);
-  let dir = $('ftp-dir').value.trim();
-  // TENEX's FTPSRV takes CWD NAME, not CWD <NAME>
-  if (h && (h.type || '').toUpperCase() === 'TENEX') dir = dir.replace(/^<(.*)>$/, '$1');
+  // another directory: the server lists and fetches <DIR>NAME (no CWD)
+  const dir = $('ftp-dir').value.trim();
   const mode = (document.querySelector('input[name="ftp-mode"]:checked') || {}).value || 'text';
   const body = Object.assign({ node: F.host, op, user: $('ftp-user').value.trim(), password: $('ftp-pass').value,
     account: $('ftp-acct').value.trim(), directory: dir, mode }, extra || {});

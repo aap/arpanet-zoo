@@ -201,6 +201,16 @@ class Poller(threading.Thread):
                 self.poked = False
 
     def judge(self, net):
+        fx = os.environ.get('ARPA_WEB_FIXTURE')
+        if fx:
+            # a recorded status (a saved GET /api/status) served back: the
+            # page with states and counters, no simulator running (doc/web.md)
+            st = json.load(open(os.path.join(fx, 'status.json') if os.path.isdir(fx) else fx))
+            st['time'] = time.strftime('%Y-%m-%dT%H:%M:%S')
+            return st
+        return self.judge_live(net)
+
+    def judge_live(self, net):
         """network_status, but a node whose cage cannot be loaded (a wrong
         path in an overlay: Z.die) is judged 'unknown' instead of vanishing
         from the status, and its complaint is printed once, not every round."""
@@ -834,7 +844,7 @@ class ImpView:
 # hosts with an FTP server on socket 3 (by "type" in the description; a host
 # says "ftp": false or true to override), and what the page offers as login
 FTP_SERVERS = {'TENEX': {'user': 'GUEST', 'password': 'SECRET', 'account': '1', 'server': 'FTPSRV'},
-               'TOPS20': {'user': 'GUEST', 'password': 'SECRET', 'account': '', 'server': 'FTSCTT'}}
+               'TOPS20': {'user': 'GUEST', 'password': 'SECRET', 'account': '', 'server': 'FTPSER'}}
 FTP_WORD = re.compile(r'[!-~]{1,120}')    # one word of ncp-ftp's command line: printable, no blanks
 FTP_KEEP = 8                               # operations kept (and their files)
 
@@ -933,18 +943,21 @@ class Ftp:
         work = os.path.join(self.root(), oid)
         os.makedirs(work, mode=0o700)
         script = ['login %s %s%s' % (user, password, ' ' + account if account else '')]
-        if directory:
-            script.append('cwd ' + directory)
-        args = {'mode': mode}
+        # another directory: as a prefix of the names, <DIR>NAME, not with CWD
+        # (TENEX's FTPSRV takes CWD DIR but not CWD <DIR>; TOPS-20's FTPSER
+        # wants the directory's password for CWD, but lists and fetches
+        # <DIR>NAME for anybody, as both do)
+        prefix = '' if not directory else directory if '<' in directory else '<%s>' % directory
+        args = {'mode': mode, 'prefix': prefix}
         if op == 'list':
             name = self.word('name', d.get('name'), empty=True)
-            script.append('dir' + (' ' + name if name else ''))
+            script.append('dir' + (' ' + prefix + name if prefix or name else ''))
             args['name'] = name
         elif op == 'get':
             name = self.word('name', d.get('name'))
             if mode == 'binary':
                 script += ['type i', 'byte 36']
-            script.append('get %s download' % name)
+            script.append('get %s%s download' % (prefix, name))
             args['name'] = name
         else:
             name = self.word('name', d.get('name'))
@@ -956,7 +969,7 @@ class Ftp:
                 raise BadRequest('put: at most 512 KB from the page')
             with open(os.path.join(work, 'upload'), 'wb') as f:
                 f.write(raw)
-            script.append('put upload %s' % name)
+            script.append('put upload %s%s' % (prefix, name))
             args.update(name=name, size=len(raw))
         script.append('bye')
         o = FtpOp(oid, n, op, args, directory)
@@ -995,7 +1008,7 @@ class Ftp:
             o.rc = -1
         o.result = self.parse(o)
         if o.op == 'get' and o.result.get('ok') and os.path.exists(os.path.join(work, 'download')):
-            nm = re.sub(r'[^A-Za-z0-9._-]', '_', re.sub(r';\d+$', '', o.args['name'].split('>')[-1].split(':')[-1]))
+            nm = re.sub(r'[^A-Za-z0-9._-]', '_', re.sub(r';.*$', '', o.args['name'].split('>')[-1].split(':')[-1]))
             o.file = (os.path.join(work, 'download'), nm or 'download', o.args['mode'])
         if os.path.exists(os.path.join(work, 'upload')):
             os.unlink(os.path.join(work, 'upload'))
