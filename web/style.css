@@ -297,7 +297,7 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
   padding: 2px 9px;
 }
 .tab.on { color: var(--text); border-color: var(--line); background: var(--panel2); }
-.tab-body { flex: 1 1 auto; overflow: auto; min-height: 0; }
+.tab-body { flex: 1 1 auto; overflow: auto; min-height: 0; position: relative; }
 table.hosts { width: 100%; border-collapse: collapse; table-layout: fixed; }
 table.hosts th, table.hosts td { text-align: left; padding: 6px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 table.hosts th { color: var(--muted); font-size: 11px; font-weight: 400; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
@@ -330,8 +330,6 @@ table.hosts tr.improw td { color: var(--muted); }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--muted);
-  max-height: 340px;
-  overflow: auto;
 }
 .job pre .pass { color: var(--green); }
 .job pre .fail { color: var(--red); }

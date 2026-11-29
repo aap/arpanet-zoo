@@ -658,7 +658,7 @@ function drawJobs() {
     return;
   }
   const open = S.jobOpen || jobs[0].id;
-  const scroll = box.querySelector('pre') ? box.querySelector('pre').scrollTop : null;
+  const keep = box.scrollTop;
   const html = jobs.map((j) => {
     const w = j.state === 'running' ? 'RUNNING' : j.state === 'done' ? 'DONE' : 'FAILED';
     const cls = j.state === 'running' ? 'st-starting' : j.state === 'done' ? 'st-up' : 'st-failed';
@@ -675,11 +675,13 @@ function drawJobs() {
   }).join('');
   box.innerHTML = `<div class="jobs">${html}</div>`;
   const pre = $('job-pre');
-  if (pre) {
-    if (scroll === null || S.jobStick !== false) pre.scrollTop = pre.scrollHeight;
-    else pre.scrollTop = scroll;
-    pre.onscroll = () => { S.jobStick = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4; };
-  }
+  // follow the open job's end, unless the reader scrolled away
+  if (pre && S.jobStick !== false) box.scrollTop = Math.max(0, pre.offsetTop + pre.offsetHeight - box.clientHeight + 8);
+  else box.scrollTop = keep;
+  box.onscroll = () => {
+    const p = $('job-pre');
+    if (p) S.jobStick = box.scrollTop + box.clientHeight >= p.offsetTop + p.offsetHeight - 4;
+  };
 }
 
 // full output of the shown job, while it runs

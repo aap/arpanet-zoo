@@ -83,6 +83,7 @@ defaults are in `lib/arpazoo.py` (`CageBase`).
 | `sources` | names of `network.json` `"sources"` that `arpa build` must fetch for it |
 | `tables` | host-table formats it uses (documentation; all are always generated) |
 | `wru` | the simulator's WRU character (b'\034' = control-\; the H316 and PDP-11 use control-E) |
+| `simulator` | True (default): the node's window runs a simulator; `arpa web` offers its sim> prompt (through `wru`).  The Linux cage sets False |
 | `workdir(node)` | where its process runs (the pid's cwd is checked against it); default the node's directory |
 | `command(node)` | the shell command for the node's window (`exec ./run.sh net`) |
 | `install_command(node)` | the same for an install that runs in the window |

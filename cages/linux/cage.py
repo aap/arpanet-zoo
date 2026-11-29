@@ -13,6 +13,7 @@ from arpazoo import CageBase, readtext, fsize
 
 class Cage(CageBase):
     sources = ('linux-ncp',)
+    simulator = False           # the window runs ncpd: no sim> prompt (control-\ would be SIGQUIT)
 
     def tree(self):
         return os.path.join(self.net.ext, 'linux-ncp')

@@ -542,6 +542,7 @@ class CageBase:
     tables = ()           # host-table formats this cage wants: 'tenex', 'tops20', 'elf'
     sources = ()          # entries of network.json "sources" that build() needs
     wru = b'\034'         # the simulator's WRU character (control-\)
+    simulator = True      # the node's window runs a simulator (with a sim> prompt behind wru)
 
     def __init__(self, net, path):
         self.net, self.path = net, path

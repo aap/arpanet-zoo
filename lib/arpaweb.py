@@ -262,9 +262,10 @@ class Term:
     """A terminal the page can show: a node's console (its own window) or a
     session of the web's (a window w-...)."""
 
-    def __init__(self, tid, kind, node, window, title, wru=None, closable=False, route=None):
+    def __init__(self, tid, kind, node, window, title, wru=None, closable=False, route=None, simh=False):
         self.id, self.kind, self.node, self.window, self.title = tid, kind, node, window, title
         self.wru = wru                 # the simulator's break character, never typed from keys
+        self.simh = simh               # a simulator console: the break character has its button
         self.closable = closable
         self.route = route             # [from host id, to host id] for telnet/ftp sessions
         self.created = time.time()
@@ -277,7 +278,7 @@ class Term:
     def json(self, alive=None):
         return {'id': self.id, 'kind': self.kind, 'node': self.node, 'window': self.window,
                 'title': self.title, 'closable': self.closable, 'route': self.route,
-                'simh': self.wru is not None, 'wru': '%03o' % self.wru[0] if self.wru else None,
+                'simh': bool(self.simh and self.wru), 'wru': '%03o' % self.wru[0] if self.wru else None,
                 'created': iso(self.created), 'ended': iso(self.ended) if self.ended else None,
                 'alive': alive if alive is not None else self.ended is None}
 
@@ -309,7 +310,8 @@ class Terminals:
             if t is None:
                 c = self.holder.get().cage(node)
                 t = Term(tid, 'console', node.id, node.id, '%s console' % node.name,
-                         wru=getattr(c, 'wru', b'\034') if c else b'\034')
+                         wru=getattr(c, 'wru', b'\034') if c else b'\034',
+                         simh=getattr(c, 'simulator', True) if c else False)
                 self.consoles[tid] = t
             return t
 
@@ -475,7 +477,7 @@ class Terminals:
             time.sleep(delay)
 
     def simh_break(self, t):
-        if not t.wru:
+        if not t.wru or not t.simh:
             raise BadRequest('%s is not a simulator console' % t.title)
         self.tmux.send(t.window, t.wru)
 
@@ -698,7 +700,7 @@ class App:
             except BaseException:
                 c = None
             h['tty'] = c.tty(n) if c else None
-            h['simh'] = c is not None and h['cage'] != 'linux'
+            h['simh'] = bool(c is not None and getattr(c, 'simulator', True))
             h['wru'] = '%03o' % c.wru[0] if c else None
             h['telnet'] = bool(linux and n.active and n.id != linux.id and h.get('server', True))
         for i in r['imps']:

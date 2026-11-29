@@ -71,6 +71,7 @@ libpng, zlib, SDL2 for the simulators.
     ./arpa telnet sri-ai         # TELNET over the ARPANET from the Linux host (^] leaves)
     ./arpa test                  # the network test, PASS/FAIL, about 4 minutes
     ./arpa down all              # halts every system properly, then the IMPs
+    ./arpa web                   # all of it in a browser: http://127.0.0.1:PORT/, PORT = 18000 + port offset
 
 Systems that boot need a minute or two before they are on the net (`arpa
 status`: `net on`).  The first TELNET or FTP after a start may fail with
@@ -91,6 +92,7 @@ status`: `net on`).  The first TELNET or FTP after a start may fail with
 | `arpa log [-n N] [-f] [NODE...]` | consoles and operator logs, merged, with times |
 | `arpa images pack\|unpack DIR` | ready-to-run disks (TENEX packs, the TOPS-20 RP06) |
 | `arpa test [CHECK...]` | `arpa test --list` shows the checks |
+| `arpa web [--port N] [--bind ADDR]` | the control room in a browser: graph, consoles, IMP panel, log, buttons (doc/web.md); `arpa test --web` tests it |
 
 Logins: TENEX `LOGIN GUEST SECRET 1` (OPERATOR/OPERATOR), TOPS-20 `LOGIN
 GUEST SECRET`.  Halting by hand: TENEX `ENABLE OPERATOR`, `QUIT`, `H`, `.`;
@@ -102,6 +104,8 @@ whatever state the console is in.
 
     arpa                    the program (standard-library Python)
     lib/arpazoo.py          its library: description, ports, gen, tmux, status, start/stop, build
+    lib/arpaweb.py          arpa web: the HTTP server and its JSON API (doc/web.md)
+    web/                    the page: index.html, style.css, app.js (no libraries)
     network.json            the network
     network.local.json      your local overlay (gitignored; see below)
     cages/imp               IMP program on the H316 (configs generated)
@@ -111,8 +115,10 @@ whatever state the console is in.
     cages/linux             linux-ncp's ncpd and mail server
     patches/                to the simulators, tenex-zoo, linux-ncp (below)
     tests/nettest.py        arpa test; tests/dummy-cage + dummy-overlay.json: the cage interface's test
+    tests/web.py            arpa test --web; tests/webshot.py: headless Chromium for screenshots
     doc/design.md           decisions, states, the --json schema for a web view
     doc/cages.md            how to write a cage
+    doc/web.md              arpa web: the page, the API, safety; doc/screenshots/
     run -> runtime          (gitignored) clones and builds (ext/), generated files (gen/),
                             per node (nodes/ID/: console.raw/.log, pid, env.sh, disks of TOPS-20 and ELF),
                             tmux socket, test transcripts

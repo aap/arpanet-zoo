@@ -32,6 +32,7 @@ state.
   | imp-console | 14000 | TCP, reserved for an IMP's console (k = 0) |
   | imp-host | 20000 | UDP, IMP n's end of host interface k |
   | host-imp | 21000 | UDP, the host's end |
+  | web | 18000 | TCP, `arpa web` (one per network, n = k = 0) |
 
   The host links do not keep tenex-zoo's numbers (23051, 24051 ...): those
   were picked one by one and follow no rule; a rule that reproduced them
@@ -125,7 +126,7 @@ IMP's next status file):
                 "imp_sees_ready": true|false|null, "installed": false (only when not)}],
      "lines": [{"imps": [a, b], "state": "up|half|down|planned|inactive", "evidence": [...]}]}
 
-Join the two by `id` (nodes) and by `imps` (lines).  A web page polls
+`arpa web` (doc/web.md) is that web view.  Join the two by `id` (nodes) and by `imps` (lines).  A web page polls
 `status --json` every 10-30 s; the actions map to `arpa up|down|install
 NODE`; `arpa console NODE` is `tmux -S run/tmux.sock attach -t arpa:=ID`
 (a web terminal would attach there), `arpa tty NODE` a telnet to
