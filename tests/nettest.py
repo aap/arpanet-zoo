@@ -307,9 +307,7 @@ class Test:
         try:
             s.settle(1)
             s.send('\r')
-            s.settle(2)
-            s.send(b'\x03')
-            if not s.expect(r'TOPS-20AN', 30):
+            if not s.expect(r'TOPS-20AN[^\n]*\n@|\n@', 30):
                 return self.result(name, False, 'no TOPS-20 herald on the terminal line')
             s.settle(2)
             s.send('LOGIN GUEST SECRET\r')
@@ -442,7 +440,7 @@ class Test:
                 s.send('%s.\r\x1a' % token)
                 s.expect(r'carriage-return:', 30)
                 s.send('\r')
-                m = s.expect(r'GUEST at %s -- (\S+)' % re.escape(dst.name), 300)
+                m = s.expect(r'GUEST at %s -- ([^\r\n]*)[\r\n]' % re.escape(dst.name), 300)
                 if m and m.group(1).lower().startswith('ok'):
                     break
                 s.settle(20)

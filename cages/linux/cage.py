@@ -3,6 +3,7 @@ linux-ncp (github.com/larsbrinkhoff/linux-ncp + patches/linux-ncp.patch: the
 TENEX fixes, an FTP client, a mail server; wip/linux-ncp README).  The node's
 window runs ncpd and ncp-mailsrv (run.sh); `arpa telnet HOST` and `arpa ftp
 HOST` run ncp-telnet and ncp-ftp against its socket (nodes/linux/ncp.sock)."""
+import json
 import os
 import re
 import subprocess
@@ -36,7 +37,18 @@ class Cage(CageBase):
         return e
 
     def command(self, node):
+        # where this run of ncpd starts in its (appended) log
+        open(os.path.join(node.dir, 'ncpd.start'), 'w').write('%d\n' % fsize(os.path.join(node.dir, 'ncpd.log')))
         return 'exec %s' % os.path.join(self.path, 'run.sh')
+
+    def start_offset(self, node):
+        try:
+            return int(open(os.path.join(node.dir, 'ncpd.start')).read())
+        except (OSError, ValueError):
+            return 0
+
+    def after_start(self, node, con):
+        pass
 
     def socket(self, node):
         return os.path.join(node.dir, 'ncp.sock')
@@ -54,13 +66,28 @@ class Cage(CageBase):
         return False, 'no "stopped" after control-C'
 
     def status(self, node, con):
+        # ncpd logs every message: scan only what is new since the last look
+        # (nodes/linux/netstate.json), from the start of this run of ncpd
         log = os.path.join(node.dir, 'ncpd.log')
-        t = readtext(log, -200000)
-        ev, netst = [], None
+        sf = os.path.join(node.dir, 'netstate.json')
+        pid = open(os.path.join(node.dir, 'pid')).read().split()[0]
+        try:
+            ns = json.load(open(sf))
+        except (OSError, ValueError):
+            ns = {}
+        if ns.get('pid') != pid or ns.get('off', 0) > fsize(log):
+            ns = {'pid': pid, 'off': ns.get('start', 0) if ns.get('pid') == pid else self.start_offset(node),
+                  'start': self.start_offset(node), 'line': None}
+        t = readtext(log, ns['off'])
+        ns['off'] += len(t.encode('latin-1'))
         m = list(re.finditer(r'NCP: IMP going (up|down)\.', t))
         if m:
-            netst = 'on' if m[-1].group(1) == 'up' else 'off'
-            ev.append('ncpd.log: "%s"' % m[-1].group(0))
+            ns['line'] = m[-1].group(0)
+        json.dump(ns, open(sf, 'w'))
+        ev = []
+        if ns['line']:
+            netst = 'on' if 'up' in ns['line'] else 'off'
+            ev.append('ncpd.log: "%s"' % ns['line'])
         else:
             netst = 'off'
             ev.append('ncpd.log: no "IMP going up" yet')

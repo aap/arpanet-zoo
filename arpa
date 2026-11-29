@@ -37,10 +37,10 @@ def opts(args, *flags):
     rest = []
     it = iter(args)
     for a in it:
-        if a in flags:
-            got[a] = True
-        elif a == '-n' and '-n' in flags:
+        if a == '-n' and '-n' in flags:
             got['-n'] = int(next(it))
+        elif a in flags:
+            got[a] = True
         else:
             rest.append(a)
     return got, rest
