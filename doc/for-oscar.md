@@ -285,7 +285,7 @@ server's name, VPS6 its IPv6 address, both from aap.
 
    It lists the candidates of the other end it tried, which answered, and
    ends with `RESULT: ... DIRECTLY over IPv6`.  Then `arpa up all`;
-   `arpa status` says `direct: over IPv6 to [2a02:...]:...`, the page
+   `arpa status` says `direct: over IPv6 to [2001:db8:...]:...`, the page
    `UP, IPv6` on the line.
 
 **If it does not work**:
