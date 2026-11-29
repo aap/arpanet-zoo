@@ -432,7 +432,9 @@ function drawGraph() {
     });
     y0 = g.bottom + 28;
   });
-  let bottom = rows.length ? rows[rows.length - 1][0].g.bottom : 100;
+  // (no IMP on the map at all: only the band below)
+  const lastRow = rows.filter((r) => r.length).pop();
+  let bottom = lastRow ? lastRow[0].g.bottom : 10;
 
   // positions dragged by hand (S.layout) replace the automatic ones; what
   // touches a moved node is drawn freely (straight lines, elbow wires)
@@ -614,7 +616,7 @@ function drawGraph() {
     const rt = routeEdges.has(ekey(l));
     wires.push(`<path class="ln l-${lw.st}${rt ? ' route' : ''}" d="M${ximp[a]} ${yimp[a] + 9} L${ximp[b]} ${yimp[b] - 9}"/>`);
   });
-  rows.forEach((r) => {
+  rows.filter((r) => r.length).forEach((r) => {
     const g = r[0].g;
     g.lanes.forEach((l, i) => {
       if (freeLine(l)) return;
@@ -868,8 +870,11 @@ function drawGraphTools() {
   if (!anyPos) $('g-map').title = 'the description has no pos hints for the IMPs on the map';
 }
 
-// MAP: the IMPs where their pos hints say (scaled into the panel), their
-// hosts above and below them as in the automatic layout; then dragged to taste
+// MAP: the IMPs where their pos hints say (Oscar's 60x20 map: x scaled to a
+// wide canvas, y a little stretched), their hosts above
+// and below them as in the automatic layout; then groups that overlap are
+// pushed apart (sideways, unless that is much further than up or down) until
+// none do, so that the geography stays recognisable.  Then dragged to taste.
 function mapLayout() {
   const g = G.geo;
   if (!g || !S.topo) return;
@@ -878,18 +883,44 @@ function mapLayout() {
   const xs = withPos.map((c) => +c.imp.pos[0]);
   const ys = withPos.map((c) => +c.imp.pos[1]);
   const [minx, maxx, miny, maxy] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const colw = Math.max(...g.cols.map((c) => (c.transit ? 156 : c.slots * g.BW + (c.slots - 1) * g.GAPX)));
-  const aboveH = g.BH + 48 + 10;
-  const belowH = 78 + g.BH + 10;
-  const W = Math.max(g.Wpanel, 900);
-  const H = Math.max(g.Hpanel, 420);
-  const X0 = g.MX + colw / 2; const X1 = W - g.MX - colw / 2;
-  const Y0 = aboveH; const Y1 = Math.max(Y0 + 120, H - belowH);
+  const span = Math.max(g.Wpanel, 260 * withPos.length);
+  const k = maxx > minx ? span / (maxx - minx) : 1;
+  const ky = k * 1.2;
+  const groups = withPos.map((c) => {
+    const w = c.transit ? 156 : c.slots * g.BW + (c.slots - 1) * g.GAPX;
+    const up = c.above.length ? 48 + Math.max(...c.above.map(g.hb)) : 20;
+    const down = c.below.length ? 78 + Math.max(...c.below.map(g.hb)) : 62;
+    return { c, w, up, down, x: (c.imp.pos[0] - minx) * k, y: (c.imp.pos[1] - miny) * ky };
+  });
+  const GAP = 24;
+  for (let it = 0; it < 400; it++) {
+    let moved = false;
+    for (let i = 0; i < groups.length; i++) {
+      for (let j = i + 1; j < groups.length; j++) {
+        const a = groups[i]; const b = groups[j];
+        const ox = (a.w + b.w) / 2 + GAP - Math.abs(a.x - b.x);
+        const top = Math.max(a.y - a.up, b.y - b.up); const bot = Math.min(a.y + a.down, b.y + b.down);
+        const oy = bot - top + GAP;
+        if (ox <= 0 || oy <= 0) continue;
+        moved = true;
+        if (ox < oy * 2) {             // sideways rather than up or down: the panel is wide
+          const d = (ox / 2 + 1) * (a.x <= b.x ? 1 : -1);
+          a.x -= d; b.x += d;
+        } else {
+          const d = (oy / 2 + 1) * (a.y <= b.y ? 1 : -1);
+          a.y -= d; b.y += d;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  const x0 = Math.min(...groups.map((q) => q.x - q.w / 2)) - g.MX;
+  const y0 = Math.min(...groups.map((q) => q.y - q.up)) - 10;
   const n = {};
-  withPos.forEach((c) => {
-    const x = Math.round(maxx > minx ? X0 + (c.imp.pos[0] - minx) / (maxx - minx) * (X1 - X0) : (X0 + X1) / 2);
-    const y = Math.round(maxy > miny ? Y0 + (c.imp.pos[1] - miny) / (maxy - miny) * (Y1 - Y0) : (Y0 + Y1) / 2);
-    n[c.imp.id] = [x, y];
+  groups.forEach((q) => {
+    const x = Math.round(q.x - x0);
+    const y = Math.round(q.y - y0);
+    n[q.c.imp.id] = [x, y];
     const put = (hs, above) => {
       const hw = hs.length * g.BW + (hs.length - 1) * g.GAPX;
       let hx = x - hw / 2;
@@ -898,8 +929,8 @@ function mapLayout() {
         hx += g.BW + g.GAPX;
       });
     };
-    put(c.above, true);
-    put(c.below, false);
+    put(q.c.above, true);
+    put(q.c.below, false);
   });
   S.layout = { ref: [g.Wpanel, g.Hpanel], n };
   saveLayout();
