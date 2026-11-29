@@ -360,7 +360,13 @@ third party; what is needed is only that two UDP endpoints find each other.
 with `"via"` is attached in the IMP's config to `127.0.0.1:BRIDGEPORT`
 (port class `bridge`, 15000; the IMP keeps its own `modem` port); the
 bridge binds that port on loopback, `connect()`s to the IMP's, and owns
-one outward UDP socket (class `link`, 16000, or `via.listen` / `via.port`).
+one outward UDP socket per address family (class `link`, 16000, or
+`via.listen` / `via.port`; the same port number for IPv4 and IPv6).  Two
+sockets rather than one dual-stack socket: an AF_INET6 socket with
+IPV6_V6ONLY off would give IPv4 peers as `::ffff:a.b.c.d`, its default
+differs between Linux and the BSDs, and OpenBSD has no such sockets at
+all; with IPV6_V6ONLY set explicitly each family behaves the same
+everywhere and has its own NAT mapping or firewall state.
 So the port that the NAT maps is the one that did the rendezvous, and the
 IMP needs no change.  One bridge per line end, a process of its own
 (`bridge-miK.pid` in the IMP's node directory, checked by cmdline and cwd
@@ -369,8 +375,13 @@ like everything else), started by `arpa up` with the IMP (and again by
 It writes `bridge-miK.status` (JSON, every second) and `bridge-miK.log`;
 its config `bridge-miK.json` (mode 600) holds the secret.
 
-* `"via": {"rendezvous": "HOST:PORT", "id": ID [, "relay": true|"force"]
-  [, "local": false]}`: through a rendezvous server.
+* `"via": {"rendezvous": "HOST:PORT" | ["HOST:PORT", ...], "id": ID
+  [, "relay": true|"force"] [, "local": false] [, "ipv4": false |
+  "ipv6": false] [, "bind6": ADDRESS]}`: through a rendezvous server.
+  HOST is a name (all its A and AAAA addresses are used), an IPv4
+  address or an IPv6 address in brackets; a list for a server whose name
+  lacks an AAAA (`["vps.example.org:4004", "[2001:db8::4]:4004"]`) or for
+  several servers.
 * `"via": {"listen": PORT, "id": ID}` on the side that can be reached,
   `"via": {"connect": "HOST:PORT", "id": ID}` on the other: no server; the
   listening bridge learns the other end's address from its authenticated
@@ -379,7 +390,9 @@ its config `bridge-miK.json` (mode 600) holds the secret.
   `ARPA_LINKS`), `{"links": {ID: {"line": [a, b], "secret": HEX, "via": {...}}}}`.
   `arpa link new LINE ...` makes an entry and prints a token (`azlink1:`,
   base64 JSON with id, line, via, secret) for `arpa link add` on the other
-  side.  A line without `via` in the description takes the via of the link
+  side.  IPv6 did not change the token: its via may now hold a list, which
+  only this arpa reads (an older one refuses it with "give HOST:PORT";
+  with one server string a token is the same as before).  A line without `via` in the description takes the via of the link
   for its IMP pair.  `arpa deploy` copies links.local.json (mode 600) to
   a machine that runs such an IMP.
 * Without `via` nothing changes: the generated IMP configs, host tables
@@ -393,9 +406,20 @@ its config `bridge-miK.json` (mode 600) holds the secret.
 
 **The rendezvous server** (`tools/rendezvous.py`, also `arpa rendezvous`;
 self-contained so that it can be copied alone to a rented machine).  For a
-rendezvous id it keeps, per side (0 = the lower IMP number), the observed
-address:port of that end and its signed registration, and tells each end
-the other's.  Registrations repeat every 4 s (10 s once the line is
+rendezvous id it keeps, per side (0 = the lower IMP number) and per
+address family, the observed address:port of that end and its signed
+registration, and tells each end the other's.  It listens on both
+families (`--bind`, repeatable; default `0.0.0.0` and `::`, the latter
+IPv6-only; without IPv6 in the kernel it serves IPv4 and says so).  A
+bridge registers over each family it has; the two registrations of one
+end are linked by its session (a registration of a new session drops the
+other family's of the old one), and INFO carries every address the server
+has seen of us and of the other end (an extension after the old fields,
+which older bridges ignore; older servers do not send it).  Two different
+bridges registering in turn as the same end (both ends of a line believe
+they are side 1, or one line running twice) are a **conflict**: the server
+logs it once, sets a flag in INFO, and the bridges say `conflict` instead
+of waiting for ever.  Registrations repeat every 4 s (10 s once the line is
 through), expire after 60 s, and nothing is on disk: a restarted server
 knows everything again within seconds, and a line that is through does not
 need it at all.  It answers a first registration only with a **cookie**
@@ -405,6 +429,11 @@ else's address.  Probes (for `arpa link test`) are answered with the
 address seen, smaller than the probe.  Per source address 60 datagrams a
 second (burst 120), datagrams over 1500 bytes dropped, at most 64
 registrations per address: no amplification, little use for floods.
+Over IPv6 the unit of these limits is the /64, not the address (one home
+has 2^64 of them).  The same cookies, sizes and limits hold over both
+families; a probe that asks for a second answer from another server port
+(how `arpa link test` sees whether a datagram that is not a reply gets
+in) must be 128 bytes, twice what the two answers are.
 `--relay` lets it also forward datagrams for ends whose registration
 asks for it (500/s and 256 KB/s per end, 2 MB/s in all), only to the
 address the other end registered from.  `--key` restricts it to bridges
@@ -431,6 +460,38 @@ hear the peer and its datagrams say that it hears us; keep-alives every
 2 s hold the NAT mappings open (the IMPs' own traffic is not relied on).
 Nothing from the peer for 15 s: re-register at once and punch again
 (a new address of the peer, a restarted peer, a rebooted router).
+
+**IPv6.**  The candidates are a list, in this order: the other end's IPv6
+address as the server sees it (kind `ipv6` when it is also one the end
+registered, i.e. not translated; `ipv6-seen` when not: NAT66, rare), the
+other IPv6 addresses it registered, its public IPv4 address:port, its
+local IPv4 address.  A bridge registers every usable global IPv6 address
+of its machine (up to 8; from /proc/net/if_inet6 on Linux, `ifconfig`
+elsewhere; the one the kernel would send from toward the server first,
+then stable ones, temporary "privacy" ones, deprecated ones last; never
+link-local fe80::/10 or unique-local fc00::/7: two machines in one house
+have the local IPv4 candidate), looks at them every 5 s and registers at
+once when they change.  It sends to all candidates of the families it
+can use (IPv6 only with a global address) and takes the first that
+answers with a valid MAC; when several answer, the better **rank**: IPv6,
+then the LAN, then public IPv4.  For 6 s after first hearing the peer it
+still sends to its better candidates, so that an IPv4 path that answered
+a moment earlier gives way to IPv6; afterwards it stays, unless the
+chosen address is silent for 3 s while another one is heard (a peer whose
+privacy address rotated).  Both ends rank alike, so they settle on the
+same path.  A peer whose candidates are all of a family we cannot use:
+state **no common family**, said so, rather than punching for ever; with
+the relay allowed the server joins the two families (IPv6 in, IPv4 out).
+Over IPv6 nothing is translated: the only thing in the way is each
+side's stateful firewall (replies only), which the simultaneous sending
+opens like a NAT's mapping; the low-TTL start (as hop limit) is harmless
+there.  A server reachable over IPv4 only still works for IPv6: the
+signed registrations carry the IPv6 addresses (tests/natlink.py
+`v6-server-ipv4-only`); it just cannot report how they look from outside.
+`arpa status` and the page say `direct: over IPv6 to [ADDR]:PORT (ipv6
+candidate)`, `UP, IPv6`; the status file has `family`, `public6`,
+`servers` (each with its family and how it sees us), `candidates` (with
+when each last answered) and counters per family (`rx6`, `tx4`, ...).
 
 **Relay.**  With `"relay": true` and a server started with `--relay`, a
 line not through after 12 s of punching sends its datagrams (still with
@@ -460,7 +521,13 @@ through; also "hear the peer, it does not hear us yet"), `direct`,
 silent for 30 s with no peer).  A via line is `up` only when our IMP
 receives on it *and* our bridges are direct or relayed.
 
-**Threat model.**  The bridges authenticate; they do not encrypt.
+**Threat model.**  The bridges authenticate; they do not encrypt.  IPv6
+changes nothing in it, but two things are worth knowing: over IPv6 the
+other end and the server see the machine's real address (no NAT hides
+it; with privacy addresses one that changes daily), and every global
+address the bridge registers is in its signed registration, which the
+server hands to whoever registers as the other side (that needs the
+rendezvous id, i.e. being on the path).
 * Anybody on the path (the wifi, the ISPs, the VPS's provider) and the
   server's operator see the IMP traffic (TELNET passwords included, as in
   1975) and can drop, delay or reorder it: a line can always be cut.
@@ -488,19 +555,32 @@ receives on it *and* our bridges are direct or relayed.
   channel you trust; `arpa link forget ID` and a new `arpa link new`
   replace it.  Never in git or in an export.
 
-**Tests.**  `arpa test --link` (tests/link.py, loopback, no NAT, 18
+**Tests.**  `arpa test --link` (tests/link.py, loopback, no NAT, 29
 checks: direct, data both ways, strangers and forged datagrams, an
 impostor registration, peer restart from another port, server down and
 restarted, IMP restart, peer silent and back, forced relay, relay refused
 by a server without `--relay`, server key, listen/connect and a moving
-connecting side, no amplification).  `python3 tests/natlink.py [--imps
+connecting side, no amplification; over `::1` (a user cannot add more
+loopback addresses, so the ends differ by port only, and address
+selection and firewalls are not covered): the `[ADDR]:PORT` syntax, IPv6
+chosen over IPv4, the server linking an end's two registrations, data
+over IPv6, the simulated firewall, IPv6-only ends, a server over IPv4
+only, no common family and the relay joining it, listen/connect over
+IPv6; and a side conflict).  `python3 tests/natlink.py [--imps
 H316 IMPDIR]` builds real NAT with netfilter in a user namespace (unshare
 -Urnm; no root): cone-cone direct, the control without the low TTL,
 symmetric with cone (fails, as it must), the same and symmetric-symmetric
 through the relay, two hosts behind one NAT (local candidates; and without
 them, which needs hairpinning), `arpa link test`'s estimate behind both
 kinds; with `--imps` two real H316 IMPs whose routing tables must come to
-reach each other.
+reach each other.  The same namespaces have routed IPv6 (2001:db8::/32,
+no translation) and a stateful ip6tables firewall in each router (in from
+the WAN: ESTABLISHED,RELATED only): `arpa link test` over IPv6 (not
+translated, ports preserved; the non-reply datagram dropped with the
+firewall, let in without it), both ends behind the firewalls with
+symmetric IPv4 NAT (direct over IPv6), one side without IPv6 (IPv4 as
+before), a server over IPv4 only (still direct over IPv6), no common
+family, and the relay joining it.
 
 ## Host tables
 

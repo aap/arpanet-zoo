@@ -1605,6 +1605,8 @@ def network_status(net, nodes=None):
             if e.get('bridges'):
                 paths = {x.get('path') for x in e['bridges'].values()}
                 e['path'] = 'relayed' if 'relay' in paths else ('direct' if paths == {'direct'} else None)
+                fams = {x.get('family') for x in e['bridges'].values() if x.get('path') == 'direct'}
+                e['family'] = fams.pop() if e['path'] == 'direct' and len(fams) == 1 else None
         elif ln['border'] and ln['state'] == 'active' and ln['far'] is None:
             e['state'] = 'unjoined'
             e['evidence'].append('segment %s has not declared its end of this line' % e['segment'])

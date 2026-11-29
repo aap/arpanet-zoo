@@ -442,8 +442,10 @@ nothing else; copy it alone to the VPS:
 Open UDP 4004 (and 4005, which only `arpa link test` uses to tell what
 kind of NAT you are behind) in the VPS's firewall.  It keeps nothing on
 disk and may be restarted at any time (the bridges register again within
-seconds; lines that are through do not need it).  On a machine with
-several addresses give `--bind ADDRESS`.  `--key KEY` makes it serve only
+seconds; lines that are through do not need it).  It listens on IPv4 and
+IPv6 (open the ports for both); `--bind ADDRESS` (repeatable, IPv4 or
+IPv6) for a machine with several addresses, `--bind 0.0.0.0` alone for
+IPv4 only.  `--key KEY` makes it serve only
 bridges that know KEY (`arpa link new ... --server-key KEY`).  Kept running
 as a user service (`~/.config/systemd/user/rendezvous.service`):
 
@@ -458,7 +460,7 @@ as a user service (`~/.config/systemd/user/rendezvous.service`):
 **Setting up a line through the server** (here 12-6, between your IMP 12
 and Oscar's IMP 6; the line is in both descriptions as before).  You:
 
-    arpa link test --server vps.example.org:4004     # is it there, what NAT are you behind
+    arpa link test --server vps.example.org:4004     # is it there, what NAT are you behind (per family)
     arpa link new 12-6 --rendezvous vps.example.org:4004 [--relay]
 
 This makes the line's id and secret, keeps them in `links.local.json`
@@ -492,12 +494,81 @@ itself: `{"imps": [12, 6], "via": {"rendezvous": "HOST:PORT", "id": "ID",
 The listening bridge learns where the other end is from its authenticated
 datagrams, so the other side may move (a new address, a restart).
 
-**What does not work**: both sides behind symmetric NAT (each destination
-gets another port) without `--relay`; one symmetric and one
+**What does not work over IPv4**: both sides behind symmetric NAT (each
+destination gets another port) without `--relay`; one symmetric and one
 port-restricted NAT (the usual home router) likewise.  `arpa link test`
 says "SYMMETRIC NAT: ... use a relay" when that is you.  Two machines
 behind the same router find each other by their local addresses (the
-registrations carry them), whether the router hairpins or not.  Only IPv4.
+registrations carry them), whether the router hairpins or not.  Over IPv6
+it usually does work: see the next section.
+
+### IPv6: around a symmetric NAT
+
+Most home and many public networks also give IPv6, and IPv6 has no NAT:
+the other end sees your real address and port, so the only obstacle is
+each side's router firewall, which lets in replies only - exactly what
+both ends sending to each other at the same time opens.  The bridges do
+this by themselves: each has one socket per family (the IPv6 one
+IPv6-only, the same port number), registers over every family it has,
+gives the other end all its global IPv6 addresses, its public IPv4
+address and its local one, tries them all at once and keeps the first
+that answers with a valid HMAC, **IPv6 preferred** (then the LAN, then
+public IPv4, then the relay).  `arpa status` says `direct: over IPv6 to
+[2001:db8:...]:16049`, the page `UP, IPv6`.
+
+Do you have IPv6?
+
+    ip -6 addr | grep 'scope global'          # Linux; macOS/BSD: ifconfig | grep inet6
+    arpa link test --server vps.example.org:4004 --server '[2001:db8::4]:4004'
+
+The test says per family whether the server answers, how it sees you
+("address NOT translated", "ports preserved"), whether a datagram that is
+not a reply gets in ("dropped: a stateful firewall ... punching opens
+it" is normal and fine), and which IPv6 addresses this machine has
+(temporary "privacy" addresses and deprecated ones marked; link-local
+fe80:: and unique-local fc00::/7 ones are never given out).
+
+The server needs an IPv6 address too, but its **name need not have an
+AAAA record**: give it both ways (`--rendezvous` may be repeated; a name
+gives all its A and AAAA addresses):
+
+    arpa link new 12-6 --rendezvous vps.example.org:4004 --rendezvous '[2001:db8::4]:4004'
+
+(the description then has `"rendezvous": ["vps.example.org:4004",
+"[2001:db8::4]:4004"]`; one string as before is still fine, and the
+token is still `azlink1:`, readable by older arpa only when it has one
+server string).  Even a server reachable over IPv4 only does: the
+bridges' signed registrations carry their IPv6 addresses, so they punch
+over IPv6 anyway (tested in tests/natlink.py); what it cannot do is tell
+an end how its IPv6 address looks from outside.  `"ipv6": false` /
+`"ipv4": false` in the via (`arpa link new ... --ipv4-only`,
+`--ipv6-only`) leave a family out; `"bind6": ADDRESS` pins the IPv6
+socket (and the address given out) to one address.
+
+* **One side has no IPv6**: the line works as over IPv4 alone.  One side
+  only IPv6, the other only IPv4: the bridges say `no common family`
+  (the page NO COMMON FAMILY); a relay (both allowing it) joins the two
+  families.
+* **Privacy addresses**: the kernel may send from a temporary address
+  that changes every day or so; the bridge registers every usable
+  address and registers again when the set changes; the other end follows
+  where the datagrams come from.
+* **Your real address**: over IPv6 the other end and the server see your
+  machine's own address (no NAT hides it).  That is all they learn; the
+  HMAC and the threat model are the same as over IPv4.
+* **"listen" over IPv6**: a router that lets in one UDP port to one host
+  over IPv6 (often "allow incoming IPv6 connection" for a device in the
+  router's firewall page) is enough for `arpa link new 12-6 --listen
+  4100` there and `arpa link add TOKEN --connect='[2001:db8:1::2]:4100'`
+  on the other side.  `arpa link test 12-6` then shows whether it gets
+  through.
+* **When `arpa link test` says the router blocks it** (IPv6 server no
+  answer while IPv6 addresses are there, or the line test: IPv6
+  candidates tried, none answered): look for an IPv6 firewall setting in
+  the router ("block all incoming IPv6", "IPv6 firewall: high"); a
+  setting that allows replies (the usual) is enough, one that drops even
+  those is not.  A firewall on the machine itself that lets in
+  established UDP only (most Linux desktops) is fine.
 
 ## What each cage needs
 

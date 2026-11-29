@@ -434,9 +434,11 @@ function drawGraph() {
     // a line through bridges (doc/design.md, Joining lines through NAT): what the bridges say
     const bs = s && s.bridges ? Object.values(s.bridges) : [];
     if (st === 'up' && s.path === 'relayed') word = 'UP, RELAYED';
+    else if (st === 'up' && s.path === 'direct' && s.family) word = `UP, IPv${s.family}`;
     else if (st === 'down' && bs.length) {
       const bad = bs.find((b) => b.state !== 'direct' && b.state !== 'relayed') || bs[0];
-      word = ({ punching: 'PUNCHING', 'waiting for peer': 'WAITING FOR PEER', dead: 'BRIDGE DEAD' })[bad.state] || word;
+      word = ({ punching: 'PUNCHING', 'waiting for peer': 'WAITING FOR PEER', dead: 'BRIDGE DEAD',
+        'no common family': 'NO COMMON FAMILY', conflict: 'SIDE CONFLICT' })[bad.state] || word;
     }
     return { st: st === 'up' && s.path === 'relayed' ? 'half' : st, word };
   };
@@ -747,15 +749,17 @@ function drawSelected() {
       const lst = lineStatus(l.imps[0], l.imps[1]);
       const b = lst && lst.bridges ? lst.bridges[String(t.number)] : null;
       const v = l.via;
-      const how = v.rendezvous ? `rendezvous ${esc(v.rendezvous)}${v.relay ? ' (relay ' + (v.relay === 'force' ? 'forced' : 'allowed') + ')' : ''}`
-        : v.listen ? `listening on UDP ${esc(v.listen)}` : `connecting to ${esc(v.connect)}`;
+      const list = (x) => esc([].concat(x).join(', '));
+      const how = v.rendezvous ? `rendezvous ${list(v.rendezvous)}${v.relay ? ' (relay ' + (v.relay === 'force' ? 'forced' : 'allowed') + ')' : ''}`
+        : v.listen ? `listening on UDP ${esc(v.listen)}` : `connecting to ${list(v.connect)}`;
       let x = `${how}, link ${esc(v.id)} · `;
       if (!b) x += '<span class="st-down">no bridge running</span>';
       else {
         const w = b.state === 'direct' ? 'up' : b.state === 'relayed' ? 'warn' : 'down';
         const c = b.counters || {};
-        x += `<span class="st-${w}">${esc((b.state || '?').toUpperCase())}</span> ${esc(b.detail || '')}`
-          + (b.public ? ` · we are ${esc(b.public)} to the server` : '')
+        const fam = b.state === 'direct' && b.family ? ` (IPv${b.family})` : '';
+        x += `<span class="st-${w}">${esc((b.state || '?').toUpperCase())}${fam}</span> ${esc(b.detail || '')}`
+          + ((b.public || b.public6) ? ` · we are ${esc([b.public6, b.public].filter(Boolean).join(', '))} to the server` : '')
           + (b.peer ? ` · peer ${esc(b.peer)}` : '')
           + ` · out ${(c.peer_tx || 0) + (c.relay_tx || 0)}, in ${(c.peer_rx || 0) + (c.relay_rx || 0)}`
           + ((c.relay_tx || c.relay_rx) ? ` (relayed ${c.relay_tx || 0}/${c.relay_rx || 0})` : '')

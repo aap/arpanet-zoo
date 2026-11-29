@@ -11,7 +11,18 @@ namespaces) and builds a small internet of network namespaces there:
 The NAT routers are Linux netfilter: MASQUERADE ("cone": the mapping
 keeps the port for every destination, replies only from where we sent to)
 or MASQUERADE --random-fully ("symmetric": a new random port for every
-destination).  In every host a line bridge (arpa _bridge) and a fake IMP
+destination).
+
+The same world has IPv6 (documentation prefix 2001:db8::/32): hA
+2001:db8:1::2, hA2 2001:db8:3::2, hB 2001:db8:2::2, the server
+2001:db8:ff::1, routed by the same routers WITHOUT any translation; each
+router has a stateful ip6tables firewall on its WAN side (in: replies only,
+ESTABLISHED,RELATED; everything else dropped), which is what a home router
+does with IPv6.  The IPv6 scenarios: both behind such firewalls while their
+IPv4 NATs are symmetric (punching works over IPv6 only), the firewall
+open (the control for arpa link test's "filtering"), one side without IPv6
+(IPv4 as before), the server reachable over IPv4 only (the IPv6 addresses
+come from the signed registrations), no common family.  In every host a line bridge (arpa _bridge) and a fake IMP
 (a UDP socket of this program, or with --imps a real H316 with the IMP
 program) as in arpa.  Scenarios: cone-cone, symmetric-cone (punching fails;
 the relay), symmetric-symmetric with relay, two hosts behind one NAT
@@ -33,7 +44,9 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARPA = os.path.join(REPO, 'arpa')
 SECRET = '5a' * 32
-SRV = ('203.0.113.1', 4004)      # the server's one address (on inet's loopback)
+SRV = ('203.0.113.1', 4004)      # the server's IPv4 address (on inet's loopback)
+SRV6 = ('2001:db8:ff::1', 4004)  # ... and its IPv6 address
+V6 = {'hA': '2001:db8:1::2', 'hA2': '2001:db8:3::2', 'hB': '2001:db8:2::2'}
 RESULTS = []
 
 
@@ -79,6 +92,39 @@ def topology():
     for h, a, gw in (('hA', '10.0.1.2/24', '10.0.1.1'), ('hA2', '10.0.3.2/24', '10.0.3.1'),
                      ('hB', '10.0.2.2/24', '10.0.2.1')):
         sh('ip addr add %s dev eth0 && ip link set eth0 up && ip route add default via %s' % (a, gw), h)
+    # IPv6: routed, no translation anywhere
+    sh('echo 1 > /proc/sys/net/ipv6/conf/all/forwarding && ip -6 addr add 2001:db8:a::1/64 dev vA nodad && '
+       'ip -6 addr add 2001:db8:b::1/64 dev vB nodad && ip -6 addr add %s/128 dev lo nodad && '
+       'ip -6 route add 2001:db8:1::/64 via 2001:db8:a::2 && ip -6 route add 2001:db8:3::/64 via 2001:db8:a::2 && '
+       'ip -6 route add 2001:db8:2::/64 via 2001:db8:b::2' % SRV6[0])
+    sh('echo 1 > /proc/sys/net/ipv6/conf/all/forwarding && ip -6 addr add 2001:db8:a::2/64 dev wan nodad && '
+       'ip -6 route add default via 2001:db8:a::1 && ip -6 addr add 2001:db8:1::1/64 dev lan nodad && '
+       'ip -6 addr add 2001:db8:3::1/64 dev lan2 nodad', 'nA')
+    sh('echo 1 > /proc/sys/net/ipv6/conf/all/forwarding && ip -6 addr add 2001:db8:b::2/64 dev wan nodad && '
+       'ip -6 route add default via 2001:db8:b::1 && ip -6 addr add 2001:db8:2::1/64 dev lan nodad', 'nB')
+    for h, gw in (('hA', '2001:db8:1::1'), ('hA2', '2001:db8:3::1'), ('hB', '2001:db8:2::1')):
+        v6(h, True, gw)
+    # (neighbour discovery once, so that the first datagrams of a test are not lost to it)
+    for h in ('hA', 'hA2', 'hB'):
+        sh('ping -6 -c1 -W2 %s; ping -c1 -W2 %s' % (SRV6[0], SRV[0]), h, check=False)
+
+
+def v6(host, on, gw=None):
+    """Give HOST its global IPv6 address and route, or take them away."""
+    gw = gw or V6[host].rsplit(':', 1)[0] + ':1'
+    if on:
+        sh('ip -6 addr add %s/64 dev eth0 nodad && ip -6 route add default via %s' % (V6[host], gw), host)
+    else:
+        sh('ip -6 route del default; ip -6 addr del %s/64 dev eth0' % V6[host], host, check=False)
+
+
+def fw6(router, kind):
+    """The router's IPv6 firewall: 'stateful' (in from the WAN: replies only) or 'open'."""
+    c = 'mount -t tmpfs none /run; ip6tables -F FORWARD'
+    if kind == 'stateful':
+        c += ' && ip6tables -A FORWARD -i wan -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT && ' \
+             'ip6tables -A FORWARD -i wan -j DROP'
+    sh(c, router)
 
 
 def nat(router, kind):
@@ -111,10 +157,13 @@ class Run:
                 p.kill()
         self.procs = []
 
-    def server(self, relay=False):
+    def server(self, relay=False, v6=False, v4=True):
         # (bound to its address: unbound, its answers to B would come from .5)
-        argv = [sys.executable, os.path.join(REPO, 'tools', 'rendezvous.py'), '--port', '4004', '--port', '4005',
-                '--bind', SRV[0]]
+        argv = [sys.executable, os.path.join(REPO, 'tools', 'rendezvous.py'), '--port', '4004', '--port', '4005']
+        if v4:
+            argv += ['--bind', SRV[0]]
+        if v6:
+            argv += ['--bind', SRV6[0]]
         if relay:
             argv.append('--relay')
         self.start(argv, log=os.path.join(self.work, 'server.log'))
@@ -126,11 +175,14 @@ class Run:
         os.makedirs(d)
         cfg = {'line': '2-49', 'imp': imp, 'mi': 1, 'peer_imp': peer, 'side': side, 'mode': mode,
                'server': '%s:%d' % SRV, 'id': 'line-2-49-nat', 'secret': SECRET, 'relay': relay, 'local': local,
+               'ipv6': False,       # (the IPv4 scenarios stay IPv4; the IPv6 ones say ipv6=True)
                'bind': '0.0.0.0', 'out_port': 16000 + 100 + imp + self.shift, 'bridge_port': 15000 + 100 + imp,
                'imp_port': 11000 + 100 + imp, 'status': os.path.join(d, 'bridge-mi1.status')}
         # the "internet" here is one router: TTL 2 passes our NAT and dies there
         cfg['punch_ttl'] = 2
         cfg.update(kw)
+        if cfg.get('ipv6'):
+            cfg['server'] = ['%s:%d' % SRV, '[%s]:%d' % SRV6]
         json.dump(cfg, open(os.path.join(d, 'bridge-mi1.json'), 'w'))
         self.start([sys.executable, ARPA, '_bridge', os.path.join(d, 'bridge-mi1.json')], ns, cwd=d,
                    log=os.path.join(d, 'err'))
@@ -220,23 +272,39 @@ def flows(r, a, b, secs=4):
     return g2[0] > g1[0] and g2[1] > g1[1], (g2[0] - g1[0], g2[1] - g1[1])
 
 
+def linktest6(ns, firewall):
+    out = sh('ARPA_RUN=%s %s %s link test --json --server [%s]:%d' % (
+        os.environ.get('NAT_ARPA_RUN', '/tmp'), sys.executable, ARPA, SRV6[0], SRV6[1]), ns)
+    r = json.loads(out)
+    r6 = [x for x in r['servers'] if x['family'] == 6]
+    r6 = r6[0] if r6 else {}
+    want = 'replies only' if firewall == 'stateful' else 'open'
+    check('link-test-ipv6-%s' % firewall, r6.get('translated') is False and r6.get('port_preserving') is True and
+          r6.get('mapping') == 'endpoint-independent' and r6.get('filtering') == want,
+          '%s: %s' % (', '.join('%s->%s' % (x['local_port'], x['seen_as']) for x in r6.get('answers', [])),
+                      r6.get('verdict')))
+
+
 def linktest(ns, kind):
-    out = sh('ARPA_RUN=%s %s %s link test --server %s:%d' % (os.environ.get('NAT_ARPA_RUN', '/tmp'), sys.executable,
-                                                              ARPA, SRV[0], SRV[1]), ns)
+    out = sh('ARPA_RUN=%s %s %s link test --json --server %s:%d' % (os.environ.get('NAT_ARPA_RUN', '/tmp'),
+                                                                     sys.executable, ARPA, SRV[0], SRV[1]), ns)
     r = json.loads(out)
     want = 'endpoint-independent' if kind == 'cone' else 'endpoint-dependent'
     check('link-test-%s' % kind, r.get('mapping') == want and r.get('nat') is True,
           '%s: %s' % (', '.join('%s->%s' % (x['local_port'], x['seen_as']) for x in r['answers']), r['verdict']))
 
 
-def scenario(r, name, natA, natB, relay, expect, local=True, hosts=('hA', 'hB'), secs=40, **kw):
+def scenario(r, name, natA, natB, relay, expect, local=True, hosts=('hA', 'hB'), secs=40, family=None,
+             fw=None, srv6=False, srv4=True, kwA=None, kwB=None, **kw):
     nat('nA', natA)
     nat('nB', natB)
+    for router, k in zip(('nA', 'nB'), fw or ('open', 'open')):
+        fw6(router, k)
     r.shift += 1000
-    r.server(relay=bool(relay))
+    r.server(relay=bool(relay), v6=srv6, v4=srv4)
     a, b = 'A', 'B'
-    r.end(a, hosts[0], 0, 2, 49, relay=relay, local=local, **kw)
-    r.end(b, hosts[1], 1, 49, 2, relay=relay, local=local, **kw)
+    r.end(a, hosts[0], 0, 2, 49, relay=relay, local=local, **dict(kw, **(kwA or {})))
+    r.end(b, hosts[1], 1, 49, 2, relay=relay, local=local, **dict(kw, **(kwB or {})))
     t0 = time.time()
     if expect == 'punching':
         # a failure must last: never through during all of SECS
@@ -266,7 +334,11 @@ def scenario(r, name, natA, natB, relay, expect, local=True, hosts=('hA', 'hB'),
         routed = (49 in r.got(a)[1] and 2 in r.got(b)[1]) == want_flow
         detail += '; IMP 2 reaches %s, IMP 49 reaches %s (%.0f s)' % (r.got(a)[1], r.got(b)[1], time.time() - t0)
         ss = [r.status(a), r.status(b)] if want_flow else ss
-    check(name, all(s.get('state') == expect for s in ss) and ok_flow == want_flow and routed, detail)
+    fams = [s.get('family') for s in ss]
+    if family:
+        detail += '; family %s' % fams
+    check(name, all(s.get('state') == expect for s in ss) and ok_flow == want_flow and routed and
+          (family is None or fams == [family, family]), detail)
     print('      A public %s, peer %s; B public %s, peer %s; A counters %s' % (
         ss[0].get('public'), ss[0].get('peer'), ss[1].get('public'), ss[1].get('peer'),
         {k: v for k, v in (ss[0].get('counters') or {}).items() if v}), flush=True)
@@ -291,7 +363,11 @@ def inside(args):
     topology()
     r = Run(work, imps)
     all_ = ['linktest', 'cone-cone', 'cone-cone-no-low-ttl', 'symmetric-cone', 'symmetric-cone-relay', 'symmetric-symmetric-relay',
-            'one-nat-local', 'one-nat-hairpin']
+            'one-nat-local', 'one-nat-hairpin',
+            'linktest6', 'v6-firewalls-symmetric4', 'v6-one-side-without', 'v6-server-ipv4-only', 'v6-no-common-family',
+            'v6-no-common-family-relay']
+    ST = ('stateful', 'stateful')
+    V6KW = {'ipv6': True}
     for s in which or all_:
         if s == 'linktest':
             nat('nA', 'cone')
@@ -317,6 +393,46 @@ def inside(args):
             scenario(r, s, 'cone', 'cone', False, 'direct', hosts=('hA', 'hA2'))
         elif s == 'one-nat-hairpin':
             scenario(r, s, 'cone', 'cone', False, 'punching', local=False, hosts=('hA', 'hA2'), secs=30)
+        elif s == 'linktest6':
+            # IPv6 to the server: not translated, port kept; and whether the router's firewall lets in a
+            # datagram that is not a reply (it must not when stateful: the control that the firewall is real)
+            nat('nA', 'symmetric')
+            for k in ('stateful', 'open'):
+                fw6('nA', k)
+                r.server(v6=True)
+                linktest6('hA', k)
+                r.stop_all()
+        elif s == 'v6-firewalls-symmetric4':
+            # the owner's case: symmetric IPv4 NAT on both sides (punching over IPv4 fails, as
+            # symmetric-cone shows), IPv6 behind stateful firewalls: direct over IPv6
+            scenario(r, s, 'symmetric', 'symmetric', False, 'direct', family=6, fw=ST, srv6=True, **V6KW)
+        elif s == 'v6-one-side-without':
+            # B has no IPv6 at all (no address, no route): what IPv4 gives, here cone-cone: direct over IPv4
+            v6('hB', False)
+            try:
+                scenario(r, s, 'cone', 'cone', False, 'direct', family=4, fw=ST, srv6=True, **V6KW)
+            finally:
+                v6('hB', True)
+        elif s == 'v6-server-ipv4-only':
+            # the server has no IPv6: the ends still learn each other's IPv6 addresses from their
+            # signed registrations, and punch over IPv6 (symmetric IPv4 NATs: it is the only way)
+            scenario(r, s, 'symmetric', 'symmetric', False, 'direct', family=6, fw=ST, srv6=False, **V6KW)
+        elif s == 'v6-no-common-family':
+            # A uses IPv6 only, B has none: said so, not "punching" for ever
+            v6('hB', False)
+            try:
+                scenario(r, s, 'cone', 'cone', False, 'no common family', fw=ST, srv6=True, secs=20,
+                         kwA={'ipv6': True, 'ipv4': False}, kwB={'ipv6': True})
+            finally:
+                v6('hB', True)
+        elif s == 'v6-no-common-family-relay':
+            # ... and the relay joins them (IPv6 in, IPv4 out of the server)
+            v6('hB', False)
+            try:
+                scenario(r, s, 'cone', 'cone', True, 'relayed', fw=ST, srv6=True,
+                         kwA={'ipv6': True, 'ipv4': False}, kwB={'ipv6': True})
+            finally:
+                v6('hB', True)
     bad = [n for n, ok in RESULTS if not ok]
     print('%d/%d PASS%s (work %s)' % (len(RESULTS) - len(bad), len(RESULTS), '; FAILED: ' + ', '.join(bad)
                                      if bad else '', work))

@@ -2,8 +2,15 @@
 """tests/link.py: the line bridge and the rendezvous server on one machine
 (arpa test --link).  Every bridge and the server are real processes on
 loopback addresses (127.0.0.2, .3, ...); the "IMPs" are UDP sockets of this
-test.  No simulator, no NAT (tests/natlink.sh builds real NAT in a user
-network namespace).  PASS/FAIL lines like arpa test."""
+test.  No simulator, no NAT (tests/natlink.py builds real NAT and IPv6
+firewalls in a user network namespace).  PASS/FAIL lines like arpa test.
+
+IPv6 here is ::1 only (a user cannot add loopback addresses): the two
+bridges differ by port alone.  So this covers the dual-stack sockets, the
+server's linking of an end's IPv4 and IPv6 registrations, the choice of
+IPv6 over IPv4, IPv6-only ends, ends with no common family (and the relay
+joining them), listen/connect over IPv6 and the [ADDRESS]:PORT syntax; not
+address selection among several addresses, nor any firewall or NAT."""
 
 import json
 import os
@@ -36,8 +43,10 @@ class Env:
         self.dir = tempfile.mkdtemp(prefix='linktest-')
         self.procs = {}
 
-    def server(self, name='srv', ports=(BASE,), relay=False, key=None):
-        argv = [sys.executable, os.path.join(REPO, 'tools', 'rendezvous.py'), '--bind', '127.0.0.1']
+    def server(self, name='srv', ports=(BASE,), relay=False, key=None, binds=('127.0.0.1',)):
+        argv = [sys.executable, os.path.join(REPO, 'tools', 'rendezvous.py')]
+        for b in binds:
+            argv += ['--bind', b]
         for p in ports:
             argv += ['--port', str(p)]
         if relay:
@@ -53,7 +62,10 @@ class Env:
                'mode': via.pop('mode', 'rendezvous'), 'id': via.pop('id', 'line-test'),
                'secret': via.pop('secret', SECRET), 'server_key': via.pop('server_key', None),
                'relay': via.pop('relay', False), 'local': True, 'bind': bind, 'out_port': outport,
-               'bridge_port': bport, 'imp_port': impport, 'status': os.path.join(self.dir, name + '.status')}
+               'bridge_port': bport, 'imp_port': impport, 'status': os.path.join(self.dir, name + '.status'),
+               'ipv6': False}       # (the IPv4 checks stay IPv4: this machine's own IPv6 addresses would win)
+        if via.get('ipv6'):
+            cfg.update(bind6='::1', addresses6=['::1'])
         cfg.update(via)
         d = os.path.join(self.dir, name)
         os.makedirs(d, exist_ok=True)
@@ -137,6 +149,148 @@ def exchange(a, b, tag, n=5):
         time.sleep(0.05)
     ga, gb = set(a.drain(1.5)), set(b.drain(0.5))
     return sum(1 for x in sa if x in gb), sum(1 for y in sb if y in ga)
+
+
+def ipv6(e, P):
+    """The IPv6 checks (::1 only: the ends differ by port)."""
+    srv = P + 2
+    try:
+        s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        s.bind(('::1', 0))
+        s.close()
+    except OSError as x:
+        check('ipv6-loopback', False, 'no IPv6 on loopback here (%s): the IPv6 checks are skipped' % x)
+        return
+    sys.path.insert(0, os.path.join(REPO, 'lib'))
+    import arpalink as L
+    def parsed(x):
+        try:
+            return L.parse_hostport(x)
+        except SystemExit:
+            return 'refused'
+    got = [parsed(x) for x in ('[::1]:4004', '[2001:db8::4]:4005', 'vps.example.org:4004', '192.0.2.1:4004',
+                                '2001:db8::4:4004', '[::1]')]
+    want = [('::1', 4004), ('2001:db8::4', 4005), ('vps.example.org', 4004), ('192.0.2.1', 4004), 'refused',
+            'refused']
+    check('ipv6-syntax', got == want, '%s' % got)
+    ia, ib = FakeImp(P + 50, P + 60), FakeImp(P + 51, P + 61)
+    both = ('127.0.0.1', '::1')
+    srvs = ['127.0.0.1:%d' % srv, '[::1]:%d' % srv]
+    # ------------------------------------------------ dual stack both: IPv6 is chosen, the server links both
+    e.server(ports=(srv, srv + 1), binds=both)
+    e.bridge('A', 0, '127.0.0.2', P + 50, P + 60, P + 70, server=srvs, ipv6=True, simulate_firewall=True)
+    e.bridge('B', 1, '127.0.0.3', P + 51, P + 61, P + 71, server=srvs, ipv6=True)
+    t0 = time.time()
+    sa, sb = e.wait('A', ['direct']), e.wait('B', ['direct'])
+    time.sleep(2)
+    sa, sb = e.status('A'), e.status('B')
+    check('ipv6-preferred', sa.get('family') == 6 and sb.get('family') == 6 and
+          sa.get('peer') == '[::1]:%d' % (P + 71) and sb.get('peer') == '[::1]:%d' % (P + 70),
+          'A %s (%s), B %s (%s) after %.1f s' % (sa.get('state'), sa.get('detail'), sb.get('state'),
+                                                 sb.get('detail'), time.time() - t0))
+    kinds = {c[0]: c[1] for c in sb.get('candidates', [])}
+    check('ipv6-server-links-families', sa.get('public') == '127.0.0.2:%d' % (P + 70) and
+          sa.get('public6') == '[::1]:%d' % (P + 70) and kinds.get('[::1]:%d' % (P + 70)) == 'ipv6' and
+          kinds.get('127.0.0.2:%d' % (P + 70)) == 'public',
+          'A seen as %s and %s; B\'s candidates for A: %s' % (sa.get('public'), sa.get('public6'), kinds))
+    x, y = exchange(ia, ib, b'v6')
+    check('ipv6-data-both-ways', x == 5 and y == 5, '%d/5 A->B, %d/5 B->A over IPv6 (A tx6 %d, rx6 %d)' % (
+        x, y, e.status('A')['counters'].get('tx6', 0), e.status('A')['counters'].get('rx6', 0)))
+    # A simulates a stateful firewall: a datagram from where it never sent to does not even reach its checks
+    z = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    z.bind(('::1', 0))
+    before = e.status('A')['counters']
+    for i in range(3):
+        z.sendto(b'unsolicited', ('::1', P + 70))
+    time.sleep(1.5)
+    after = e.status('A')['counters']
+    check('ipv6-simulated-firewall', after['fw_drop'] - before['fw_drop'] == 3 and
+          after['stranger'] == before['stranger'] and e.status('A').get('state') == 'direct',
+          'fw_drop +%d, stranger +%d, A still %s' % (after['fw_drop'] - before['fw_drop'],
+                                                    after['stranger'] - before['stranger'], e.status('A')['state']))
+    z.close()
+    e.stop('A')
+    e.stop('B')
+    # ------------------------------------------------ IPv6 only, both
+    e.bridge('A', 0, '127.0.0.2', P + 50, P + 60, P + 72, server='[::1]:%d' % srv, ipv6=True, ipv4=False)
+    e.bridge('B', 1, '127.0.0.3', P + 51, P + 61, P + 73, server='[::1]:%d' % srv, ipv6=True, ipv4=False)
+    sa, sb = e.wait('A', ['direct']), e.wait('B', ['direct'])
+    x, y = exchange(ia, ib, b'v6only')
+    check('ipv6-only', sa.get('family') == 6 and sb.get('family') == 6 and x == 5 and y == 5 and
+          sa.get('public') is None and sa.get('families') == [6], 'A %s (%s), families %s; data %d/%d' % (
+              sa.get('state'), sa.get('detail'), sa.get('families'), x, y))
+    e.stop('A')
+    e.stop('B')
+    e.stop('srv')
+    # ------------------------------------------------ a server over IPv4 only: the IPv6 addresses come
+    # from the ends' signed registrations, and IPv6 is still used
+    e.server(ports=(srv,), binds=('127.0.0.1',))
+    e.bridge('A', 0, '127.0.0.2', P + 50, P + 60, P + 74, server=srvs[0], ipv6=True)
+    e.bridge('B', 1, '127.0.0.3', P + 51, P + 61, P + 75, server=srvs[0], ipv6=True)
+    sa, sb = e.wait('A', ['direct']), e.wait('B', ['direct'])
+    time.sleep(2)
+    sa = e.status('A')
+    check('ipv6-server-ipv4-only', sa.get('family') == 6 and sa.get('public6') is None,
+          'A %s (%s); server sees A only as %s' % (sa.get('state'), sa.get('detail'), sa.get('public')))
+    e.stop('A')
+    e.stop('B')
+    e.stop('srv')
+    # ------------------------------------------------ no common family: A IPv6 only, B IPv4 only
+    e.server(ports=(srv,), binds=both)
+    e.bridge('A', 0, '127.0.0.2', P + 50, P + 60, P + 76, server=srvs, ipv6=True, ipv4=False)
+    e.bridge('B', 1, '127.0.0.3', P + 51, P + 61, P + 77, server=srvs)
+    sa, sb = e.wait('A', ['no common family']), e.wait('B', ['no common family'])
+    x, y = exchange(ia, ib, b'nofam')
+    check('no-common-family', sa.get('state') == 'no common family' and sb.get('state') == 'no common family'
+          and x == 0, 'A: %s; B: %s' % (sa.get('detail'), sb.get('detail')))
+    e.stop('A')
+    e.stop('B')
+    e.stop('srv')
+    # ... the relay joins them (both allow it, the server relays)
+    e.server(ports=(srv,), binds=both, relay=True)
+    e.bridge('A', 0, '127.0.0.2', P + 50, P + 60, P + 78, server=srvs, ipv6=True, ipv4=False, relay=True)
+    e.bridge('B', 1, '127.0.0.3', P + 51, P + 61, P + 79, server=srvs, relay=True)
+    sa, sb = e.wait('A', ['relayed'], 30), e.wait('B', ['relayed'], 10)
+    x, y = exchange(ia, ib, b'nofamrelay')
+    check('no-common-family-relayed', sa.get('state') == 'relayed' and sb.get('state') == 'relayed' and
+          x == 5 and y == 5, 'A %s, B %s: data %d/%d through the server (IPv6 in, IPv4 out)' % (
+              sa.get('state'), sb.get('state'), x, y))
+    e.stop('A')
+    e.stop('B')
+    e.stop('srv')
+    # ------------------------------------------------ listen / connect over IPv6
+    e.bridge('A', 0, '127.0.0.2', P + 50, P + 60, P + 80, mode='listen', ipv6=True)
+    e.bridge('B', 1, '127.0.0.3', P + 51, P + 61, P + 81, mode='connect', connect='[::1]:%d' % (P + 80),
+             ipv6=True)
+    sa, sb = e.wait('A', ['direct']), e.wait('B', ['direct'])
+    x, y = exchange(ia, ib, b'v6listen')
+    check('ipv6-listen-connect', sa.get('family') == 6 and sb.get('family') == 6 and x == 5 and y == 5,
+          'A %s (%s), B %s (%s); data %d/%d' % (sa.get('state'), sa.get('detail'), sb.get('state'),
+                                                sb.get('detail'), x, y))
+    e.stop('A')
+    e.stop('B')
+    ia.close()
+    ib.close()
+
+
+def conflict(e, P):
+    """Two bridges that both register as side 1 of one line (both ends think
+    they have the higher IMP number): the server says so, and so do they."""
+    srv = P + 3
+    ia, ib = FakeImp(P + 52, P + 62), FakeImp(P + 53, P + 63)
+    e.server(name='srvc', ports=(srv,))
+    e.bridge('A', 1, '127.0.0.2', P + 52, P + 62, P + 82, server='127.0.0.1:%d' % srv)
+    e.bridge('B', 1, '127.0.0.3', P + 53, P + 63, P + 83, server='127.0.0.1:%d' % srv)
+    sa, sb = e.wait('A', ['conflict'], 25), e.wait('B', ['conflict'], 10)
+    log = open(os.path.join(e.dir, 'srvc.log')).read()
+    check('side-conflict', sa.get('state') == 'conflict' and sb.get('state') == 'conflict' and 'CONFLICT' in log
+          and log.count('CONFLICT') == 1, 'A %s (%s); server log: %s' % (
+              sa.get('state'), sa.get('detail'), [l for l in log.splitlines() if 'CONFLICT' in l]))
+    e.stop('A')
+    e.stop('B')
+    e.stop('srvc')
+    ia.close()
+    ib.close()
 
 
 def main():
@@ -368,6 +522,11 @@ def main():
         check('no-amplification', len(a1) < len(q) and RV.ptype(a1) == RV.T_COOKIE and len(a2) < len(pr) and
               not a3 and n < 200, 'REG %d bytes -> COOKIE %d; PROBE %d -> SEEN %d; short probe -> nothing; '
               '400 probes at once -> %d answers' % (len(q), len(a1), len(pr), len(a2), n))
+        e.stop('A')
+        e.stop('B')
+        e.stop('srv')
+        ipv6(e, P)
+        conflict(e, P)
     finally:
         e.close()
     bad = [n for n, ok in RESULTS if not ok]
