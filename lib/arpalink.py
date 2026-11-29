@@ -402,6 +402,7 @@ class Bridge:
                                 'srv_rx', 'srv_tx', 'bad_mac', 'stranger', 'replay', 'stale', 'peer_restarts',
                                 'moves', 'relay_refused', 'fw_drop', 'rx4', 'rx6', 'tx4', 'tx6'), 0)
         self.next_status = 0
+        self.imp_seq = 0                # our own numbering of datagrams to the IMP (renumber)
         self.local = cfg.get('local', True)
         # our own addresses, given to the other end
         toward = [a[0] for a in list(self.srv) + self.fixed if fam(a) == 4]
@@ -466,6 +467,26 @@ class Bridge:
         """What our registration gives the other end: IPv6 addresses (with
         our IPv6 port), our local IPv4 address."""
         return [(x['addr'], self.ports[6]) for x in self.v6] + self.local_cands
+
+    def renumber(self, d):
+        """Give a datagram for our IMP a sequence number of our own.
+
+        The H316 simulator numbers its datagrams (header: "H316", sequence,
+        count, flags) and throws away any whose number is below the one it
+        expects; a restarted sender starts again at 0, and only the datagram
+        numbered 0 itself makes the receiver start again too.  Across a bridge
+        that datagram is easily lost (the IMP sends it before the line is
+        through), and then the receiver discards everything the restarted IMP
+        sends until its numbers have caught up with the old ones: the line
+        stays down for as long as the other IMP had been up before.  So the
+        bridge counts for itself: its first datagram to the IMP has number 0,
+        whatever the far IMP is at.
+        """
+        if len(d) < 8 or d[:4] != b'H316':
+            return d
+        n = self.imp_seq
+        self.imp_seq = (n + 1) & 0xffffffff
+        return d[:4] + struct.pack('>I', n) + d[8:]
 
     def sendto(self, b, addr, counter, ttl=None):
         f = fam(addr)
@@ -784,7 +805,7 @@ class Bridge:
             self.learned(src, relayed, now)
             if self.imp:
                 try:
-                    self.imp.send(b[21:-RV.MACLEN])
+                    self.imp.send(self.renumber(b[21:-RV.MACLEN]))
                     self.c['imp_tx'] += 1
                 except OSError:
                     pass                        # the IMP is not running (yet): it will be
