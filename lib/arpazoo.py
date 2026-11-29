@@ -1604,6 +1604,10 @@ def network_status(net, nodes=None):
     call per machine, in parallel); foreign nodes from what our IMPs see of
     them."""
     nodes = nodes or (net.imps + net.hosts)
+    want = {n.id for n in nodes}
+    if any(n.foreign for n in nodes):
+        # a foreign node is judged from our IMPs (their lines, their routing tables): look at those too
+        nodes = list(nodes) + [i for i in net.imps if not i.foreign and i.active and i.id not in want]
     st = {}
     machines = {}
     threads = []
@@ -1706,7 +1710,6 @@ def network_status(net, nodes=None):
             e['state'] = 'inactive'
         lines.append(e)
     # foreign nodes: what our IMPs see of them (their lines to them, their routing tables)
-    want = {n.id for n in nodes}
     import arpaview
     reach = arpaview.reach(net, st) if any(n.foreign for n in net.imps) else None
     for n in net.imps + net.hosts:
@@ -1716,8 +1719,8 @@ def network_status(net, nodes=None):
     r = {'network': net.name, 'time': datetime.datetime.now().isoformat(timespec='seconds'),
          'portoffset': net.offset, 'runtime': net.run, 'machine': net.here.name,
          'tmux': os.path.join(net.run, 'tmux.sock'), 'machines': machines,
-         'imps': [st[i.id] for i in net.imps if i.id in st],
-         'hosts': [st[h.id] for h in net.hosts if h.id in st],
+         'imps': [st[i.id] for i in net.imps if i.id in st and i.id in want],
+         'hosts': [st[h.id] for h in net.hosts if h.id in st and h.id in want],
          'lines': lines}
     if net.view.get('sources') or net.view.get('conflicts'):
         r['view'] = view_summary(net)
@@ -1730,7 +1733,7 @@ def network_status(net, nodes=None):
                     if b.get('line') == p['line'] or '%s-%s' % (b.get('imp'), b.get('peer_imp')) == p['line'] \
                             or '%s-%s' % (b.get('peer_imp'), b.get('imp')) == p['line']:
                         p['bridge'] = {'state': b.get('state'), 'view': b.get('view')}
-    if not nodes or nodes == net.imps + net.hosts:
+    if want == {n.id for n in net.imps + net.hosts}:
         tr = arpaview.table_report(net, st)
         if any(t['state'] == 'stale' for t in tr) or net.view.get('sources'):
             r['host_tables'] = tr
@@ -1784,8 +1787,11 @@ def foreign_status(net, n, lines, reach=None):
                           'by': [{'imp': m, 'line': k, 'next': p} for m, k, p in via]}
             if via:
                 m, k, p = via[0]
-                txt = 'IMP %d is reachable through IMP %d (routing table of our IMP %d: line %d%s)' % (
-                    imp, p if p is not None else m, m, k, ', to IMP %d' % p if p is not None else '')
+                if p == imp:
+                    txt = 'IMP %d is reachable on our IMP %d\'s line %d to it (its routing table)' % (imp, m, k)
+                else:
+                    txt = 'IMP %d is reachable through IMP %d (routing table of our IMP %d: line %d%s)' % (
+                        imp, p if p is not None else m, m, k, ', to IMP %d' % p if p is not None else '')
                 if r['state'] in ('unknown', 'silent'):
                     r['state'] = 'reachable'
                 r['evidence'].append(txt)

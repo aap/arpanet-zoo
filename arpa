@@ -1050,7 +1050,10 @@ def c__view(net, args):
     os.makedirs(arpaview.view_dir(net), exist_ok=True)
     with open(os.path.join(arpaview.view_dir(net), '.lock'), 'w') as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
-        arpaview.write_out(net)
+        if arpaview.write_out(net) is not None:
+            # (touched also when unchanged: the bridges then know it is up to date, and look again at
+            # what they send, e.g. now that the peer's name is known)
+            os.utime(os.path.join(arpaview.view_dir(net), 'out.json'))
 
 
 def c_peers(net, args):
@@ -1140,49 +1143,14 @@ def c_peers(net, args):
 
 
 def peers_set(net, accept, names):
-    """arpa peers accept|refuse NAME: a line (12-6, or its link id) or a neighbour segment: the line's
-    accept_description in links.local.json; any other segment: the "refuse" list there."""
-    import arpalink
+    import arpaview
     if len(names) != 1:
         Z.die('arpa peers %s NAME (a line such as 12-6, a link id, or a segment)' % ('accept' if accept else 'refuse'))
-    name = names[0]
-    d = arpalink.load_links()
-    srcs = net.view.get('sources', [])
-    lines = []
-    m = __import__('re').fullmatch(r'(\d+)-(\d+)', name)
-    for s in srcs:
-        if s['kind'] != 'line':
-            continue
-        a, b = (int(x) for x in s['line'].split('-'))
-        if (m and {int(m.group(1)), int(m.group(2))} == {a, b}) or s.get('id') == name or \
-                name in (s.get('far_segment'), s.get('from')):
-            lines.append(s)
-    done = []
-    for s in lines:
-        e = d['links'].get(s.get('id'))
-        if e is None:
-            # a via in the description, no link entry here: keep the setting under the id
-            e = d['links'].setdefault(s['id'], {'id': s['id'], 'line': [int(x) for x in s['line'].split('-')]})
-        e['accept_description'] = accept
-        done.append('line %s (link %s): descriptions %s' % (s['line'], s['id'], 'accepted' if accept else
-                                                           'refused, also what it passes on'))
-    v = d.setdefault('view', {})
-    ref = set(v.get('refuse', []))
-    if not m and not lines:
-        if accept:
-            ref.discard(name)
-        else:
-            ref.add(name)
-        done.append('segment %s: %s from any line' % (name, 'accepted' if accept else 'refused'))
-    elif accept and name in ref:
-        ref.discard(name)
-    v['refuse'] = sorted(ref)
-    if not done:
-        Z.die('no joining line %s through a bridge (arpa peers)' % name)
-    arpalink.save_links(d)
-    for x in done:
+    ok, msgs = arpaview.set_accept(net, accept, names[0])
+    if not ok:
+        Z.die(msgs[0])
+    for x in msgs:
         print(x)
-    print('(%s; arpa status and the host tables follow at once; nothing is restarted)' % arpalink.links_path())
 
 
 def c_ping(net, args):

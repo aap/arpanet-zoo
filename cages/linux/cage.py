@@ -26,7 +26,9 @@ class Cage(CageBase):
         return ok and self.installed(None)
 
     def deploy_files(self):
-        return [os.path.join(self.tree(), p) for p in ('src/ncpd', 'apps/ncp-telnet', 'apps/ncp-ftp', 'apps/ncp-mailsrv')]
+        # (ncp-ping for arpa ping, when built)
+        return [os.path.join(self.tree(), p) for p in ('src/ncpd', 'apps/ncp-telnet', 'apps/ncp-ftp', 'apps/ncp-mailsrv')] + \
+            [p for p in [os.path.join(self.tree(), 'apps', 'ncp-ping')] if os.path.exists(p)]
 
     def installed(self, node):
         return all(os.access(os.path.join(self.tree(), p), os.X_OK)

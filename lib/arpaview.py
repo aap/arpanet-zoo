@@ -634,6 +634,9 @@ def import_learned(net, imps, hosts, lines_cfg):
         taken.add(name)
         it['name'] = name
     items = [it for it in ordered if it.get('name')]
+    names = {it['origin']: it['name'] for it in items}
+    for it in items:
+        it['via_name'] = names.get(it['via'], it['via'])
     # claims: ours and the manual segments' are fixed; the learned ones must not clash with them or each other
     fixed = {}
     for e in imps:
@@ -718,7 +721,7 @@ def desc_key(k):
 def add_learned(net, it, imps, hosts, now):
     name, d, src = it['name'], it['data'], it['source']
     learned = {'origin': it['origin'], 'path': it['path'], 'hops': it['hops'],
-               'via': it['via'], 'line': src['line'], 'kind': src['kind'], 'received': it['received'],
+               'via': it.get('via_name') or it['via'], 'line': src['line'], 'kind': src['kind'], 'received': it['received'],
                'age': round(now - it['received'], 1) if it['received'] else None, 'version': src.get('version'),
                'hash': it.get('hash'), 'exported': it.get('exported'), 'signed_by_origin': it['hops'] == 1}
     path = src['file']
@@ -746,7 +749,8 @@ def origin_text(lr, now=None):
     if lr['hops'] == 1:
         s = 'from %s' % lr['origin']
     else:
-        s = '%s via %s (passed on, not signed by %s)' % (lr['origin'], ' > '.join(lr['path'][1:]), lr['origin'])
+        s = '%s via %s (passed on, not signed by %s)' % (lr['origin'], ' > '.join(lr['path'][1:-1] + [lr['via']]),
+                                                         lr['origin'])
     s += ', over line %s' % lr['line'] if lr.get('line') else ', from a file'
     s += ', %s' % ago(lr.get('received'), now)
     return s
@@ -790,6 +794,12 @@ def write_out(net):
         d['written'] = time.time()
         write_json(p, d)
     return d
+
+
+def watch_files(net):
+    """The files whose change changes the view (for a server that reloads the description when its
+    files change, as arpa web does): every joining line's received bundle, there or not yet."""
+    return [s['file'] for s in net.view.get('sources', [])]
 
 
 def bridge_view_cfg(net, imp, ln):
@@ -977,3 +987,49 @@ def ping(net, node, count=3, timeout=30):
 
 def last_ping(net, node):
     return read_json(os.path.join(view_dir(net), 'ping', '%s.json' % node.id))
+
+
+# ---------------------------------------------------------------------------
+# arpa peers accept|refuse NAME (and the page): the settings in links.local.json
+
+def set_accept(net, accept, name):
+    """NAME a line (12-6, or its link id) or a direct neighbour: the line's accept_description in
+    links.local.json; any other segment: the view's "refuse" list there.  (ok, [messages])."""
+    import arpalink
+    d = arpalink.load_links()
+    lines = []
+    m = re.fullmatch(r'(\d+)-(\d+)', name)
+    for s in net.view.get('sources', []):
+        if s['kind'] != 'line':
+            continue
+        a, b = (int(x) for x in s['line'].split('-'))
+        if (m and {int(m.group(1)), int(m.group(2))} == {a, b}) or s.get('id') == name or \
+                name in (s.get('far_segment'), s.get('from')):
+            lines.append(s)
+    done = []
+    for s in lines:
+        e = d['links'].get(s.get('id'))
+        if e is None:
+            # a via in the description, no link entry here: keep the setting under the id
+            e = d['links'].setdefault(s['id'], {'id': s['id'], 'line': [int(x) for x in s['line'].split('-')]})
+        e['accept_description'] = accept
+        done.append('line %s (link %s): descriptions %s' % (s['line'], s['id'], 'accepted' if accept else
+                                                           'refused, also what it passes on'))
+    v = d.setdefault('view', {})
+    ref = set(v.get('refuse', []))
+    if not m and not lines:
+        if not SEG_RX.fullmatch(name):
+            return False, ['%r is not a line (12-6), a link id or a segment name' % name]
+        if accept:
+            ref.discard(name)
+        else:
+            ref.add(name)
+        done.append('segment %s: %s from any line' % (name, 'accepted' if accept else 'refused'))
+    elif accept and name in ref:
+        ref.discard(name)
+    v['refuse'] = sorted(ref)
+    if not done:
+        return False, ['no joining line %s through a bridge (arpa peers)' % name]
+    arpalink.save_links(d)
+    done.append('(%s; arpa status and the host tables follow at once; nothing is restarted)' % arpalink.links_path())
+    return True, done

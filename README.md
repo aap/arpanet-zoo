@@ -151,6 +151,7 @@ does not write yet.
 | `arpa test [CHECK...]` | `arpa test --list` shows the checks |
 | `arpa web [--port N] [--bind ADDR]` | the control room in a browser: graph, consoles, IMP panel, log, buttons (doc/web.md); `arpa test --web` tests it |
 | `arpa profiles`, `arpa use NAME [--down]` | the named configurations, and switching between them (below) |
+| `arpa peers`, `arpa ping HOST` | the segments joined to ours and what they told us (below: the shared view); an NCP echo |
 
 Logins: TENEX `LOGIN GUEST SECRET 1` (OPERATOR/OPERATOR), TOPS-20 `LOGIN
 GUEST SECRET`.  Halting by hand: TENEX `ENABLE OPERATOR`, `QUIT`, `H`, `.`;
@@ -163,6 +164,7 @@ whatever state the console is in.
     arpa                    the program (standard-library Python)
     lib/arpazoo.py          its library: description, ports, gen, tmux, status, start/stop, build
     lib/arpaweb.py          arpa web: the HTTP server and its JSON API (doc/web.md)
+    lib/arpaview.py         the shared view: descriptions over the joining lines (arpa peers)
     web/                    the page: index.html, style.css, app.js (no libraries)
     network.json            the network
     network.local.json      your local overlay (gitignored; see below)
@@ -179,6 +181,7 @@ whatever state the console is in.
     tests/nettest.py        arpa test; tests/dummy-cage + dummy-overlay.json: the cage interface's test
     tests/web.py            arpa test --web; tests/webshot.py: headless Chromium for screenshots
     tests/link.py           arpa test --link: line bridges and rendezvous server on loopback
+    tests/view.py           arpa test --view: the shared view's import rules, offline
     tests/natlink.py        the same through real NAT (netfilter in a user namespace, no root)
     tools/rendezvous.py     the rendezvous server: one file, copied alone to a public machine
     links.local.json        (gitignored) the secrets of joining lines through bridges (arpa link)
@@ -242,7 +245,8 @@ exists, then its overlays.
                  "table": true,             in the generated host tables
                  "imp_options": ["convert"],   simh options of its IMP interface (default: the cage's)
                  "state": "active|planned|offline",
-                 "os": "...", "machine": "...", "needs": "...", "note": "..."}]
+                 "os": "...", "machine": "...", "needs": "...", "note": "..."}],
+      "view": {"hop_limit": 4, "direct_only": false, "refuse": []}   the shared view (below; links.local.json wins)
     }
 
 `pos` is the IMP's place on the 60x20 map of Oscar's topology file, kept for
@@ -398,6 +402,9 @@ their export:
                                   # (TOPS-20, ELF: arpa install NODE)
     arpa up all; arpa status      # their IMP "seen" when our line from it receives
     arpa telnet THEIR-HOST        # by name, like ours
+
+(Over a line through bridges this exchange happens by itself: "Seeing the
+whole network" below.)
 
 Their nodes cannot be booted, halted or opened from here (`arpa up THEIR-HOST`
 says it belongs to segment oscar); the page shows them with a NOT OURS
@@ -569,6 +576,63 @@ socket (and the address given out) to one address.
   setting that allows replies (the usual) is enough, one that drops even
   those is not.  A firewall on the machine itself that lets in
   established UDP only (most Linux desktops) is fine.
+
+## Seeing the whole network (the shared view)
+
+Over a joining line **through bridges** (`arpa link new/add`, previous
+section) the two segments send each other their descriptions by
+themselves: no `arpa export`, no file in `peers/`.  Each side also passes
+on what it has learned from its other neighbours, so with three segments
+in a row A - B - C, A sees C's IMPs and hosts too (marked "via B").
+doc/design.md, "The shared view", has the protocol, the rules and the
+trust.
+
+    arpa link add azlink1:...     # (or link new on the other side) as before
+    arpa up all                   # within seconds of the line being through:
+    arpa list                     # their nodes as [mit], those behind them as [c via mit]
+    arpa peers                    # who we are joined to, what came over each line, how old, conflicts
+    arpa status                   # their IMPs seen / reachable (from our IMPs' routing tables); stale host tables
+    arpa hosts --all-stale        # TENEX: the new table into every system of ours that needs it (restarts them)
+    arpa telnet THEIR-HOST        # by name
+
+What `arpa peers` shows per line: the neighbour, whether its bridge speaks
+descriptions (an older arpa there does not: then exchange exports by hand
+as before), the version of ours it has, the version of theirs we have and
+when it came, how many IMPs and hosts it describes of itself and how many
+it passes on.  When their description changes (a new host), ours follows
+within seconds; `arpa status` then says which of our systems have a stale
+host table and what to run:
+
+    host table of BBN-TENEX is STALE (...: new MIT-XX): arpa hosts bbn-tenex, which loads the table
+    into the running system and restarts it (about 70 s)
+
+TENEX: `arpa hosts NODE` or `arpa hosts --all-stale`; TOPS-20 and ELF:
+`arpa install NODE` (the table is part of the install); ITS: nothing (its
+table is assembled in; use octal numbers); the Linux host: nothing (arpa
+gives it the number).  Nothing is loaded by itself, because loading a
+table restarts the system.
+
+Settings (links.local.json, never committed; or the same keys in your
+description):
+
+    arpa peers refuse 12-6        # nothing more over that line (its accept_description: false)
+    arpa peers refuse c           # segment c's description, from wherever it comes ("view": {"refuse": [...]})
+    arpa peers accept 12-6        # and back
+    arpa peers direct-only yes    # accept only what each neighbour says of itself, nothing passed on
+    {"view": {"hop_limit": 4}}    # in the description: how far away a segment may be (default 4)
+
+A segment never accepts a description that claims one of its own IMPs,
+host names or addresses; two others claiming the same are a CONFLICT in
+`arpa list`, `status` and `peers`, and neither claim goes into any host
+table until one of them changes.  A manual `peers/NAME.json` that is there
+wins over what the line brings of the same segment (`arpa peers` says so;
+delete it to follow the line).  Lines without bridges carry nothing: there
+`arpa export` (or `arpa export --full`, which adds what we pass on) and
+`peers/NAME.json` as before.
+
+`arpa ping HOST` sends three NCP echoes from the Linux NCP host (only when
+you ask; the page can do the same for a foreign host): whether the host
+itself answers, which the routing tables cannot say.
 
 ## What each cage needs
 
