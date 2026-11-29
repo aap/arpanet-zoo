@@ -89,15 +89,117 @@ def fsize(path):
 # ---------------------------------------------------------------------------
 # The network: network.json plus overlays.
 
+# ---------------------------------------------------------------------------
+# Profiles: named lists of overlay files (profiles.json, profiles.local.json),
+# one of them current (RUNTIME/profile), so that the CLI and the web server
+# agree on the description without ARPA_NETWORK.
+
+PROFILE_FILES = ('profiles.json', 'profiles.local.json')
+
+
+def local_file():
+    p = os.path.join(REPO, 'network.local.json')
+    return p if os.path.exists(p) else None
+
+
+def base_runtime():
+    """The runtime directory where the current profile is recorded: ARPA_RUN,
+    else the "runtime" of network.json and network.local.json (a profile's
+    overlays do not move it)."""
+    if os.environ.get('ARPA_RUN'):
+        return os.path.realpath(os.path.join(REPO, os.path.expanduser(os.environ['ARPA_RUN'])))
+    run = 'run'
+    for f in (os.path.join(REPO, 'network.json'), local_file()):
+        if f:
+            try:
+                run = json.load(open(f)).get('runtime', run)
+            except (OSError, ValueError):
+                pass
+    return os.path.realpath(os.path.join(REPO, os.path.expanduser(run)))
+
+
+def load_profiles():
+    """{name: {"description", "overlays": [abs paths], "standalone", "file"}},
+    and the default profile's name."""
+    out, default = {}, None
+    for fn in PROFILE_FILES:
+        p = os.path.join(REPO, fn)
+        try:
+            d = json.load(open(p))
+        except FileNotFoundError:
+            continue
+        except ValueError as e:
+            die('%s: %s' % (p, e))
+        default = d.get('default', default)
+        for name, pr in (d.get('profiles') or {}).items():
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,40}', name):
+                die('%s: profile name %r: letters, digits, . _ -' % (p, name))
+            pr = dict(pr)
+            pr['overlays'] = [os.path.realpath(os.path.join(os.path.dirname(p), os.path.expanduser(f)))
+                              for f in pr.get('overlays', [])]
+            pr['file'] = p
+            out[name] = pr
+    return out, default
+
+
+def profile_pointer():
+    return os.path.join(base_runtime(), 'profile')
+
+
+def current_profile():
+    """(name, how): the profile in RUNTIME/profile, else the default one."""
+    profiles, default = load_profiles()
+    try:
+        name = open(profile_pointer()).read().strip()
+    except OSError:
+        name = None
+    if name:
+        return name, 'chosen (arpa use)'
+    return default, 'the default'
+
+
+def profile_files(name, profiles=None):
+    """The description files of profile NAME: network.json (or, for a
+    "standalone" profile, its first overlay), then network.local.json if it
+    exists, then the (other) overlays."""
+    if profiles is None:
+        profiles, _ = load_profiles()
+    if name not in profiles:
+        die('no profile %r (arpa profiles)' % name)
+    pr = profiles[name]
+    ov = list(pr['overlays'])
+    if pr.get('standalone'):
+        if not ov:
+            die('profile %s: "standalone" needs its description in "overlays"' % name)
+        first, ov = ov[0], ov[1:]
+    else:
+        first = os.path.join(REPO, 'network.json')
+    return [first] + ([local_file()] if local_file() else []) + ov
+
+
 def default_files():
     env = os.environ.get('ARPA_NETWORK')
     if env:
         return [os.path.abspath(f) for f in env.split(':') if f]
+    name, _ = current_profile()
+    if name:
+        profiles, _ = load_profiles()
+        if name in profiles:
+            return profile_files(name, profiles)
+        print('arpa: warning: the current profile %r (%s) is not in profiles.json: network.json used' % (
+            name, profile_pointer()), file=sys.stderr)
     files = [os.path.join(REPO, 'network.json')]
-    local = os.path.join(REPO, 'network.local.json')
-    if os.path.exists(local):
-        files.append(local)
+    if local_file():
+        files.append(local_file())
     return files
+
+
+def describe_source():
+    """How the description was chosen: (profile name or None, words)."""
+    if os.environ.get('ARPA_NETWORK'):
+        return None, 'ARPA_NETWORK'
+    name, how = current_profile()
+    return name, how
 
 
 def merge(base, over, fname):
@@ -176,7 +278,10 @@ class Node:
             self.number = cfg['number']
             self.name = cfg.get('name', 'IMP %d' % self.number)
             self.id = 'imp%d' % self.number
-            self.names = {self.id, str(self.number), 'imp-%d' % self.number, self.name.lower()}
+            self.names = {self.id, 'imp-%d' % self.number, self.name.lower()}
+            # (a bare number is a weak name: "4" is IMP 4, and host 0 of IMP 4
+            # is also 4 octal)
+            self.weak = {str(self.number)}
         else:
             self.name = cfg['name'].upper()
             self.id = self.name.lower()
@@ -186,7 +291,8 @@ class Node:
             self.number = self.index * 64 + self.imp       # the ARPANET host number
             self.octal = '%o' % self.number
             self.names = {self.id} | {n.lower() for n in cfg.get('nicknames', [])} \
-                | {n.lower() for n in cfg.get('aliases', [])} | {self.octal}
+                | {n.lower() for n in cfg.get('aliases', [])}
+            self.weak = {self.octal}
         if self.foreign:
             self.machine = None
         else:
@@ -255,6 +361,7 @@ def load_segment(name, path):
 
 class Net:
     def __init__(self, files=None):
+        self.profile, self.profile_how = describe_source() if not files else (None, 'explicit files')
         self.files = files or default_files()
         d = {}
         for f in self.files:
@@ -476,11 +583,20 @@ class Net:
 
     def warnings(self):
         w = []
-        up = [i.number for i in self.imps if i.active]
+        up = sorted(i.number for i in self.imps if i.active or i.foreign)
         for h in self.hosts:
-            if h.active and h.index == 0 and up and h.imp != min(up):
-                w.append('%s is host 0 of IMP %d: with the status-report deposit (3623=0) '
-                         'it gets the reports of other IMPs (doc/design.md)' % (h, h.imp))
+            if not h.active or h.index != 0:
+                continue
+            # the IMPs' status reports (cages/imp, run/gen/impN.simh): to
+            # host 0 of IMP 5 while it runs, else to host 0 of the lowest-
+            # numbered other IMP that is up (the two lowest can get them)
+            if 5 in up:
+                if h.imp == 5 and not h.get('ncc'):
+                    w.append('%s is host 0 of IMP 5: while IMP 5 runs, every IMP sends its status reports '
+                             'there (the NCC\'s host; "ncc": true if that is what it is)' % h)
+            elif h.imp in up[:2]:
+                w.append('%s is host 0 of IMP %d: with IMP 5 down the IMPs send their status reports to host 0 '
+                         'of the lowest-numbered IMP that is up (doc/design.md)' % (h, h.imp))
         for sg in self.segments.values():
             if sg['missing']:
                 w.append('foreign segment %s: no file %s yet (their arpa export); its placeholders stand, '
@@ -513,6 +629,9 @@ class Net:
         name = name.lower()
         for n in self.imps + self.hosts:
             if name in n.names:
+                return n
+        for n in self.imps + self.hosts:
+            if name in n.weak:
                 return n
         die('no node %r (arpa list)' % name)
 
@@ -1050,9 +1169,31 @@ def elf_table(net):
     return '\n'.join(out) + '\n'
 
 
-IMP_DEPOSITS = """; HOST34: let the IMP program serve all four host interfaces.  Without it
-; the third interface stops the IMP.
-dep 1005 177774
+HOST34 = {
+    # IMP 3050's HOST34 word (location 1005): how its 7 interfaces are split
+    # between modem lines and hosts.  0: 5 modems, 2 hosts; >0: 4 modems, 3
+    # hosts; <0: 3 modems, 4 hosts.  (max modem line, max host interface + 1)
+    '177774': (3, 4), '000004': (4, 3), '000000': (5, 2)}
+
+
+def host34(net, imp):
+    """The HOST34 value for IMP (its highest modem line and host interface in
+    use); dies when no split fits."""
+    ks = [k for k, peer, pk, ln in net.lines_of(imp) if k is not None and net.line_active(ln)]
+    hs = [h.index for h in net.hosts_on(imp) if h.active]
+    mk, mh = max(ks or [0]), max(hs or [-1]) + 1
+    for v in ('177774', '000004', '000000'):
+        m, h = HOST34[v]
+        if mk <= m and mh <= h:
+            return v, mk, mh
+    die('IMP %d: modem line %d and host interface %d cannot both be served (IMP 3050: 5 modems + 2 hosts, '
+        '4 + 3 or 3 + 4)' % (imp.number, mk, mh - 1))
+
+
+IMP_DEPOSITS = """; HOST34 (1005): how the IMP's seven interfaces are split between modem
+; lines and hosts: 0 = 5 modems/2 hosts, >0 = 4/3, <0 (177774) = 3/4.
+; This IMP uses modem lines up to %(mk)d and host interfaces up to %(mh)d.
+dep 1005 %(host34)s
 ; Two patches to the IMP program (IMP 3050 of Sep 1973; addresses from its
 ; listing, open-simh H316/tests/c-listing-ps.txt), as in tenex-zoo's net/imp.sh:
 ; 1. With the NCC's IMP (5) down, an IMP sends its reports to the discard
@@ -1062,6 +1203,9 @@ dep 1005 177774
 ;    for about 10 seconds.  The reports now go to host 0 of the lowest-
 ;    numbered other IMP that is up, which is not there and throws them away
 ;    at once.  So no real host may be host 0 of an IMP that gets them.
+;    While IMP 5 runs (BBNIMP=5, BACKST: "1ST REPORT MUST GO TO NCC") the
+;    reports go to real host 0 of IMP 5, the NCC's host, and this deposit
+;    does not matter: keep host 0 of IMP 5 free unless it is an NCC.
 dep 3623 000000
 ; 2. A priority message (TENEX sends its NCP control messages, link 0, as
 ;    priority) that overtakes a regular one waits on the destination's
@@ -1074,12 +1218,13 @@ dep 6512 101000
 
 
 def imp_config(net, imp, code_dir):
+    h34, mk, mh = host34(net, imp)
     o = ['; IMP %d (%s), generated by arpa gen from the network description: do not edit' %
          (imp.number, imp.get('site', '')),
          'do %s' % os.path.join(code_dir, 'impconfig.simh'),
          'set imp num=%d' % imp.number,
          'do %s' % os.path.join(code_dir, 'impcode.simh'),
-         IMP_DEPOSITS.rstrip('\n'),
+         IMP_DEPOSITS.rstrip('\n') % {'host34': h34, 'mk': mk, 'mh': mh - 1},
          'set hi1 disabled']
     for k, peer, pk, ln in net.lines_of(imp):
         p = net.impnum[peer]
@@ -1105,10 +1250,26 @@ def imp_config(net, imp, code_dir):
         o.append('; host %d: %s, host %d = %s octal%s' % (h.index, h.name, h.number, h.octal,
                  '' if h.machine == imp.machine else ', on machine %s' % h.machine))
         o.append('set hi%d enabled' % (h.index + 1))
+        for opt in host_imp_options(net, h):
+            o.append('set hi%d %s' % (h.index + 1, opt))
         o.append('attach -u hi%d %d:%s:%d' % (h.index + 1, h.port('imp-host'), net.addr(imp.machine, h.machine),
                                               h.port('host-imp')))
     o.append('go')
     return '\n'.join(o) + '\n'
+
+
+def host_imp_options(net, h):
+    """simh options of the IMP's host interface for host H: the host entry's
+    "imp_options", else its cage's imp_options(node) (ITS: "convert", the
+    H316's conversion between the host's 96-bit and the IMP's 32-bit leaders)."""
+    if h.get('imp_options') is not None:
+        return list(h.get('imp_options'))
+    try:
+        c = net.cage(h)
+    except SystemExit:
+        return []
+    f = getattr(c, 'imp_options', None)
+    return list(f(h)) if f else []
 
 
 def write_if_changed(path, text, binary=False):
@@ -1270,7 +1431,7 @@ def node_status(net, n):
         r['imp_sees_ready'] = v
         if v is not None:
             r['evidence'].append('IMP %d hi%d: host %sready' % (n.imp, n.index + 1, '' if v else 'not '))
-    for k in ('lines', 'interfaces', 'notes'):
+    for k in ('lines', 'interfaces', 'notes', 'routes'):
         if k in s:
             r[k] = s[k]
     return r
@@ -1674,6 +1835,106 @@ def cmd_follow(path, base):
         return b
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     stamp_stream(read, base)
+
+
+# ---------------------------------------------------------------------------
+# arpa use: switching profiles, with a guard for what runs.
+
+def node_signature(net, n):
+    """What a running node was started with and depends on: its machine, its
+    cage and system, its environment (ports, addresses, files), for an IMP
+    its whole configuration.  Equal signatures in two descriptions mean the
+    node can go on running across a switch."""
+    e = {k: str(v) for k, v in node_env(net, n).items()
+         if k not in ('ARPA_NETWORK', 'ARPA_NETWORK_NAME', 'ARPA_MACHINE')}
+    # (the control machine is the same computer whatever a description calls it)
+    mach = None if n.mach is not None and n.mach.control else n.machine
+    sig = {'kind': n.kind, 'machine': mach, 'cage': n.get('cage'), 'system': n.get('system'), 'env': e}
+    if n.kind == 'imp':
+        c = net.cage(n)
+        sig['config'] = imp_config(net, n, c.code_dir()).splitlines()[1:]
+    return sig
+
+
+def running_nodes(net):
+    """Our nodes with a live process: here by their pid files, on other
+    machines by their agents."""
+    ours = [n for n in net.imps + net.hosts if not n.foreign and n.active]
+    out = [n for n in ours if n.here and Proc(n).alive()]
+    far = [n for n in ours if not n.here]
+    if far:
+        st = network_status(net, far)
+        alive = {x['id'] for x in st['imps'] + st['hosts'] if x.get('pid')}
+        out += [n for n in far if n.id in alive]
+    return out
+
+
+def profile_conflicts(old, new, newname):
+    """[(node, why)] for the nodes that run now and would not be the same
+    node in NEW."""
+    out = []
+    by = {n.id: n for n in new.imps + new.hosts if not n.foreign and n.active}
+    for n in running_nodes(old):
+        m = by.get(n.id)
+        if m is None:
+            out.append((n, 'not an active node of ours in profile %s' % newname))
+            continue
+        a, b = node_signature(old, n), node_signature(new, m)
+        if a != b:
+            what = [k for k in ('machine', 'cage', 'system') if a[k] != b[k]]
+            what += sorted(k for k in set(a['env']) | set(b['env']) if a['env'].get(k) != b['env'].get(k))
+            if a.get('config') != b.get('config') and not what:
+                what = ['its IMP configuration (lines, hosts)']
+            elif a.get('config') != b.get('config'):
+                what.append('its IMP configuration')
+            out.append((n, 'configured differently in profile %s: %s' % (newname, ', '.join(what))))
+    return out
+
+
+def use_profile(name, down=False, dry=False):
+    """Make NAME the current profile (RUNTIME/profile).  Refused while a node
+    runs that the new profile does not have, or has configured differently;
+    with DOWN those are halted first.  (ok, [messages], [(node id, why)])."""
+    profiles, default = load_profiles()
+    if name not in profiles:
+        return False, ['no profile %r (arpa profiles: %s)' % (name, ', '.join(sorted(profiles)))], []
+    files = profile_files(name, profiles)
+    for f in files:
+        if not os.path.exists(f):
+            return False, ['profile %s: no file %s' % (name, f)], []
+    new = Net(files)
+    base = base_runtime()
+    if new.run != base:
+        return False, ['profile %s puts the runtime in %s, the current one is %s: a profile cannot move it '
+                       '(use ARPA_RUN for another runtime)' % (name, new.run, base)], []
+    old = Net()
+    conf = profile_conflicts(old, new, name)
+    msgs = []
+    if conf and not down:
+        return False, ['%s runs and %s' % (n.name, why) for n, why in conf] + [
+            'halt them first (arpa down %s), or arpa use %s --down' % (' '.join(n.id for n, _ in conf), name)], \
+            [(n.id, why) for n, why in conf]
+    if dry:
+        return True, ['would switch to %s' % name], []
+    if conf:
+        ids = [n.id for n, _ in conf]
+        msgs.append('halting %s (profile %s does not have them as they run)' % (', '.join(ids), name))
+        r = subprocess.run([sys.executable, ARPA, 'down'] + ids, env=dict(os.environ, ARPA_NETWORK=':'.join(old.files)),
+                           capture_output=True, text=True)
+        msgs += [l for l in (r.stdout + r.stderr).splitlines() if l.strip()]
+        if r.returncode:
+            return False, msgs + ['not switched: the halt failed'], [(n.id, why) for n, why in conf]
+    os.makedirs(base, exist_ok=True)
+    with open(profile_pointer() + '.tmp', 'w') as f:
+        f.write(name + '\n')
+    os.replace(profile_pointer() + '.tmp', profile_pointer())
+    gen(new, quiet=True)
+    keep = [n.id for n in running_nodes(new)] if not conf else []
+    msgs.append('profile %s is current (%s)%s' % (name, ', '.join(os.path.relpath(f, REPO) for f in files),
+                                                   '; still running: %s' % ', '.join(keep) if keep else ''))
+    if os.environ.get('ARPA_NETWORK'):
+        msgs.append('note: ARPA_NETWORK is set in this environment and overrides the profile')
+    return True, msgs, []
 
 
 # ---------------------------------------------------------------------------

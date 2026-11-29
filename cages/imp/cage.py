@@ -12,12 +12,40 @@ import time
 
 from arpazoo import CageBase
 
+# IMP 3050's route use table RUT (location 165, one word per IMP 0-63;
+# listing c-listing-ps.txt): RUTDED (100000) set when that IMP is down or
+# unreachable, RUTHPC (17400) the line+1 of the shortest hop path, RUTDLC (37)
+# the line+1 of the best delay path; 0 for the IMP itself.
+RUT, NIMP = 0o165, 64
+
+
+def routes(words):
+    """{imp: line} for the IMPs the table says are reachable (line 0: us)."""
+    out = {}
+    for n, w in enumerate(words[:NIMP]):
+        if w & 0o100000:
+            continue
+        out[n] = w & 0o37
+    return out
+
 
 class Cage(CageBase):
-    sources = ('open-simh', 'tenex-zoo')
     wru = b'\005'                       # control-E
 
+    @property
+    def sources(self):
+        # the IMP program comes from tenex-zoo's net/, unless settings.imp.code
+        # names a directory with impcode.simh and impconfig.simh (Oscar's mini/)
+        return ('open-simh',) if self.net.setting('imp', 'code') else ('open-simh', 'tenex-zoo')
+
     def code_dir(self):
+        c = self.net.setting('imp', 'code')
+        if c:
+            d = self.net.settings.get('imp', {})
+            c = os.path.expanduser(c)
+            if not os.path.isabs(c) and d.get('_file'):
+                c = os.path.join(os.path.dirname(d['_file']), c)
+            return os.path.realpath(c)
         return os.path.join(self.net.ext, 'tenex-zoo', 'net')
 
     def h316(self):
@@ -42,6 +70,8 @@ class Cage(CageBase):
         e = super().env(node)
         # patches/h316-status.patch: the interfaces' state, once a second
         e['H316_STATUS'] = os.path.join(node.dir, 'status')
+        # and the routing table (an H316 built before this only ignores it)
+        e['H316_STATUS_MEM'] = '%o:%d' % (RUT, NIMP)
         return e
 
     def read_status(self, node):
@@ -56,6 +86,9 @@ class Cage(CageBase):
             w = l.split()
             if w and w[0] == 'time':
                 t = int(w[1])
+            elif w and w[0] == 'mem':
+                if int(w[1], 8) == RUT:
+                    d['routes'] = routes([int(x, 8) for x in w[2:]])
             elif w:
                 d[w[0]] = {w[i]: int(w[i + 1]) for i in range(1, len(w) - 1, 2)}
         return time.time() - st.st_mtime, d, (st.st_mtime_ns, t)
@@ -112,5 +145,14 @@ class Cage(CageBase):
             i = d.get('hi%d' % (h.index + 1), {})
             ifs[h.index] = {'host': h.name, 'ready': i.get('ready'), 'rx': i.get('rx'), 'tx': i.get('tx')}
             ev.append('hi%d %s: host %s' % (h.index + 1, h.name, 'ready' if i.get('ready') else 'not ready'))
+        rt = d.get('routes')
+        if rt is not None:
+            # the IMPs of this description it can reach, and those it cannot
+            want = [i.number for i in self.net.imps if (i.active or i.foreign) and i.number != node.number]
+            got = sorted(n for n in rt if n != node.number)
+            miss = [n for n in want if n not in rt]
+            ev.append('routes to IMP %s%s' % (', '.join(map(str, got)) or 'none',
+                                               '; none to IMP %s' % ', '.join(map(str, miss)) if miss else ''))
         return {'state': 'up', 'net': None, 'lines': lines, 'interfaces': ifs,
+                'routes': {str(k): v for k, v in sorted(rt.items())} if rt is not None else None,
                 'evidence': ['status file %.0f s old' % age] + ev}

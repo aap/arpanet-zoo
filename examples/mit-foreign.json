@@ -1,0 +1,15 @@
+{
+  "note": "MIT as a foreign segment: IMP 6 and its hosts are somebody else's (Oscar's arpanet-zoo with examples/segment-mit.json), known from their arpa export in peers/mit.json.  Our lines 12-6 and 6-31 (network.json) become the joining lines.  Without their IMP 6 our net is cut in two between IMP 12 and IMP 31: the west (2, 34, 4, 12) and the east (31, 5, 49).",
+  "imps": [
+    {"number": 6, "state": "foreign", "segment": "mit"}
+  ],
+  "hosts": [
+    {"name": "MIT-MULTICS", "state": "foreign", "segment": "mit"},
+    {"name": "MIT-DMS", "state": "foreign", "segment": "mit"},
+    {"name": "MIT-AI", "state": "foreign", "segment": "mit"},
+    {"name": "MIT-ML", "state": "foreign", "segment": "mit"}
+  ],
+  "foreign": {
+    "mit": {"file": "../peers/mit.json", "note": "their arpa export"}
+  }
+}

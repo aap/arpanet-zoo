@@ -1,0 +1,27 @@
+{
+  "note": "Named configurations: each is network.json (or, for a standalone one, its first overlay), then network.local.json if it exists, then its overlays.  arpa profiles lists them, arpa use NAME makes one current (RUNTIME/profile), ARPA_NETWORK overrides.  Local ones go into profiles.local.json (gitignored), same format.",
+  "default": "single",
+  "profiles": {
+    "single": {
+      "description": "everything on this machine; MIT (IMP 6, the ITS hosts) part of our segment",
+      "overlays": []
+    },
+    "mit-foreign": {
+      "description": "MIT (IMP 6, MIT-DMS, MIT-AI, MIT-ML) is somebody else's segment (Oscar's), imported from peers/mit.json",
+      "overlays": ["examples/mit-foreign.json"]
+    },
+    "two-machines": {
+      "description": "IMP 2 and SRI-AI on soma, the rest here (one control)",
+      "overlays": ["examples/two-machines.json"]
+    },
+    "west-on-soma": {
+      "description": "the western IMPs (2, 34, 4, 12) and SRI-AI on soma, the rest here",
+      "overlays": ["examples/west-on-soma.json"]
+    },
+    "segment-mit": {
+      "description": "the MIT segment alone (IMP 6 and its ITS hosts), as its owner runs it; joined to ours by lines 12-6 and 6-31",
+      "standalone": true,
+      "overlays": ["examples/segment-mit.json"]
+    }
+  }
+}

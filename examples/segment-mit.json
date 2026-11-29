@@ -1,0 +1,166 @@
+{
+ "name": "mit",
+ "description": "the MIT segment of the 1972-73 ARPANET: IMP 6 with the ITS systems of github.com/obsolescence/arpanet (mini/host70, host134, host198), joined to arpanet-zoo's backbone by the modem lines to IMP 12 (ILLINOIS) and IMP 31 (CCA)",
+ "portoffset": 0,
+ "runtime": "run",
+ "sources": {
+  "ka10-simh": {
+   "git": "https://github.com/aap/ka10-simh",
+   "ref": "5bd68975",
+   "am": [
+    "patches/0001-KL10B-one-word-global-byte-pointers-only-in-a-non-ze.patch",
+    "patches/0002-KL10-the-interval-counter-starts-again-from-zero-at-.patch",
+    "patches/0003-KL10-executive-address-mapping-and-physical-vectors-.patch",
+    "patches/0004-KL10-AN20-IMP-interface-TOPS-20AN-device-AN.patch"
+   ],
+   "make": [
+    "pdp10-ka",
+    "pdp10-ki",
+    "pdp10-kl"
+   ],
+   "note": "PDP-10 simulators: aap's branch fable/imp with the four KL10/AN20 commits of the TOPS-20 work"
+  },
+  "open-simh": {
+   "git": "https://github.com/open-simh/simh",
+   "ref": "87eb7d5e",
+   "apply": [
+    "patches/h316-udp.patch",
+    "patches/h316-eom.patch",
+    "patches/h316-status.patch",
+    "patches/pdp11-ii.patch"
+   ],
+   "make": [
+    "h316",
+    "pdp11"
+   ],
+   "makeargs": [
+    "TESTS=0"
+   ],
+   "note": "H316 (the IMPs) and PDP-11 (ELF, with the ISI/ANTS IMP interface II)"
+  },
+  "tenex-zoo": {
+   "git": "https://github.com/aap/tenex-zoo",
+   "ref": "b2f1202",
+   "apply": [
+    "patches/tenex-zoo.diff"
+   ],
+   "note": "the TENEX cage's systems; its own setup.sh fetches its submodules (tenex, imsss, build-tenex, tools)"
+  }
+ },
+ "imps": [
+  {
+   "number": 6,
+   "site": "MIT",
+   "pos": [
+    59.6,
+    16.6
+   ]
+  },
+  {
+   "number": 12,
+   "state": "foreign",
+   "segment": "zoo",
+   "note": "placeholder until zoo.json (their export) is there"
+  },
+  {
+   "number": 31,
+   "state": "foreign",
+   "segment": "zoo",
+   "note": "placeholder until zoo.json (their export) is there"
+  }
+ ],
+ "lines": [
+  {
+   "imps": [
+    6,
+    12
+   ],
+   "note": "to the zoo's IMP 12 (ILLINOIS)"
+  },
+  {
+   "imps": [
+    6,
+    31
+   ],
+   "note": "to the zoo's IMP 31 (CCA)"
+  }
+ ],
+ "hosts": [
+  {
+   "name": "MIT-MULTICS",
+   "imp": 6,
+   "host": 0,
+   "state": "planned",
+   "cage": null,
+   "type": "MULTICS",
+   "server": true,
+   "user": true,
+   "new": true,
+   "os": "Multics (GE 645)",
+   "note": "in the 1972-73 map; not reconstructed"
+  },
+  {
+   "name": "MIT-DMS",
+   "nicknames": [
+    "MIT-DM",
+    "DMS"
+   ],
+   "imp": 6,
+   "host": 1,
+   "cage": "its",
+   "system": "mit-dms",
+   "type": "ITS",
+   "server": true,
+   "user": true,
+   "new": true,
+   "os": "ITS (Dynamic Modeling, from Oscar Vermeulen's ARPANET reconstruction)",
+   "hardware": "KA10, 1 MW, four RP03 (pdp10-ka, set cpu its)",
+   "needs": "the ITS packs of github.com/obsolescence/arpanet mini/host70 (settings.its.mini)"
+  },
+  {
+   "name": "MIT-AI",
+   "nicknames": [
+    "AI"
+   ],
+   "imp": 6,
+   "host": 2,
+   "cage": "its",
+   "system": "mit-ai",
+   "type": "ITS",
+   "server": true,
+   "user": true,
+   "new": true,
+   "os": "ITS (AI Lab, from Oscar Vermeulen's ARPANET reconstruction)",
+   "hardware": "KA10, 1 MW, four RP03 (pdp10-ka, set cpu its)",
+   "needs": "the ITS packs of github.com/obsolescence/arpanet mini/host134 (settings.its.mini)"
+  },
+  {
+   "name": "MIT-ML",
+   "nicknames": [
+    "ML"
+   ],
+   "imp": 6,
+   "host": 3,
+   "cage": "its",
+   "system": "mit-ml",
+   "type": "ITS",
+   "server": true,
+   "user": true,
+   "new": true,
+   "os": "ITS (Mathlab, from Oscar Vermeulen's ARPANET reconstruction)",
+   "hardware": "KA10, 1 MW, four RP03 (pdp10-ka, set cpu its)",
+   "needs": "the ITS packs of github.com/obsolescence/arpanet mini/host198 (settings.its.mini)"
+  }
+ ],
+ "foreign": {
+  "zoo": {
+   "file": "zoo.json",
+   "note": "the arpanet-zoo segment's arpa export; without it the lines stay off"
+  }
+ },
+ "settings": {
+  "its": {
+   "note": "where the ITS systems are: give \"mini\" (Oscar's mini/ directory) in network.local.json"
+  }
+ }
+}

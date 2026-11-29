@@ -52,7 +52,17 @@ button, input, select { font: inherit; }
   min-width: 0;
 }
 h1 { margin: 0; font-size: 22px; font-weight: 400; letter-spacing: 3px; }
-.netname { color: var(--muted); font-size: 13px; }
+.netname { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.profile { display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.profile select {
+  background: #0f1513;
+  color: var(--accent, var(--text));
+  border: 1px solid var(--line);
+  font-size: 13px;
+  height: 24px;
+  padding: 0 4px;
+}
+.profile select:disabled { color: var(--muted); }
 .summary { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .summary b { font-weight: 400; }
 .spacer { flex: 1; }
@@ -151,6 +161,7 @@ button.small { min-height: 22px; padding: 1px 7px; font-size: 11px; }
 #graph .det.dim { fill: #5a675f; }
 #graph .stw { font-size: 11px; }
 #graph .small { font-size: 10px; fill: var(--muted); }
+#graph .small.dim { fill: #7d8b82; }
 #graph .f-up { fill: var(--green); }
 #graph .f-starting { fill: var(--amber); }
 #graph .f-warn { fill: var(--amber); }

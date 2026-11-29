@@ -171,11 +171,55 @@ class Test:
         return Pty(argv, dict(os.environ, NCP=c.socket(self.linux), TERM='dumb'), log)
 
     # -- checks
+    def t_routes(self, timeout=180):
+        """Wait until the routing has converged: every running IMP of ours has
+        a route to every other active IMP (their routing tables, from the
+        status files: cages/imp).  Says how long that took since the last IMP
+        started."""
+        imps = [i for i in self.net.imps if i.active and i.here]
+        want = {i.number for i in self.net.imps if i.active}
+        c = self.net.cage(imps[0]) if imps else None
+        t0 = time.time()
+        started = max((os.path.getmtime(Z.Proc(i).file) for i in imps if Z.Proc(i).alive()), default=t0)
+        last = None
+        while True:
+            miss, unknown = {}, []
+            for i in imps:
+                if not Z.Proc(i).alive():
+                    miss[i.number] = 'not running'
+                    continue
+                age, d, _ = c.read_status(i)
+                rt = (d or {}).get('routes')
+                if rt is None:
+                    unknown.append(i.number)
+                    continue
+                m = sorted(want - set(rt))
+                if m:
+                    miss[i.number] = m
+            last = (miss, unknown)
+            if not miss:
+                break
+            if time.time() - t0 > timeout:
+                break
+            time.sleep(1)
+        with open(self.log('routes'), 'w') as f:
+            f.write('missing routes: %r; IMPs without a routing table in their status file: %r\n' % last)
+            f.write('converged %.0f s after the last IMP started, waited %.0f s\n' % (
+                time.time() - started, time.time() - t0))
+        miss, unknown = last
+        if unknown and not miss:
+            return self.result('routes', True, '')
+        self.result('routes', not miss, 'no route: ' + '; '.join('IMP %s: %s' % (k, v) for k, v in miss.items()))
+        if not miss:
+            waited = time.time() - t0
+            print('     (routes %s)' % ('complete %.0f s after the last IMP started' % (time.time() - started)
+                                     if waited > 1.5 else 'were complete when the test began'), flush=True)
+
     def t_status(self):
         st = Z.network_status(self.net)
         bad = []
         for s in st['imps'] + st['hosts']:
-            if s['config'] != 'active':
+            if s['config'] != 'active' or s.get('installed') is False:
                 continue
             if s['state'] != 'up':
                 bad.append('%s %s' % (s['name'], s['state']))
@@ -214,7 +258,9 @@ class Test:
         why = None
         for attempt in range(3):
             s = self.ncp('ncp-telnet', target, self.log(name))
-            if target.get('cage') == 'tops-20':
+            if target.get('cage') == 'its':
+                why = self.its_login(s)
+            elif target.get('cage') == 'tops-20':
                 if not s.expect(r'TOPS-20AN', 120):
                     why = 'no herald'
                 else:
@@ -236,6 +282,71 @@ class Test:
             if not why or 'herald' not in why:
                 break
             time.sleep(20)
+        self.result(name, not why, why)
+
+    def its_login(self, s):
+        """At an ITS's herald (over the net): :LOGIN, :USERS, :LOGOUT."""
+        if not s.expect(r'ITS\.\d+\. DDT', 120):
+            return 'no herald'
+        s.settle(3)
+        s.send(':LOGIN ARPA\r')
+        if not s.expect(r'ARPA', 30):
+            return 'no login'
+        s.settle(2)
+        s.send(':USERS\r')
+        if not s.expect(r'ARPA', 30):
+            return 'no :USERS'
+        s.settle(2)
+        s.send(':LOGOUT\r')
+        if not s.expect(r'Console \d+ Free|LOGOUT', 30):
+            return 'no logout'
+        return None
+
+    def t_tenex_telnet_its(self, src, dst):
+        """On a TENEX's terminal line: TELNET to an ITS by name, log in, out."""
+        name = 'telnet-%s-%s' % (src.id, dst.id)
+        s = self.tty(src, name)
+        why = None
+        try:
+            s.settle(1)
+            s.send(b'\x03')
+            if not s.expect(r'EXEC 1\.5\d', 30):
+                s.send(b'\x03')
+                if not s.expect(r'EXEC', 30):
+                    return self.result(name, False, 'no EXEC on the terminal line')
+            s.settle(2)
+            s.send('LOGIN GUEST SECRET 1\r')
+            if not s.expect(r'JOB \d+ ON TTY', 60):
+                return self.result(name, False, 'no login on %s' % src.name)
+            s.settle(2)
+            for attempt in range(3):
+                s.send('TELNET\r')
+                s.expect(r'#', 30)
+                s.settle(1)
+                s.send(dst.name + '\r')
+                m = s.expect(r'is complete|incomplete|rejecting|disconnected', 180)
+                if m and m.group(0).lower() == 'is complete':
+                    break
+                s.settle(2)
+                s.send(b'\x03')
+                s.expect(r'@', 20)
+                time.sleep(15)
+                s.settle(1)
+            else:
+                return self.result(name, False, 'no connection')
+            why = self.its_login(s)
+            s.settle(3)
+            s.send(b'\x1a')            # TENEX TELNET's escape
+            s.expect(r'#', 20)
+            s.send('DISCONNECT\r')
+            s.settle(3)
+            s.send('QUIT\r')
+            s.expect(r'@', 20)
+            s.settle(1)
+            s.send('LOGOUT\r')
+            s.expect(r'KILLED JOB|LOGOUT JOB', 30)
+        finally:
+            s.close()
         self.result(name, not why, why)
 
     def tty(self, node, name):
@@ -501,13 +612,18 @@ def main(net, args):
     H = {h.id: h for h in net.hosts if h.active}
     def h(i):
         return H.get(i)
-    checks = [('status', t.t_status)]
+    checks = [('routes', t.t_routes), ('status', t.t_status)]
+    its = [x for x in H.values() if x.get('cage') == 'its' and net.cage(x).installed(x)]
     for n in ('bbn-tenex', 'sri-ai', 'utah-20'):
         if h(n):
             checks.append(('linux-telnet-' + n, lambda n=n: t.t_linux_telnet(h(n))))
     if h('bbn-tenex') and h('utah-20'):
         checks.append(('telnet-bbn-tenex-utah-20', lambda: t.t_tenex_telnet_t20(h('bbn-tenex'), h('utah-20'))))
         checks.append(('telnet-utah-20-bbn-tenex', lambda: t.t_t20_telnet_tenex(h('utah-20'), h('bbn-tenex'))))
+    if its:
+        checks.append(('linux-telnet-' + its[0].id, lambda: t.t_linux_telnet(its[0])))
+        if h('bbn-tenex'):
+            checks.append(('telnet-bbn-tenex-' + its[-1].id, lambda: t.t_tenex_telnet_its(h('bbn-tenex'), its[-1])))
     if h('elf') and h('bbn-tenex'):
         checks.append(('telnet-elf-bbn-tenex', lambda: t.t_elf_telnet(h('elf'), h('bbn-tenex'))))
     if h('utah-20'):

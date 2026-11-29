@@ -40,6 +40,7 @@ async function api(method, path, body) {
   if (!r.ok) {
     const err = new Error((d && d.error) || (r.status + ' ' + r.statusText));
     err.status = r.status;
+    if (d && d.conflicts) err.conflicts = d.conflicts;
     throw err;
   }
   return d;
@@ -256,55 +257,119 @@ function drawGraph() {
   const cols = order.map((n) => {
     const hs = hostsOf(n);
     const k = Math.ceil(hs.length / 2);
-    return { n, imp: impBy[n], above: hs.slice(0, k), below: hs.slice(k), slots: Math.max(k, hs.length - k, 1) };
+    return { n, imp: impBy[n], above: hs.slice(0, k), below: hs.slice(k), slots: Math.max(k, hs.length - k, 1),
+      transit: hs.length === 0 };
   });
+  const seq = {};
+  order.forEach((n, i) => { seq[n] = i; });
 
-  // modem lines: neighbours in the order run along the bus, others in lanes
-  const pos = {};
-  order.forEach((n, i) => { pos[n] = i; });
-  const busEdges = [];
-  const lanes = [];
-  T.lines.forEach((l) => {
-    const [a, b] = l.imps;
-    if (!(a in pos) || !(b in pos)) return;          // not between active IMPs
-    if (Math.abs(pos[a] - pos[b]) === 1) busEdges.push(l);
-    else lanes.push(l);
-  });
-
-  // sizes
-  const MX = 14;
+  // sizes.  The IMPs stand in the order of the walk, in one row or, when
+  // that makes everything small, in two or three rows that snake (the second
+  // runs right to left), so that neighbours in the walk stay neighbours.  The
+  // number of rows is the one that leaves the text largest in this panel.
+  // An IMP without hosts (a transit IMP) gets a narrow column.
   const GAPX = 14;   // between boxes of a column
   const COLGAP = 26; // between columns
-  const totalSlots = cols.reduce((s, c) => s + c.slots, 0) || 1;
-  const fixed = 2 * MX + Math.max(0, cols.length - 1) * COLGAP + cols.reduce((s, c) => s + (c.slots - 1) * GAPX, 0);
-  let BW = Math.floor((Wpanel - fixed) / totalSlots);
-  BW = Math.max(168, Math.min(BW, 260));
-  const W = Math.max(Wpanel, fixed + BW * totalSlots);
+  const TW = 156;    // a transit IMP's column (its label is centred under it)
   const BH = 74;
-  const yTop = 10;
-  const combA = yTop + BH + 22;
-  const yBus = combA + 26;
-  const anyBelow = cols.some((c) => c.below.length);
-  const combB = yBus + 56 + 13 * lanes.length;
-  const yB = combB + 22;
-  let bottom = anyBelow ? yB + BH : yBus + 50 + 13 * lanes.length;
+  const PBH = 44;    // a planned host: a smaller box
+  const hb = (h) => (onMap(h) ? BH : PBH);
+  const sideH = (r, side) => Math.max(0, ...r.map((c) => Math.max(0, ...c[side].map(hb))));
+  const colW = (c, bw) => (c.transit ? TW : c.slots * bw + (c.slots - 1) * GAPX);
+  const split = (k) => {
+    const nom = cols.map((c) => colW(c, 200) + COLGAP);
+    const total = nom.reduce((a, b) => a + b, 0);
+    const rows = [];
+    let cur = [];
+    let acc = 0;
+    cols.forEach((c, i) => {
+      if (cur.length && rows.length < k - 1 && acc + nom[i] / 2 > total / k * (rows.length + 1)) { rows.push(cur); cur = []; }
+      cur.push(c);
+      acc += nom[i];
+    });
+    rows.push(cur);
+    return rows;
+  };
+  const geometry = (k) => {
+    const rows = split(k);
+    const MX = rows.length > 1 ? 26 : 14;
+    let bw = 260;
+    rows.forEach((r) => {
+      const slots = r.filter((c) => !c.transit).reduce((a, c) => a + c.slots, 0);
+      const fixed = 2 * MX + (r.length - 1) * COLGAP + r.reduce((a, c) => a + (c.transit ? TW : (c.slots - 1) * GAPX), 0);
+      if (slots) bw = Math.min(bw, Math.floor((Wpanel - fixed) / slots));
+    });
+    bw = Math.max(168, bw);
+    let w = Wpanel;
+    rows.forEach((r) => {
+      const ww = 2 * MX + (r.length - 1) * COLGAP + r.reduce((a, c) => a + colW(c, bw), 0);
+      w = Math.max(w, ww);
+    });
+    const anyBand = T.imps.some((i) => !onMap(i)) || T.hosts.some((h) => h.config === 'offline');
+    const h = rows.reduce((a, r) => a + 10 + sideH(r, 'above') + 48 + (r.some((c) => c.below.length) ? 78 + sideH(r, 'below') : 50) + 28, 0)
+      + (anyBand ? 50 : 0);
+    return { rows, MX, BW: bw, W: w, scale: Math.min(1, Wpanel / w, Hpanel / h) };
+  };
+  let G = geometry(1);
+  for (let k = 2; k <= Math.min(3, cols.length); k++) {
+    const g = geometry(k);
+    if (g.scale > G.scale * 1.06) G = g;
+  }
+  const { rows, MX, BW, W } = G;
+  const rowOf = {};
+  rows.forEach((r, ri) => r.forEach((c) => { rowOf[c.n] = ri; }));
 
-  // x of each column, IMP and host boxes
-  let x = MX + Math.max(0, (W - fixed - BW * totalSlots) / 2);
-  const ximp = {};
-  cols.forEach((c) => {
-    c.w = c.slots * BW + (c.slots - 1) * GAPX;
-    c.x = x;
-    ximp[c.n] = Math.round(x + c.w / 2);
-    const place = (hs, y) => {
-      const ww = hs.length * BW + (hs.length - 1) * GAPX;
-      let hx = x + (c.w - ww) / 2;
-      hs.forEach((h) => { h._x = hx; h._y = y; hx += BW + GAPX; });
-    };
-    place(c.above, yTop);
-    place(c.below, yB);
-    x += c.w + COLGAP;
+  // modem lines: neighbours in the walk on one row run along its bus; from
+  // the end of a row to the start of the next, around the side ("turn");
+  // others in lanes below their row, or straight across rows
+  const busEdges = [];
+  const turnEdges = [];
+  const crossEdges = [];
+  const lanes = rows.map(() => []);
+  T.lines.forEach((l) => {
+    const [a, b] = l.imps;
+    if (!(a in seq) || !(b in seq)) return;          // not between IMPs on the map
+    const same = rowOf[a] === rowOf[b];
+    if (Math.abs(seq[a] - seq[b]) === 1) (same ? busEdges : turnEdges).push(l);
+    else if (same) lanes[rowOf[a]].push(l);
+    else crossEdges.push(l);
   });
+
+  // rows, top to bottom; columns left to right, or right to left on odd rows
+  const ximp = {};
+  const yimp = {};
+  let y0 = 0;
+  rows.forEach((r, ri) => {
+    const g = { lanes: lanes[ri] };
+    g.yTop = y0 + 10;
+    g.aboveH = sideH(r, 'above');
+    g.combA = g.yTop + g.aboveH + 22;
+    g.yBus = g.combA + 26;
+    g.combB = g.yBus + 56 + 13 * g.lanes.length;
+    g.yB = g.combB + 22;
+    const anyBelow = r.some((c) => c.below.length);
+    g.bottom = anyBelow ? g.yB + sideH(r, 'below') : g.yBus + 50 + 13 * g.lanes.length;
+    r.forEach((c) => { c.w = colW(c, BW); c.g = g; });
+    const ww = r.reduce((a, c) => a + c.w, 0) + (r.length - 1) * COLGAP;
+    let x = MX + Math.max(0, (W - 2 * MX - ww) / 2);
+    (ri % 2 ? r.slice().reverse() : r).forEach((c) => {
+      c.x = x;
+      ximp[c.n] = Math.round(x + c.w / 2);
+      yimp[c.n] = g.yBus;
+      const place = (hs, y) => {
+        const hw = hs.length * BW + (hs.length - 1) * GAPX;
+        let hx = x + (c.w - hw) / 2;
+        hs.forEach((h) => { h._x = hx; h._y = y; h._g = g; hx += BW + GAPX; });
+      };
+      place(c.above, g.yTop);
+      place(c.below, g.yB);
+      c.above.forEach((h) => { h._h = hb(h); h._y = g.yTop + g.aboveH - h._h; });
+      c.below.forEach((h) => { h._h = hb(h); });
+      x += c.w + COLGAP;
+    });
+    y0 = g.bottom + 28;
+  });
+  let bottom = rows.length ? rows[rows.length - 1][0].g.bottom : 100;
 
   const rts = routes();
   const routeHosts = new Set();
@@ -333,6 +398,7 @@ function drawGraph() {
   // host wires
   const hostWire = (h, above) => {
     const v = view(h.id);
+    const g = h._g;
     const cx = Math.round(h._x + BW / 2);
     const xi = ximp[h.address.imp];
     let cls = 'wire';
@@ -341,16 +407,15 @@ function drawGraph() {
     else if (v.s && v.s.imp_sees_ready) cls += ' ready';
     if (routeHosts.has(h.id)) cls += ' route';
     const d = above
-      ? `M${cx} ${h._y + BH} V${combA} H${xi} V${yBus - 9}`
-      : `M${xi} ${yBus + 9} V${combB} H${cx} V${h._y}`;
+      ? `M${cx} ${h._y + h._h} V${g.combA} H${xi} V${g.yBus - 9}`
+      : `M${xi} ${g.yBus + 9} V${g.combB} H${cx} V${h._y}`;
     wires.push(`<path class="${cls}" d="${d}"/>`);
     if (h.config === 'active' && v.s && v.s.pid) {
       const ready = v.s.imp_sees_ready;
       const txt = ready === true ? 'ready' : ready === false ? 'not ready' : '';
       if (txt) {
-        const ly = above ? h._y + BH + 12 : combB + 14;
-        const lx = above ? cx + 5 : (cx === xi ? cx + 5 : cx + 5);
-        labels.push(`<text class="small ${ready ? 'f-up' : 'f-warn'}" x="${lx}" y="${ly}">${txt}</text>`);
+        const ly = above ? h._y + h._h + 12 : g.combB + 14;
+        labels.push(`<text class="small ${ready ? 'f-up' : 'f-warn'}" x="${cx + 5}" y="${ly}">${txt}</text>`);
       }
     }
   };
@@ -366,8 +431,15 @@ function drawGraph() {
     return { st, word: ({ up: 'UP', half: 'HALF', down: 'DOWN', planned: 'PLANNED', inactive: 'INACTIVE',
       unreachable: 'UNREACHABLE', unjoined: 'NOT JOINED', foreign: 'THEIRS' })[st] || '…' };
   };
+  const lineCls = (lw, rt) => (rt ? 'f-accent' : 'f-' + (lw.st === 'half' ? 'warn' : lw.st === 'inactive' ? 'planned' : lw.st));
+  const across = (l) => {
+    const ia = impBy[l.imps[0]]; const ib = impBy[l.imps[1]];
+    return l.border ? ' (to ' + (ia.segment || ib.segment) + ')'
+      : (multi() && l.machines && l.machines[0] !== l.machines[1] ? ' (LAN)' : '');
+  };
   busEdges.forEach((l) => {
     const [a, b] = l.imps;
+    const yBus = yimp[a];
     const x1 = Math.min(ximp[a], ximp[b]);
     const x2 = Math.max(ximp[a], ximp[b]);
     const lw = lineWord(l);
@@ -375,33 +447,60 @@ function drawGraph() {
     wires.push(`<path class="ln l-${lw.st}${rt ? ' route' : ''}" d="M${x1 + 9} ${yBus} H${x2 - 9}"/>`);
     const mid = (x1 + x2) / 2;
     const room = Math.floor((x2 - x1 - 30) / CW[11]);
-    const ia = impBy[a]; const ib = impBy[b];
-    const across = l.border ? ' (to ' + (ia.segment || ib.segment) + ')'
-      : (multi() && l.machines && l.machines[0] !== l.machines[1] ? ' (LAN)' : '');
-    let text = 'modem line ' + lw.word + across;
+    let text = 'modem line ' + lw.word + across(l);
+    if (text.length > room) text = lw.word + across(l);
     if (rt) text = routeLabels[ekey(l)] + ' · ' + lw.word;
     if (text.length > room) text = rt ? fit(routeLabels[ekey(l)], room) : fit(lw.word, room);
     const tw = text.length * CW[11];
     labels.push(`<rect class="lbl-bg" x="${mid - tw / 2 - 4}" y="${yBus - 20}" width="${tw + 8}" height="14"/>`);
-    labels.push(`<text class="stw ${rt ? 'f-accent' : 'f-' + (lw.st === 'half' ? 'warn' : lw.st === 'inactive' ? 'planned' : lw.st)}" x="${mid}" y="${yBus - 9}" text-anchor="middle">${esc(text)}</text>`);
-    const mL = l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 0 : 1];
-    const mR = l.mi[l.imps[0] === (ximp[a] < ximp[b] ? a : b) ? 1 : 0];
+    labels.push(`<text class="stw ${lineCls(lw, rt)}" x="${mid}" y="${yBus - 9}" text-anchor="middle">${esc(text)}</text>`);
+    const left = ximp[a] < ximp[b] ? a : b;
+    const mL = l.mi[l.imps[0] === left ? 0 : 1];
+    const mR = l.mi[l.imps[0] === left ? 1 : 0];
     if (mL !== null) labels.push(`<text class="small" x="${x1 + 17}" y="${yBus + 13}">mi${mL}</text>`);
     if (mR !== null) labels.push(`<text class="small" x="${x2 - 17}" y="${yBus + 13}" text-anchor="end">mi${mR}</text>`);
   });
-  lanes.forEach((l, i) => {
-    const [a, b] = l.imps;
-    const x1 = Math.min(ximp[a], ximp[b]) - 6;
-    const x2 = Math.max(ximp[a], ximp[b]) - 6;
-    const y = yBus + 58 + 13 * i;
+  turnEdges.forEach((l) => {
+    // from the end of one row to the start of the next, around the side
+    const [a, b] = rowOf[l.imps[0]] < rowOf[l.imps[1]] ? l.imps : [l.imps[1], l.imps[0]];
+    const right = rowOf[a] % 2 === 0;
+    const xs = right ? W - 9 : 9;
+    const d = right ? 9 : -9;
     const lw = lineWord(l);
     const rt = routeEdges.has(ekey(l));
-    wires.push(`<path class="ln l-${lw.st}${rt ? ' route' : ''}" d="M${x1} ${yBus + 9} V${y} H${x2} V${yBus + 9}"/>`);
-    const text = `line ${a}–${b} ${lw.word}`;
-    const tw = text.length * CW[10];
-    const mid = (x1 + x2) / 2;
-    labels.push(`<rect class="lbl-bg" x="${mid - tw / 2 - 3}" y="${y - 6}" width="${tw + 6}" height="12"/>`);
-    labels.push(`<text class="small f-${lw.st === 'half' ? 'warn' : lw.st}" x="${mid}" y="${y + 4}" text-anchor="middle">${esc(text)}</text>`);
+    wires.push(`<path class="ln l-${lw.st}${rt ? ' route' : ''}" d="M${ximp[a] + d} ${yimp[a]} H${xs} V${yimp[b]} H${ximp[b] + d}"/>`);
+    const ym = (yimp[a] + yimp[b]) / 2;
+    const text = (rt ? routeLabels[ekey(l)] + ' · ' : 'modem line ') + lw.word + across(l);
+    const lx = right ? xs - 5 : xs + 5;
+    labels.push(`<text class="stw ${lineCls(lw, rt)}" x="${lx}" y="${ym}" text-anchor="middle" transform="rotate(${right ? -90 : 90} ${lx} ${ym})">${esc(text)}</text>`);
+    const ma = l.mi[l.imps[0] === a ? 0 : 1];
+    const mb = l.mi[l.imps[0] === a ? 1 : 0];
+    const anc = right ? 'end' : 'start';
+    if (ma !== null) labels.push(`<text class="small" x="${right ? xs - 6 : xs + 6}" y="${yimp[a] + 13}" text-anchor="${anc}">mi${ma}</text>`);
+    if (mb !== null) labels.push(`<text class="small" x="${right ? xs - 6 : xs + 6}" y="${yimp[b] - 5}" text-anchor="${anc}">mi${mb}</text>`);
+  });
+  crossEdges.forEach((l) => {
+    const [a, b] = l.imps;
+    const lw = lineWord(l);
+    const rt = routeEdges.has(ekey(l));
+    wires.push(`<path class="ln l-${lw.st}${rt ? ' route' : ''}" d="M${ximp[a]} ${yimp[a] + 9} L${ximp[b]} ${yimp[b] - 9}"/>`);
+  });
+  rows.forEach((r) => {
+    const g = r[0].g;
+    g.lanes.forEach((l, i) => {
+      const [a, b] = l.imps;
+      const x1 = Math.min(ximp[a], ximp[b]) - 6;
+      const x2 = Math.max(ximp[a], ximp[b]) - 6;
+      const y = g.yBus + 58 + 13 * i;
+      const lw = lineWord(l);
+      const rt = routeEdges.has(ekey(l));
+      wires.push(`<path class="ln l-${lw.st}${rt ? ' route' : ''}" d="M${x1} ${g.yBus + 9} V${y} H${x2} V${g.yBus + 9}"/>`);
+      const text = `line ${a}–${b} ${lw.word}`;
+      const tw = text.length * CW[10];
+      const mid = (x1 + x2) / 2;
+      labels.push(`<rect class="lbl-bg" x="${mid - tw / 2 - 3}" y="${y - 6}" width="${tw + 6}" height="12"/>`);
+      labels.push(`<text class="small f-${lw.st === 'half' ? 'warn' : lw.st}" x="${mid}" y="${y + 4}" text-anchor="middle">${esc(text)}</text>`);
+    });
   });
 
   // host boxes
@@ -444,16 +543,16 @@ function drawGraph() {
   };
 
   // IMPs
-  const impMark = (imp, cx, cy, labelRight) => {
+  const impMark = (imp, cx, cy, labelRight, onBus) => {
     const v = view(imp.id);
     const sel = S.sel === imp.id;
     const p = [`<g class="g-node" data-id="${esc(imp.id)}"><title>${esc(imp.name)}: ${esc(v.word)}${v.s ? ' — ' + esc(v.s.evidence.join('; ')) : ''}</title>`];
     p.push(`<rect x="${cx - 16}" y="${cy - 16}" width="32" height="32" fill="transparent"/>`);
     if (sel) p.push(`<rect class="imp-sel" x="${cx - 13}" y="${cy - 13}" width="26" height="26"/>`);
     p.push(`<rect class="imp-sq s-${v.cls === 'warn' ? 'up' : v.cls}${imp.segment ? ' foreign' : ''}" x="${cx - 9}" y="${cy - 9}" width="18" height="18"/>`);
-    const label = `IMP ${imp.number}${imp.site ? ' (' + imp.site + ')' : ''}`;
-    // where it runs goes with the state word, under the name
-    const vword = v.word + (whereOf(imp) && labelRight ? ' · ' + whereOf(imp) : '');
+    const label = onBus || labelRight ? `IMP ${imp.number}` : `IMP ${imp.number}${imp.site ? ' (' + imp.site + ')' : ''}`;
+    // the site, the state and where it runs go under the name
+    const vword = (imp.site && (onBus || labelRight) ? imp.site + ' · ' : '') + v.word + (whereOf(imp) && (labelRight || onBus) ? ' · ' + whereOf(imp) : '');
     if (labelRight && cx + 14 + Math.max(label.length * CW[13], vword.length * CW[11]) > svgW - 4) {
       // the last IMP on the right: its label to the left of it
       p.push(`<text class="name${sel ? ' sel' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx - 14}" y="${cy + 26}" font-size="13" text-anchor="end">${esc(label)}</text>`);
@@ -461,6 +560,10 @@ function drawGraph() {
     } else if (labelRight) {
       p.push(`<text class="name${sel ? ' sel' : ''}${!onMap(imp) ? ' dim' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx + 14}" y="${cy + 26}" font-size="13">${esc(label)}</text>`);
       p.push(`<text class="stw f-${v.cls}" x="${cx + 14}" y="${cy + 42}">${esc(vword)}</text>`);
+    } else if (onBus) {
+      // a transit IMP (no hosts): its label under it, as large as the others
+      p.push(`<text class="name${sel ? ' sel' : ''}${imp.segment ? ' f-foreign' : ''}" x="${cx}" y="${cy + 26}" font-size="13" text-anchor="middle">${esc(label)}</text>`);
+      p.push(`<text class="stw f-${v.cls}" x="${cx}" y="${cy + 42}" text-anchor="middle">${esc(vword)}</text>`);
     } else {
       p.push(`<text class="det${sel ? ' f-accent' : ''}" x="${cx}" y="${cy + 26}" text-anchor="middle">${esc(label)}</text>`);
       p.push(`<text class="stw f-${v.cls}" x="${cx}" y="${cy + 40}" text-anchor="middle">${esc(v.word)}</text>`);
@@ -472,63 +575,44 @@ function drawGraph() {
   const nodes = [];
   const svgW = W;
   cols.forEach((c) => {
-    c.above.concat(c.below).forEach((h) => nodes.push(hostBox(h, BW, BH)));
-    nodes.push(impMark(c.imp, ximp[c.n], yBus, true));
+    c.above.concat(c.below).forEach((h) => nodes.push(hostBox(h, BW, h._h)));
+    nodes.push(impMark(c.imp, ximp[c.n], yimp[c.n], !c.transit, c.transit));
   });
   // a host whose route has both ends on one IMP: label near it
   Object.keys(routeLabels).filter((k) => k.startsWith('host-')).forEach((k) => {
     const h = T.hosts.find((x) => 'host-' + x.id === k);
     if (h && h._x !== undefined) {
-      labels.push(`<text class="small f-accent" x="${h._x + BW / 2 + 6}" y="${h._y > yBus ? h._y - 6 : h._y + BH + 26}">${esc(routeLabels[k])}</text>`);
+      labels.push(`<text class="small f-accent" x="${h._x + BW / 2 + 6}" y="${h._g && h._y > h._g.yBus ? h._y - 6 : h._y + BH + 26}">${esc(routeLabels[k])}</text>`);
     }
   });
 
-  // the band below: planned IMPs with their hosts; hosts not on the net
+  // the band below: planned IMPs with their hosts, and hosts not on the net,
+  // as one line of small marks (the host list has the details)
   const planned = T.imps.filter((i) => !onMap(i));
   const lost = T.hosts.filter((h) => h.config === 'offline' || !impBy[h.address.imp]
     || (!onMap(impBy[h.address.imp]) && !planned.includes(impBy[h.address.imp])));
   const band = [];
   if (planned.length || lost.length) {
-    let by = bottom + 34;
-    let bx = MX;
-    const PW = 172;
-    const PH = 44;
-    const groups = [];
+    const items = [];
     planned.forEach((imp) => {
-      const hs = hostsOf(imp.number);
-      const w = 104 + hs.length * (PW + 10);
-      groups.push({ kind: 'imp', imp, hs, w });
+      items.push({ id: imp.id, text: `IMP ${imp.number}${imp.site ? ' (' + imp.site + ')' : ''} ${imp.config}`, cls: imp.config, imp: true });
+      hostsOf(imp.number).forEach((h) => items.push({ id: h.id, text: `${h.name} ${h.address.octal} ${h.config}`, cls: h.config }));
     });
-    lost.forEach((h) => groups.push({ kind: 'lost', h, w: 210 }));
-    let rowH = 0;
-    let first = true;
-    groups.forEach((g) => {
-      if (!first && bx + g.w > W - MX) { bx = MX; by += rowH + 26; rowH = 0; }
-      first = false;
-      if (g.kind === 'imp') {
-        const lines = T.lines.filter((l) => l.imps.includes(g.imp.number))
-          .map((l) => 'IMP ' + (l.imps[0] === g.imp.number ? l.imps[1] : l.imps[0]));
-        band.push(`<text class="small" x="${bx}" y="${by - 8}">${esc(g.imp.config)}${lines.length ? ' · lines to ' + esc(lines.join(', ')) : ''}</text>`);
-        band.push(`<rect class="group" x="${bx}" y="${by}" width="${g.w}" height="${PH + 26}"/>`);
-        const cx = bx + 46;
-        const cy = by + 19;
-        g.hs.forEach((h, i) => {
-          h._x = bx + 96 + i * (PW + 10);
-          h._y = by + 13;
-          band.push(hostBox(h, PW, PH));
-        });
-        band.push(impMark(g.imp, cx, cy, false));
-        rowH = Math.max(rowH, PH + 26);
-      } else {
-        const h = g.h;
-        h._x = bx; h._y = by;
-        band.push(`<text class="small" x="${bx}" y="${by - 8}">not on the net</text>`);
-        band.push(hostBox(h, g.w, BH));
-        rowH = Math.max(rowH, BH);
-      }
-      bx += g.w + 22;
+    lost.forEach((h) => items.push({ id: h.id, text: `${h.name} ${h.address.octal} ${h.config === 'offline' ? 'offline' : 'not on the net'}`, cls: h.config }));
+    let by = bottom + 26;
+    let bx = MX;
+    const CH = 20;
+    band.push(`<text class="small" x="${bx}" y="${by - 6}">not on the net</text>`);
+    items.forEach((it) => {
+      const w = it.text.length * CW[10] + 16;
+      if (bx + w > W - MX) { bx = MX; by += CH + 8; }
+      const sel = S.sel === it.id;
+      band.push(`<g class="g-node" data-id="${esc(it.id)}"><title>${esc(it.text)}</title>`
+        + `<rect class="box ${esc(it.cls)}${sel ? ' sel' : ''}" x="${bx}" y="${by}" width="${w}" height="${CH}"/>`
+        + `<text class="small${sel ? ' f-accent' : ' dim'}" x="${bx + 8}" y="${by + 14}">${esc(it.text)}</text></g>`);
+      bx += w + (it.imp ? 4 : 10);
     });
-    bottom = by + rowH;
+    bottom = by + CH;
   }
 
   const H = Math.max(bottom + 14, 100);
@@ -1414,6 +1498,7 @@ function showTab(name) {
 const history = [];
 let histPos = 0;
 function setupCommands() {
+  $('profile-sel').addEventListener('change', (e) => switchProfile(e.target.value));
   $('cmd').addEventListener('submit', async (e) => {
     e.preventDefault();
     const line = $('cmd-in').value.trim();
@@ -1464,6 +1549,52 @@ function setupCommands() {
 
 async function loadTopology() {
   S.topo = await api('GET', '/api/topology');
+  try {
+    S.profiles = await api('GET', '/api/profiles');
+  } catch (e) { S.profiles = null; }
+  drawProfiles();
+  updateLogNodes();
+}
+
+// --- profiles: which configuration is current, and the switch
+function drawProfiles() {
+  const sel = $('profile-sel');
+  const P = S.profiles;
+  if (!P) { $('profile').hidden = true; return; }
+  $('profile').hidden = false;
+  const opts = P.profiles.map((p) => `<option value="${esc(p.name)}"${p.current ? ' selected' : ''}${p.missing.length ? ' disabled' : ''} title="${esc((p.description || '') + ' — ' + p.files.join(' + '))}">${esc(p.name)}${p.missing.length ? ' (files missing)' : ''}</option>`);
+  if (!P.current) opts.unshift(`<option value="" selected>${P.arpa_network ? 'ARPA_NETWORK' : '—'}</option>`);
+  sel.innerHTML = opts.join('');
+  sel.disabled = !!P.arpa_network;
+  const cur = P.profiles.find((p) => p.current);
+  $('profile').title = P.arpa_network
+    ? `this web server was started with ARPA_NETWORK=${P.arpa_network}: it overrides the profiles`
+    : `profile ${P.current} (${P.how}): ${cur ? cur.description + ' — ' : ''}${P.files.join(' + ')}. Choosing another one switches the CLI and this page (arpa use NAME).`;
+}
+
+async function switchProfile(name) {
+  const P = S.profiles;
+  if (!P || !name || name === P.current) return;
+  try {
+    const r = await api('POST', '/api/profile', { name });
+    cmdResult(`job ${r.job}: arpa use ${name}`, true);
+  } catch (e) {
+    if (e.status === 409 && e.conflicts && e.conflicts.length) {
+      const ok = await confirmBox(`Switch to profile ${name}?`,
+        `These run now and are not the same in ${name}:\n\n${e.conflicts.map((c) => c.id + ': ' + c.why).join('\n')}\n\nHALT AND SWITCH halts them properly first (the others go on running).`,
+        'HALT AND SWITCH');
+      if (ok) {
+        try {
+          const r = await api('POST', '/api/profile', { name, down: true });
+          cmdResult(`job ${r.job}: arpa use ${name} --down`, true);
+        } catch (e2) { cmdResult(e2.message, false); }
+      }
+    } else {
+      cmdResult(e.message, false);
+    }
+  }
+  drawProfiles();          // back to the current one until the switch is done
+  refresh();
 }
 
 let refreshing = null;

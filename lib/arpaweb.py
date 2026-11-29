@@ -24,6 +24,8 @@ in the topology, never passed through a shell.
 """
 
 import collections
+import contextlib
+import io
 import hashlib
 import hmac
 import http.server
@@ -84,6 +86,9 @@ def lookup(net, name):
     for n in net.imps + net.hosts:
         if name in n.names:
             return n
+    for n in net.imps + net.hosts:
+        if name in n.weak:
+            return n
     raise NoSuchNode(name)
 
 
@@ -119,7 +124,11 @@ class NetHolder:
 
     @staticmethod
     def watched(net):
-        return list(net.files) + [sg['file'] for sg in net.segments.values()]
+        # the description's files, the imported segments, and what chooses
+        # the description: the current profile (RUNTIME/profile) and the
+        # profile lists
+        return list(net.files) + [sg['file'] for sg in net.segments.values()] + \
+            [Z.profile_pointer()] + [os.path.join(Z.REPO, f) for f in Z.PROFILE_FILES]
 
     def _stamp(self, files):
         out = []
@@ -132,7 +141,7 @@ class NetHolder:
 
     def get(self):
         with self.lock:
-            files = self.watched(self.net) if self.net else Z.default_files()
+            files = self.watched(self.net) if self.net else Z.default_files() + [Z.profile_pointer()]
             st = self._stamp(files)
             if self.net is None or st != self.stamp:
                 try:
@@ -174,7 +183,9 @@ class Poller(threading.Thread):
             t0 = time.time()
             try:
                 net = self.holder.get()
+                ver = self.holder.version
                 st = self.judge(net)
+                st['topology_version'] = ver
                 self.error = None
             except BaseException as e:         # also SystemExit from Z.die
                 st, self.error = None, 'status failed: %r' % e
@@ -840,6 +851,49 @@ class App:
         r['warnings'] = net.warnings()
         return r
 
+    def profiles(self):
+        profiles, default = Z.load_profiles()
+        cur, how = Z.current_profile()
+        env = os.environ.get('ARPA_NETWORK')
+        out = []
+        for name, pr in profiles.items():
+            files = Z.profile_files(name, profiles)
+            out.append({'name': name, 'description': pr.get('description'), 'current': name == cur and not env,
+                        'default': name == default,
+                        'files': [os.path.relpath(f, Z.REPO) if f.startswith(Z.REPO) else f for f in files],
+                        'missing': [f for f in files if not os.path.exists(f)]})
+        return {'current': None if env else cur, 'how': 'ARPA_NETWORK' if env else how,
+                'arpa_network': env, 'files': [os.path.relpath(f, Z.REPO) if f.startswith(Z.REPO) else f
+                                               for f in self.net.files],
+                'profiles': out}
+
+    def use_profile(self, name, down=False):
+        """Switch the current profile (arpa use), with the same guard as the
+        CLI: 409 and the nodes when something runs that the new profile does
+        not have as it runs; then `arpa use NAME [--down]` as a job."""
+        if os.environ.get('ARPA_NETWORK'):
+            raise Conflict('this web server was started with ARPA_NETWORK=%s, which overrides the profiles: '
+                           'restart it without ARPA_NETWORK to switch here' % os.environ['ARPA_NETWORK'])
+        profiles, _ = Z.load_profiles()
+        if name not in profiles:
+            raise BadRequest('no profile %r' % name)
+        busy = self.jobs.busy_map()
+        if busy:
+            raise Conflict('jobs are running (%s): wait for them' % ', '.join(sorted({b['job'] for b in busy.values()})))
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                ok, msgs, conf = Z.use_profile(name, dry=True)
+        except SystemExit:
+            raise BadRequest('profile %s cannot be read: %s' % (name, err.getvalue().strip().replace('arpa: ', '')))
+        if not ok and not (down and conf):
+            e = Conflict('; '.join(msgs))
+            e.conflicts = [{'id': i, 'why': w} for i, w in conf]
+            raise e
+        ids = [n.id for n in self.net.imps + self.net.hosts]
+        return self.jobs.start('profile', ids, ['use', name] + (['--down'] if down else []),
+                               'use profile %s%s' % (name, ' (halting what differs)' if down else ''))
+
     def linux(self):
         for h in self.net.hosts:
             if h.active and h.get('cage') == 'linux':
@@ -848,6 +902,11 @@ class App:
 
     def state(self):
         st = self.poller.status
+        self.net          # (reloads the description when its files changed)
+        if st is not None and st.get('topology_version') != self.holder.version:
+            # judged with the description before a switch: not shown
+            self.poller.poke()
+            st = None
         return {'status': st, 'status_age': round(time.time() - self.poller.when, 1) if st else None,
                 'status_took': round(self.poller.took, 1), 'status_error': self.poller.error,
                 'net_error': self.holder.error, 'topology_version': self.holder.version,
@@ -1066,7 +1125,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except NoSuchNode as e:
             self.error(404, 'no node or terminal %r' % str(e))
         except Conflict as e:
-            self.error(409, str(e))
+            body = {'error': str(e)}
+            if getattr(e, 'conflicts', None):
+                body['conflicts'] = e.conflicts
+            self.send(409, body)
         except Forbidden as e:
             self.error(403, str(e))
         except BadRequest as e:
@@ -1109,6 +1171,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, app.state())
         if path == '/api/topology':
             return self.send(200, app.topology())
+        if path == '/api/profiles':
+            return self.send(200, app.profiles())
         if path == '/api/imp':
             return self.send(200, {'imps': [app.imps.get(i) for i in app.net.imps]})
         m = re.fullmatch(r'/api/imp/(\d{1,3})', path)
@@ -1194,6 +1258,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        'note': 'the simulation is stopped at sim>: type "cont" (RETURN) to go on'})
             app.terms.close(t)
             return self.send(200, t.json())
+        if path == '/api/profile':
+            j = app.use_profile(str(d.get('name', '')), down=d.get('down') is True)
+            return self.send(202, {'job': j.id, 'title': j.title, 'url': '/api/job/' + j.id})
         if path == '/api/command':
             return self.send(200, app.command(str(d.get('line', ''))[:500]))
         if path == '/api/clienterror':

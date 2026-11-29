@@ -20,6 +20,9 @@
   arpa test --web [--url URL] [--node NODE]   the web interface's API test (tests/web.py)
   arpa test --multi [--url URL] [CHECK...]    several machines, foreign segments (tests/multi.py)
   arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md); --stop ends it
+  arpa profiles [--json]           the named configurations (profiles.json), which one is current
+  arpa use NAME [--down]           make profile NAME current (for the CLI and the web page);
+                                   refused while nodes run that NAME does not have as they run
 
 Several machines (doc/design.md, Machines; "machines" in the description):
   arpa machines                    the machines, whether ssh reaches them, what is deployed there
@@ -30,8 +33,9 @@ Several machines (doc/design.md, Machines; "machines" in the description):
 Other people's segments (doc/design.md, Foreign segments):
   arpa export                      this segment's description for a peer (JSON on stdout)
 
-The network is network.json, then network.local.json if it exists (never
-committed), or the files in ARPA_NETWORK=file[:file...].  ARPA_PORTOFFSET
+The network is the current profile's files (arpa profiles; by default
+network.json, then network.local.json if it exists, never committed), or the
+files in ARPA_NETWORK=file[:file...], which overrides the profile.  ARPA_PORTOFFSET
 shifts every port, ARPA_RUN moves the runtime directory.  README.md has more.
 """
 
@@ -116,6 +120,10 @@ def c_list(net, args):
         print(json.dumps(r, indent=1))
         return
     print('%s: port offset %d, runtime %s' % (net.name, net.offset, net.run))
+    print('description: %s (%s)' % (', '.join(os.path.relpath(f, Z.REPO) if f.startswith(Z.REPO) else f
+                                              for f in net.files),
+                                    'profile %s, %s' % (net.profile, net.profile_how) if net.profile
+                                    else net.profile_how))
     multi = len(net.machines) > 1
     if multi:
         for m in net.machines.values():
@@ -553,6 +561,44 @@ def c_test(net, args):
     sys.exit(nettest.main(net, args))
 
 
+def c_profiles(net, args):
+    o, _ = opts(args, '--json')
+    profiles, default = Z.load_profiles()
+    cur, how = Z.current_profile()
+    env = os.environ.get('ARPA_NETWORK')
+    out = []
+    for name, pr in profiles.items():
+        files = Z.profile_files(name, profiles)
+        missing = [f for f in files if not os.path.exists(f)]
+        out.append({'name': name, 'description': pr.get('description'), 'current': name == cur,
+                    'default': name == default, 'standalone': bool(pr.get('standalone')),
+                    'files': [os.path.relpath(f, Z.REPO) if f.startswith(Z.REPO) else f for f in files],
+                    'missing': missing, 'from': os.path.basename(pr['file'])})
+    if o['--json']:
+        print(json.dumps({'current': cur, 'how': how, 'arpa_network': env, 'pointer': Z.profile_pointer(),
+                          'profiles': out}, indent=1))
+        return
+    for e in out:
+        print('%s %-14s %s%s' % ('*' if e['current'] else ' ', e['name'], e['description'] or '',
+                                 ' (%s)' % e['from'] if e['from'] != 'profiles.json' else ''))
+        print('  %16s files: %s%s' % ('', ' + '.join(e['files']),
+                                     '  MISSING: %s' % ', '.join(e['missing']) if e['missing'] else ''))
+    print('\ncurrent: %s (%s; %s)' % (cur, how, Z.profile_pointer()))
+    if env:
+        print('ARPA_NETWORK=%s is set here and overrides the profile' % env)
+
+
+def c_use(net, args):
+    o, rest = opts(args, '--down', '--dry-run')
+    if len(rest) != 1:
+        Z.die('usage: arpa use NAME [--down]   (arpa profiles lists them)')
+    ok, msgs, conf = Z.use_profile(rest[0], down=o['--down'], dry=o['--dry-run'])
+    for m in msgs:
+        print(m)
+    if not ok:
+        sys.exit(1)
+
+
 def web_stop(net):
     """SIGTERM to the web server of run/web.pid, if that pid is an arpa web
     of this checkout."""
@@ -927,7 +973,7 @@ def c__keys(net, args):
 CMDS = {'list': c_list, 'status': c_status, 'graph': c_graph, 'gen': c_gen, 'build': c_build,
         'install': c_install, 'up': c_up, 'down': c_down, 'console': c_console, 'tty': c_tty,
         'telnet': c_telnet, 'ftp': c_ftp, 'log': c_log, 'images': c_images, 'test': c_test, 'web': c_web,
-        'hosts': c_hosts, 'machines': c_machines, 'deploy': c_deploy, 'remote': c_remote, 'probe': c_probe, 'export': c_export,
+        'hosts': c_hosts, 'profiles': c_profiles, 'use': c_use, 'machines': c_machines, 'deploy': c_deploy, 'remote': c_remote, 'probe': c_probe, 'export': c_export,
         '_send': c__send, '_expect': c__expect, '_status': c__status, '_screen': c__screen, '_keys': c__keys,
         '_udp': c__udp}
 
@@ -946,6 +992,13 @@ def main():
     if a[0] not in CMDS:
         Z.die('no command %r (arpa help)' % a[0])
     R.action_mode()
+    if a[0] in ('profiles', 'use'):
+        # these must work also when the current description cannot be read
+        try:
+            net = Z.Net()
+        except SystemExit:
+            net = None
+        return CMDS[a[0]](net, a[1:])
     CMDS[a[0]](Z.Net(), a[1:])
 
 

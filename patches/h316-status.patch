@@ -1,6 +1,8 @@
+diff --git a/H316/h316_hi.c b/H316/h316_hi.c
+index 90022b40..2e366bab 100644
 --- a/H316/h316_hi.c
 +++ b/H316/h316_hi.c
-@@ -531,6 +531,35 @@
+@@ -531,6 +531,49 @@ void hi_start_rx (uint16 line)
    CLR_RX_IRQ(line);
  }
  
@@ -16,9 +18,18 @@
 +  //   time SECONDS
 +  //   hiN attached 0|1 ready 0|1 rx MESSAGES tx MESSAGES   (ready: the host's)
 +  //   miN attached 0|1 rx WORDS tx WORDS
++  //   mem ADDR WORD...   (octal; only with H316_STATUS_MEM=ADDR:COUNT, ADDR
++  //                       octal: memory words of the IMP program, e.g. its
++  //                       routing table, which the tools know how to read)
 +  static const char *path = NULL;  static t_bool checked = FALSE;
++  static uint32 maddr = 0, mcount = 0;
 +  char tmp[1024];  FILE *f;  uint32 i;
-+  if (!checked) {path = getenv("H316_STATUS");  checked = TRUE;}
++  if (!checked) {
++    const char *m = getenv("H316_STATUS_MEM");
++    path = getenv("H316_STATUS");  checked = TRUE;
++    if ((m != NULL) && (sscanf(m, "%o:%u", &maddr, &mcount) != 2)) mcount = 0;
++    if ((mcount > 256) || (maddr + mcount > MAXMEMSIZE)) mcount = 0;
++  }
 +  if ((path == NULL) || (*path == 0)) return;
 +  snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 +  if ((f = fopen(tmp, "w")) == NULL) return;
@@ -29,6 +40,11 @@
 +            PHIDB(i)->ready ? 1 : 0, (unsigned long) PHIDB(i)->rxtotal, (unsigned long) PHIDB(i)->txtotal);
 +  }
 +  mi_write_status(f);
++  if (mcount > 0) {
++    fprintf(f, "mem %o", maddr);
++    for (i = 0;  i < mcount;  ++i) fprintf(f, " %o", M[maddr + i]);
++    fprintf(f, "\n");
++  }
 +  fclose(f);
 +  rename(tmp, path);
 +}
@@ -36,7 +52,7 @@
  // Poll for receiver data ...
  void hi_poll_rx (uint16 line)
  {
-@@ -771,6 +800,7 @@
+@@ -771,6 +814,7 @@ t_stat hi_tx_service (uint32 quantum)
    // A host that starts (or restarts) later would never learn that the IMP is
    // up, so the state is repeated about once a second on every idle link.
    static uint32 status_timer = 0;
@@ -44,7 +60,7 @@
    uint32 i;
    for (i = 1;  i <= HI_NUM;  ++i) hi_poll_tx(i, quantum);
    status_timer += quantum;
-@@ -783,6 +813,8 @@
+@@ -783,6 +827,8 @@ t_stat hi_tx_service (uint32 quantum)
        }
      }
    }
@@ -53,9 +69,11 @@
    return SCPE_OK;
  }
  
+diff --git a/H316/h316_mi.c b/H316/h316_mi.c
+index e9d79e73..05bee7de 100644
 --- a/H316/h316_mi.c
 +++ b/H316/h316_mi.c
-@@ -769,3 +769,14 @@
+@@ -769,3 +769,14 @@ t_stat mi_show_loopback (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
  }
  
  #endif // #ifdef VM_IMPTIP from the very top

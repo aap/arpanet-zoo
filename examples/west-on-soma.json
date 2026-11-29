@@ -1,0 +1,11 @@
+{
+  "note": "mode A over two machines: the western IMPs (SRI 2, LBL 34, UTAH 4, ILLINOIS 12) and SRI-AI on soma, the rest on vishnu.  UTAH-20 stays here (DEC's software stays on this machine), its host link crosses to IMP 4 on soma; the lines 12-6 cross the LAN.  soma needs arpa deploy soma once (and after a host-table change, arpa hosts sri-ai).",
+  "machines": {
+    "vishnu": {"control": true, "address": "192.168.0.3"},
+    "soma": {"ssh": "soma.local", "address": "192.168.0.14", "runtime": "/var/tmp/arpanet-zoo",
+             "repo": "~/arpanet-zoo", "portoffset": 500}
+  },
+  "imps": [{"number": 2, "machine": "soma"}, {"number": 34, "machine": "soma"},
+           {"number": 4, "machine": "soma"}, {"number": 12, "machine": "soma"}],
+  "hosts": [{"name": "SRI-AI", "machine": "soma"}]
+}

@@ -5,3 +5,5 @@ network.local.json
 *.local.json
 __pycache__/
 core.*
+# exports of other people's segments (arpa export of theirs)
+/peers/
