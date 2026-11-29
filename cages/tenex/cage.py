@@ -11,7 +11,7 @@ import re
 import subprocess
 import time
 
-from arpazoo import CageBase, sha
+from arpazoo import CageBase, sha, keep_table
 
 
 class Cage(CageBase):
@@ -118,6 +118,7 @@ class Cage(CageBase):
         if ok:
             open(os.path.join(node.dir, 'installed-hosts'), 'w').write(
                 (sha(self.env(node)['HOSTS']) or '') + '\n')
+            keep_table(node, self.env(node)['HOSTS'])
         return bool(ok)
 
     def oplogs(self, node):
@@ -270,6 +271,7 @@ class Cage(CageBase):
             con.quiet(1, 3)
             con.send('c\r')
         open(os.path.join(node.dir, 'installed-hosts'), 'w').write((sha(self.env(node)['HOSTS']) or '') + '\n')
+        keep_table(node, self.env(node)['HOSTS'])
         return True, 'host table loaded into <SYSTEM>HOST-NAME/DESCRIPTOR-FILE.TXT'
 
     # -- halting TENEX properly from whatever the console is doing

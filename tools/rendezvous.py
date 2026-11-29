@@ -52,15 +52,17 @@ import sys
 import time
 
 MAGIC = b'AZ\x01'           # 'AZ', protocol version 1
-T_REG, T_COOKIE, T_INFO, T_PROBE, T_SEEN, T_PEER, T_DATA, T_RELAY, T_RELAYED = range(1, 10)
+T_REG, T_COOKIE, T_INFO, T_PROBE, T_SEEN, T_PEER, T_DATA, T_RELAY, T_RELAYED, T_DESC = range(1, 11)
 TYPES = {T_REG: 'reg', T_COOKIE: 'cookie', T_INFO: 'info', T_PROBE: 'probe', T_SEEN: 'seen',
-         T_PEER: 'peer', T_DATA: 'data', T_RELAY: 'relay', T_RELAYED: 'relayed'}
+         T_PEER: 'peer', T_DATA: 'data', T_RELAY: 'relay', T_RELAYED: 'relayed', T_DESC: 'desc'}
 MAXPKT = 1500               # larger datagrams are dropped (an IMP's are < 300 bytes)
 MACLEN = 16
 F_RELAY = 1                 # REG flags: this end wants the relay
 I_RELAY, I_PEER, I_CONFLICT = 1, 2, 4   # INFO flags: the server relays; the other end is registered;
                             # two different bridges take turns registering as this same end (see Server.reg)
 P_HEAR_DIRECT, P_HEAR_RELAY = 1, 2   # PEER flags: I hear you (directly / through the relay)
+P_DESC = 4                  # PEER flag: I speak DESC (segment descriptions); older bridges ignore the bit
+D_OFFER, D_WANT, D_FRAG, D_HAVE = 1, 2, 3, 4    # DESC operations (lib/arpaview.py)
 FRESH = 300                 # seconds: how old a timestamped message may be (clock skew included)
 PROBE_MIN = 48              # a probe is at least this long; its answer is shorter
 PROBE_OTHER_MIN = 128       # ... and one that asks for a second answer from another port, twice as long
@@ -78,7 +80,13 @@ EXT_YOU, EXT_PEER = 1, 2
 # SEEN  hdr nonce(8) your-addr server-port(2) nports(1) port(2)*
 # PEER  hdr side session(8) sts(8) ts(8) seq(8) flags(1) heard-session(8) mac(16)
 # DATA  hdr side session(8) seq(8) payload mac(16)
-# RELAY hdr rid side inner          (inner: a whole PEER or DATA datagram)
+# DESC  hdr side session(8) seq(8) op(1) body mac(16)     (segment descriptions, lib/arpaview.py; sent
+#       only to a peer whose PEER datagrams carry P_DESC: older bridges never see one)
+#       op OFFER: hash(16) made-ms(8) size(4) nfrag(2)    the sender's present description (version = hash)
+#       op WANT:  hash(16) nfrag(2) bitmap                the fragments still missing (bit i = fragment i)
+#       op FRAG:  hash(16) index(2) nfrag(2) data         one fragment (<= 1024 bytes) of the zlib'd JSON
+#       op HAVE:  hash(16)                                the receiver has that version complete
+# RELAY hdr rid side inner          (inner: a whole PEER, DATA or DESC datagram)
 # RELAYED hdr inner
 # addr: family(1: 4 or 6) address(4 or 16) port(2)
 
@@ -507,7 +515,7 @@ class Server:
             return
         others = self.end(rid, 1 - side, family(addr))
         inner = b[21:]
-        if not others or ptype(inner) not in (T_PEER, T_DATA):
+        if not others or ptype(inner) not in (T_PEER, T_DATA, T_DESC):
             self.stats['relay_refused'] += 1
             return
         other = others[0]           # over the same family if it registered so, else the other: the relay

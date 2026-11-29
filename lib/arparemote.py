@@ -92,6 +92,12 @@ class Remote:
             files.append({'path': s['file'], 'rel': None, 'segment': True,
                           'text': open(s['file'], encoding='utf-8').read()})
         r = {'v': 1, 'machine': self.m.name, 'runtime': self.runtime, 'argv': list(argv), 'files': files}
+        # what our bridges learned (lib/arpaview.py): the other machine imports the same view
+        vin = {}
+        for src in (getattr(self.net, 'view', None) or {}).get('sources', []):
+            if src.get('kind') == 'line' and os.path.exists(src['file']):
+                vin[os.path.basename(src['file'])] = open(src['file'], encoding='utf-8').read()
+        r['view_in'] = vin
         if os.environ.get('ARPA_PORTOFFSET') not in (None, ''):
             r['portoffset'] = os.environ['ARPA_PORTOFFSET']
         return base64.b64encode(json.dumps(r).encode()).decode()
@@ -292,6 +298,20 @@ def agent(arg):
             Z.die('%s may only hold "sources" and "settings" (has %s)' % (own, ', '.join(bad)))
         paths.append(own)
     env = dict(os.environ, ARPA_MACHINE=r['machine'], ARPA_NETWORK=':'.join(paths), ARPA_RUN=run)
+    if r.get('view_in') is not None:
+        # the control's learned descriptions (its bridges'), not this machine's own
+        vd = os.path.join(netdir, 'view-in')
+        os.makedirs(vd, exist_ok=True)
+        for fn in os.listdir(vd):
+            if fn not in r['view_in']:
+                os.unlink(os.path.join(vd, fn))
+        for fn, text in r['view_in'].items():
+            if '/' in fn or fn.startswith('.'):
+                continue
+            with open(os.path.join(vd, fn + '.tmp'), 'w', encoding='utf-8') as fh:
+                fh.write(text)
+            os.replace(os.path.join(vd, fn + '.tmp'), os.path.join(vd, fn))
+        env['ARPA_VIEW_IN'] = vd
     env.pop('ARPA_PORTOFFSET', None)
     if r['argv'] and r['argv'][0] in ('up', 'down', 'install', 'hosts', 'build', 'images'):
         # an action goes on to its end when the ssh connection breaks

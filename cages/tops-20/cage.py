@@ -11,7 +11,7 @@ import socket
 import subprocess
 import time
 
-from arpazoo import CageBase, sha, die
+from arpazoo import CageBase, sha, die, keep_table
 
 
 class Cage(CageBase):
@@ -82,6 +82,7 @@ class Cage(CageBase):
         ok = os.path.exists(m)
         if ok:
             open(os.path.join(node.dir, 'installed-hosts'), 'w').write(sha(self.env(node)['HSTNAM']) + '\n')
+            keep_table(node, self.env(node)['HSTNAM'])
             self.net.tmux.kill_window(node.id)
         return ok
 

@@ -13,7 +13,7 @@ import re
 import shutil
 import subprocess
 
-from arpazoo import CageBase, sha, imp_view
+from arpazoo import CageBase, sha, imp_view, keep_table
 
 # module <- the SAIL file chosen (findings/27 section 1.3 says why)
 SOURCES = """voimac voimac.m11[tmp,tvr]114
@@ -118,6 +118,7 @@ class Cage(CageBase):
         if r.returncode or not os.path.exists(self.lda(node)):
             return False
         open(os.path.join(node.dir, 'installed-hosts'), 'w').write(sha(self.env(node)['ARPA_HOSTS_ELF']) + '\n')
+        keep_table(node, self.env(node)['ARPA_HOSTS_ELF'])
         return True
 
     def command(self, node):
