@@ -97,6 +97,8 @@ terminal, job), 409 (the node is busy with another job).
 | `GET /api/state` | what the page polls: `{status, status_age, status_took, status_error, topology_version, busy: {node: {job, action}}, jobs: [...], terminals: [...], log_seq, server}` |
 | `GET /api/topology` | `arpa list --json` plus per host `tty` (port or null), `simh`, `wru` (octal), `telnet` (can be reached from the Linux host); `linux` (the Linux host's id), `version`, `warnings` |
 | `GET /api/imp/N`, `GET /api/imp` | the IMP panel's data, below |
+| `GET /api/profiles` | `{current, how, arpa_network, files, profiles: [{name, description, current, default, files, missing}]}` |
+| `POST /api/profile` `{"name": N, "down": false}` | switch the current profile (`arpa use N` as a job, 202); 409 `{error, conflicts: [{id, why}]}` when running nodes would change (nothing done); with `"down": true` those are halted first; 409 also while jobs run or when the server has ARPA_NETWORK |
 | `GET /api/log?since=SEQ&node=ID[,ID]&n=500&wait=S` | `{seq, entries: [{seq, t, node, id, src, text}]}`, entries after SEQ; with `wait` it waits up to S seconds (≤ 20) for new ones |
 | `POST /api/node/NODE/up`, `.../down` | start a job (`arpa up NODE`, `arpa down NODE`); 202 `{job, title, url}`; 409 while the node has a job |
 | `POST /api/all/up`, `POST /api/all/down` `{"confirm": true}` | `arpa up all`, `arpa down all` |
@@ -127,7 +129,11 @@ for rates); poll it as often as once a second.
      "modems": [{"interface": "mi1", "line": 1, "peer": 49, "peer_line": 1, "config": "active",
                  "enabled": true, "attached": true, "receiving": true,
                  "rx": 2120, "tx": 2121, "rx_rate": 16.0, "tx_rate": 16.0,
-                 "unit": "words"}, ... five]}
+                 "unit": "words"}, ... five],
+     "routes": {"2": 0, "34": 1, "4": 1, ...}}     the IMP's routing table: the modem line
+                                                 of the best path to each IMP it reaches
+                                                 (0: itself); null without the status patch's
+                                                 memory dump
 
 `enabled` = the interface is configured in the simulator; `receiving` = rx
 grew since the previous sample (null before there is one); rates are per

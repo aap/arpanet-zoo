@@ -5,7 +5,11 @@ judge one family of systems.  `arpa` knows nothing about TENEX, TOPS-20 or
 ELF itself: every system-specific step is in a cage.  The repository has
 five (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`); a cage can also live
 anywhere on disk, which is how machines that cannot be published (BBN's 1972
-systems A and B) join a local network (README, "Local machines").
+systems A and B) join a local network (README, "Local machines").  The ITS
+cage (`cages/its`) is the example of a cage around somebody else's systems:
+it runs Oscar Vermeulen's ITS directories from where they are (copies of
+their packs, a do-file derived from their own simh script) without changing
+anything there.
 
 ## Where a host's cage is found
 
@@ -102,6 +106,7 @@ defaults are in `lib/arpazoo.py` (`CageBase`).
 | `state_files(node)` | the node's own state (its disks, `installed-hosts` in `node.home`): copied by `arpa deploy` when the machine has none yet; moves with the node |
 | `submodule_sources()` | `{name: checkout}` of further git trees the cage's `build()` fetches itself; `arpa deploy --sources` pushes them to the machine and writes `settings.CAGE.submodule-mirrors` there |
 | `update_hosts(node, con)` | with the system up: load the generated host table into it without reinstalling; `(ok, message)`; `arpa hosts` then halts and boots it (TENEX: a DUMPER tape, doc/design.md) |
+| `imp_options(node)` | simh options for the host's interface on its IMP, e.g. `['convert']` for ITS (96-bit leaders converted to IMP 3050's 32-bit ones); a host entry's `"imp_options"` overrides |
 
 On another machine (doc/design.md, Machines) a cage runs unchanged: the
 agent there is the same arpa with `ARPA_MACHINE` set, so `node.dir`,

@@ -1,8 +1,9 @@
 # arpanet-zoo
 
 A small ARPANET of the 1970s under emulation, described in one file and run
-with one command.  Three IMPs (the original IMP program on simulated
-Honeywell 316s) joined by modem lines carry five hosts of four kinds:
+with one command.  Eight IMPs (the original IMP program on simulated
+Honeywell 316s) on the backbone of 1972-73, from SRI across the country to
+MIT and BBN, carry eight hosts of five kinds:
 
 | Host | Address | System | Hardware |
 |---|---|---|---|
@@ -11,7 +12,15 @@ Honeywell 316s) joined by modem lines carry five hosts of four kinds:
 | UTAH-20 | IMP 4 host 3 = 196 = 304 octal | TOPS-20AN Release 4 (1980) | KL10 model B, RP06, AN20 |
 | ELF | IMP 49 host 1 = 113 = 161 octal | ELF-I, ISI VOICE (1974) | PDP-11/45 with an ISI IMP interface |
 | LINUX | IMP 49 host 2 = 177 = 261 octal | this computer: linux-ncp | — |
+| MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (its packs, yours to supply) | KA10, ITS options, MIT IMP interface |
 
+The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
+Oscar's project): SRI (2) - LBL (34) - UTAH (4) - ILLINOIS (12) - MIT (6) -
+CCA (31) - BBN (5); IMPs 34, 12, 31 and 5 have no hosts of ours and only
+carry traffic.  IMP 49, System C's IMP of 1975 (not on that map), hangs on
+BBN's IMP 5.  From the Linux host to UTAH-20 a message crosses 49-5-31-6-12-4.
+MIT can also be somebody else's segment (Oscar runs it: doc/for-oscar.md);
+then our net is cut in two without it.
 `network.json` is the description: IMPs, the lines between them, hosts with
 their addresses and what they are, where their software comes from.  `arpa`
 derives everything else from it — ports, IMP configurations, host tables in
@@ -66,6 +75,7 @@ libpng, zlib, SDL2 for the simulators.
     ./arpa install sri-ai
     ./arpa install elf           # assembles ELF with the host table (seconds)
     ./arpa install utah-20       # needs DEC's tapes: see "What each cage needs"
+    ./arpa install mit-dms mit-ai mit-ml   # needs Oscar's ITS packs: see "What each cage needs"
     ./arpa up all                # IMPs first, then the hosts, each in a window
     ./arpa status                # what runs, and why arpa thinks so
     ./arpa telnet sri-ai         # TELNET over the ARPANET from the Linux host (^] leaves)
@@ -93,6 +103,7 @@ status`: `net on`).  The first TELNET or FTP after a start may fail with
 | `arpa images pack\|unpack DIR` | ready-to-run disks (TENEX packs, the TOPS-20 RP06) |
 | `arpa test [CHECK...]` | `arpa test --list` shows the checks |
 | `arpa web [--port N] [--bind ADDR]` | the control room in a browser: graph, consoles, IMP panel, log, buttons (doc/web.md); `arpa test --web` tests it |
+| `arpa profiles`, `arpa use NAME [--down]` | the named configurations, and switching between them (below) |
 
 Logins: TENEX `LOGIN GUEST SECRET 1` (OPERATOR/OPERATOR), TOPS-20 `LOGIN
 GUEST SECRET`.  Halting by hand: TENEX `ENABLE OPERATOR`, `QUIT`, `H`, `.`;
@@ -126,6 +137,34 @@ whatever state the console is in.
 `run` is a symlink (here to `/var/tmp/arpanet-zoo`) or a directory;
 `ARPA_RUN=dir` or `"runtime"` in an overlay puts it elsewhere.
 
+## Profiles: choosing a configuration
+
+A *profile* is a named list of overlay files (`profiles.json`, and your own
+in the gitignored `profiles.local.json`, same format).  One of them is
+current, for every `arpa` command and for `arpa web` alike; it is recorded
+in the runtime directory (`run/profile`).
+
+    arpa profiles             # the list; * marks the current one
+    arpa use mit-foreign      # MIT becomes somebody else's segment
+    arpa use single           # back: everything here, MIT ours (the default)
+
+| Profile | |
+|---|---|
+| `single` | everything on this machine, MIT (IMP 6 and the ITS hosts) ours: network.json + network.local.json |
+| `mit-foreign` | IMP 6 and its hosts are Oscar's segment, imported from `peers/mit.json` (examples/mit-foreign.json) |
+| `two-machines` | IMP 2 and SRI-AI on soma (examples/two-machines.json) |
+| `west-on-soma` | the western IMPs 2, 34, 4, 12 and SRI-AI on soma (examples/west-on-soma.json) |
+| `segment-mit` | standalone: the MIT segment alone, as Oscar runs it (examples/segment-mit.json) |
+
+`arpa use` refuses while a node runs that the new profile does not have, or
+has configured differently (another machine, other ports, an IMP with other
+lines); it names them.  `arpa use NAME --down` halts exactly those properly
+first; the rest goes on running.  The page has the same switch in its
+header.  `ARPA_NETWORK=a.json:b.json` still overrides everything (and
+`arpa list` says which files it used).  A profile's files are network.json
+(for a `"standalone"` one: its first overlay), then network.local.json if it
+exists, then its overlays.
+
 ## network.json
 
     {
@@ -137,7 +176,7 @@ whatever state the console is in.
       "settings": {CAGE: {...}},           per-cage settings (DEC's tape paths ...), for overlays
       "cages": {NAME: {"path": DIR}},      a cage name for a directory elsewhere
       "imps":  [{"number": 49, "site": "BBN", "state": "active|planned|offline",
-                 "machine": "...", "note": "..."}],
+                 "machine": "...", "pos": [x, y], "note": "..."}],
       "lines": [{"imps": [49, 2], "state": "...", "note": "..."}],
       "hosts": [{"name": "BBN-TENEX", "nicknames": [...], "aliases": [...],
                  "imp": 49, "host": 3,      the address: IMP and host interface 0-3
@@ -145,9 +184,13 @@ whatever state the console is in.
                  "type": "TENEX|TOPS20|ELF|DEC|ITS|...", "server": true, "user": true,
                  "new": true,               the host table's NEW flag (below)
                  "table": true,             in the generated host tables
+                 "imp_options": ["convert"],   simh options of its IMP interface (default: the cage's)
                  "state": "active|planned|offline",
                  "os": "...", "machine": "...", "needs": "...", "note": "..."}]
     }
+
+`pos` is the IMP's place on the 60x20 map of Oscar's topology file, kept for
+a geographic layout later (the page does not use it yet).
 
 Derived, never stored: the host number (`64*host + imp`, decimal and octal),
 the modem line numbers (each IMP numbers its lines in the order of
@@ -159,10 +202,14 @@ the modem line numbers (each IMP numbers its lines in the order of
 old protocols: TENEX takes a host without it for one that does not know the
 NCP's resynchronisation commands and, at every interface reset from its
 IMP, declares it dead and kills its connections (tenex-zoo
-`userland/README.md`).  **Host 0**: with the IMP patch that drops the
-status reports (see `cages/imp`, run/gen/impN.simh), each IMP reports to
-host 0 of the lowest-numbered other IMP that is up: keep host 0 free there
-(`arpa gen` warns).
+`userland/README.md`).  **Host 0**: the IMPs send their status reports to
+host 0 of IMP 5 (the NCC) while IMP 5 runs, and (with the deposit at 3623,
+see `cages/imp`, run/gen/impN.simh) to host 0 of the lowest-numbered other
+IMP that is up when it does not: keep host 0 free there unless it is an NCC
+(`arpa gen` warns).  **Interfaces**: IMP 3050 has seven, split by its
+HOST34 word into 5 modem lines + 2 hosts, 4 + 3 or 3 + 4; arpa picks the
+split per IMP from the lines and host addresses in use and stops when none
+fits.
 
 ## Adding a host
 
@@ -192,12 +239,11 @@ private tape.  They join a local network through an **overlay** and a
   environments) goes to `run/`, never into committed files; `arpa list`
   marks overlay entries with `*`.
 
-For systems A and B (they are listed as planned on IMP 5 here), an overlay
-like this, with your own paths:
+For systems A and B (they are listed as planned on IMP 5 here, which runs
+as a transit IMP of the backbone anyway), an overlay like this, with your
+own paths:
 
     {
-      "imps":  [{"number": 5, "state": "active"}],
-      "lines": [{"imps": [49, 5], "state": "active"}, {"imps": [5, 2], "state": "active"}],
       "hosts": [
         {"name": "BBN-TENEXA", "state": "active", "cage": "/home/you/tenex129/cage", "system": "a"},
         {"name": "BBN-TENEXB", "state": "active", "cage": "/home/you/tenex129/cage", "system": "b"}
@@ -344,6 +390,20 @@ host), copy the file again and `arpa hosts`.
   RETURN when talking to TENEX.
 * **linux** — linux-ncp (`f76665b` + `patches/linux-ncp.patch`, the TENEX
   work's changes, + `linux-ncp-ready.patch`).
+* **its** — `pdp10-ka` (the same ka10-simh tree: `set cpu its`, the MIT IMP
+  interface in NCP mode) and **the ITS systems of Oscar Vermeulen's
+  ARPANET reconstruction**, which you supply: a clone of
+  github.com/obsolescence/arpanet, its `mini/host70`, `host134`, `host198`
+  (each a `mini-run`, `dskdmp.rim` and four RP03 packs, 330 MB).  Tell arpa
+  where `mini/` is, in network.local.json:
+
+      "settings": {"its": {"mini": "/path/to/arpanet/mini"}}
+
+  `arpa install mit-ai` copies the packs into `run/nodes/mit-ai/media`
+  (copy-on-write where possible); the cage turns mini-run into its own
+  do-file at each start and halts ITS with `:LOCK` `5KILL` (cages/its/cage.py
+  says what and why).  The host address is assembled into ITS (IMPUS): the
+  description must match it.
 
 `arpa build` clones from the URLs in `network.json`.  On a machine that has
 local copies, an overlay can point each source at one (`"sources":

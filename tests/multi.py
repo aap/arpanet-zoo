@@ -377,6 +377,16 @@ def main(net, args):
             if h.get('cage') == 'tenex' or h.get('type') == 'TENEX':
                 checks.append(('linux-telnet-' + h.id, lambda h=h: t.t_linux_telnet(h)))
                 checks.append(('linux-ftp-' + h.id, lambda h=h: t.t_linux_ftp(h, 'GUEST', 'SECRET', '1')))
+    # ITS hosts elsewhere (another machine, or a foreign segment such as MIT's):
+    # TELNET to them by name from a TENEX of ours and from the Linux host
+    its = [h for h in H.values() if (h.get('cage') == 'its' or h.get('type') == 'ITS') and
+           ((h.foreign and h.get('their_state') == 'active') or (not h.foreign and not h.here))]
+    src = [a for a in tenex if not a.foreign and a.here]
+    for b in its:
+        if src:
+            checks.append(('tenex-telnet-%s-%s' % (src[0].id, b.id), lambda a=src[0], b=b: t.t_tenex_telnet_its(a, b)))
+        if t.linux:
+            checks.append(('linux-telnet-' + b.id, lambda b=b: t.t_linux_telnet(b)))
     for a in tenex:
         for b in tenex:
             if a is not b and not a.foreign and (a.machine != b.machine or b.foreign) and t.linux:

@@ -42,7 +42,10 @@ state.
   run here uses 400, which overlaps nothing of tenex-zoo's defaults.  Two
   networks of this kind on one machine need offsets that differ by at least
   1000 to be safe for every class (400 is enough while no IMP uses modem
-  lines 4-5).
+  lines 4-5).  Two *segments* (below) never clash at offsets that differ by
+  a multiple of 100, whatever the difference: their IMPs are disjoint and a
+  port names its IMP; at 600 and 606 they do (11712 is IMP 12's line 1 at
+  600 and IMP 6's line 1 at 606), and arpa says so.
 * **Overlays.**  The published file plus `network.local.json` (gitignored), or
   `ARPA_NETWORK=file[:file...]`.  Merge rule: scalars replace; `sources`,
   `settings`, `cages` merge per key; IMPs merge by number, hosts by name,
@@ -73,6 +76,53 @@ state.
   `patches/h316-status.patch` makes the simulator write its interfaces'
   state to a file (`H316_STATUS`) four times a simulated second.
 
+## Profiles
+
+Which files make the description used to be chosen by `ARPA_NETWORK`, for
+every command and separately for the web server.  A profile names a list of
+overlays (`profiles.json` in the repository, `profiles.local.json` beside
+it for one's own; merged by name).  `arpa use NAME` writes NAME to
+`RUNTIME/profile`, where both the CLI and `arpa web` look (the web server
+watches that file and the profile lists like the description's files, and
+reloads); `ARPA_NETWORK` still overrides.  The runtime directory itself is
+found before the profile (ARPA_RUN, or the "runtime" of network.json and
+network.local.json), so a profile cannot move it: `arpa use` refuses one
+that tries.
+
+**The guard.**  A switch is refused while a node runs that the new profile
+does not have as an active node of ours, or has differently: its machine
+(the control machine counts as the same whatever it is called), cage,
+system, environment (ports, addresses, files) or, for an IMP, its whole
+generated configuration (so an IMP whose neighbour becomes foreign, or
+moves to another machine, counts as changed).  `--down` halts exactly those
+(their cages' proper stops, through `arpa down` with the old description)
+and then switches; the others go on.  The page offers the same: the refusal
+comes back as 409 with the nodes, and HALT AND SWITCH repeats the request
+with `down`.
+
+## IMP 3050 in a larger net
+
+* **HOST34** (location 1005) splits the IMP's seven interfaces: 0 = 5 modem
+  lines and 2 hosts, >0 = 4 and 3, <0 = 3 and 4.  arpa computes it per IMP
+  from the highest modem line and host interface in use (`177774` for every
+  IMP of the present net: none has more than 3 lines) and stops when no
+  split fits.
+* **Status reports**: with IMP 5 (BBNIMP) up they go to real host 0 of IMP 5;
+  only when IMP 5 is down does the deposit at 3623 matter (host 0 of the
+  lowest-numbered other IMP up, instead of the fake host 3 that is a real
+  host on an IMP with four).  IMP 5 is now a transit IMP of the backbone,
+  without a host 0: the reports are thrown away there.
+* **The routing table** (RUT at 165, 64 words: RUTDED 100000 = down or
+  unreachable, low 5 bits the modem line of the best delay path) is written
+  into the status file by the H316 (`H316_STATUS_MEM=165:64`,
+  patches/h316-status.patch: a generic memory dump, the IMP cage knows the
+  address).  `arpa status` lists the IMPs each IMP reaches (and those it
+  does not), `/api/imp/N` gives `routes`, and `arpa test` waits for every
+  IMP to reach every other instead of sleeping.  Measured on vishnu: 29 s
+  from `arpa up` of the eight IMPs to complete tables (the IMPs start over
+  6 s; the first lines come up after about 10 s); 16 s after IMPs 12 and 31
+  were started again next to a running net.
+
 ## What the states mean
 
 `arpa status` judges each node from evidence and says which:
@@ -83,8 +133,9 @@ state.
 | `offline` | exists, but not on this network | `"state": "offline"` |
 | `down` | no process | no pid file, or `/proc/PID` gone / not ours |
 | `starting` | the process lives, the system has not said it is up | per cage, below |
-| `up` | the system says it runs | TENEX: `TENEX IN OPERATION` (console or operator's log); TOPS-20: `SYSJOB ... STARTED` / `SYSTEM IN OPERATION`; ELF: its herald; Linux: ncpd's socket; IMP: a fresh status file |
-| `halted` | the operating system is down, the simulator still there | TENEX `HALT TENEX`, TOPS-20 `Shutdown complete`, `sim>` at the end of the console, an IMP status file older than 60 s |
+| `up` | the system says it runs | TENEX: `TENEX IN OPERATION` (console or operator's log); TOPS-20: `SYSJOB ... STARTED` / `SYSTEM IN OPERATION`; ITS: `ITS 1652 IN OPERATION`; ELF: its herald; Linux: ncpd's socket; IMP: a fresh status file |
+| `stopping` | going down | ITS: `NOT IN OPERATION` |
+| `halted` | the operating system is down, the simulator still there | TENEX `HALT TENEX`, TOPS-20 `Shutdown complete`, ITS `SHUTDOWN COMPLETE` (or BUGDDT), `sim>` at the end of the console, an IMP status file older than 60 s |
 | `unknown` | the cage could not judge | the exception |
 
 `net` (hosts) is the network as the system itself last reported it: TENEX

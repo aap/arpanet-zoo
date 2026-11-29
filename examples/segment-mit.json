@@ -154,8 +154,8 @@
  ],
  "foreign": {
   "zoo": {
-   "file": "zoo.json",
-   "note": "the arpanet-zoo segment's arpa export; without it the lines stay off"
+   "file": "../peers/zoo.json",
+   "note": "the arpanet-zoo segment's arpa export (peers/ is gitignored); without it the lines stay off"
   }
  },
  "settings": {

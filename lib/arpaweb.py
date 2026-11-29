@@ -185,13 +185,13 @@ class Poller(threading.Thread):
                 net = self.holder.get()
                 ver = self.holder.version
                 st = self.judge(net)
-                st['topology_version'] = ver
                 self.error = None
             except BaseException as e:         # also SystemExit from Z.die
                 st, self.error = None, 'status failed: %r' % e
             with self.cond:
                 if st is not None:
                     self.status, self.when, self.took = st, time.time(), time.time() - t0
+                    self.version = ver
                     self.seq += 1
                 self.cond.notify_all()
                 if not self.poked:
@@ -706,9 +706,9 @@ class ImpView:
     def __init__(self, holder):
         self.holder = holder
         self.lock = threading.Lock()
-        threading.Thread(target=self._sampler, daemon=True, name='imps').start()
         self.prev = {}                 # imp id -> (mtime, {iface: {rx, tx}}), the last sample
         self.rate = {}                 # imp id -> {iface: {rx, tx}} per second, last change
+        threading.Thread(target=self._sampler, daemon=True, name='imps').start()
 
     def _sampler(self):
         # a sample of every running IMP each second, so that rates are known
@@ -734,6 +734,13 @@ class ImpView:
             w = l.split()
             if len(w) == 2 and w[0] == 'time':
                 t = int(w[1])
+            elif w and w[0] == 'mem':
+                # the IMP's routing table (cages/imp: RUT, one word per IMP)
+                try:
+                    if int(w[1], 8) == 0o165:
+                        d['_routes'] = {n: int(x, 8) for n, x in enumerate(w[2:66])}
+                except ValueError:
+                    pass
             elif w:
                 try:
                     d[w[0]] = {w[i]: int(w[i + 1]) for i in range(1, len(w) - 1, 2)}
@@ -762,7 +769,7 @@ class ImpView:
              'ready': fresh,
              'status_file': os.path.join(imp.dir, 'status'),
              'status_age': round(age, 1) if age is not None else None,
-             'time': t, 'hosts': [], 'modems': []}
+             'time': t, 'hosts': [], 'modems': [], 'routes': None}
         with self.lock:
             if fresh and d is not None:
                 old = self.prev.get(imp.id)
@@ -775,6 +782,11 @@ class ImpView:
                     self.prev[imp.id] = (mtime, d)
             rate = self.rate.get(imp.id, {}) if fresh else {}
         d = d if fresh else {}
+        rt = d.get('_routes')
+        if rt is not None:
+            # IMP n -> the modem line (1-5) of the best delay path; 0 for this
+            # IMP itself; IMPs that are down or unreachable are left out
+            r['routes'] = {str(n): (w & 0o37) for n, w in rt.items() if not w & 0o100000}
         hosts = {h.index: h for h in net.hosts_on(imp)}
         for k in range(4):
             i = d.get('hi%d' % (k + 1))
@@ -903,7 +915,7 @@ class App:
     def state(self):
         st = self.poller.status
         self.net          # (reloads the description when its files changed)
-        if st is not None and st.get('topology_version') != self.holder.version:
+        if st is not None and getattr(self.poller, 'version', None) != self.holder.version:
             # judged with the description before a switch: not shown
             self.poller.poke()
             st = None

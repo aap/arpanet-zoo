@@ -22,6 +22,11 @@ the end.  Checks, each a PASS/FAIL line:
               its window gone
   log         /api/log follows: the console lines of the terminal check arrive
   command     the command bar's verbs (status, select, help, a bad one)
+  profiles    /api/profiles lists the profiles and the current one; switching needs the
+              token, an unknown profile is refused (400), a profile under which running
+              nodes would change is refused with the nodes (409, nothing halted); the
+              current profile chosen again through the API (a job: arpa use) and the
+              topology version seen to move
   browser     the page loaded in headless Chromium (tests/webshot.py): no JavaScript
               errors, none reported to /api/clienterror, the graph drawn
 
@@ -204,6 +209,58 @@ def main(net, args):
     return 1 if bad else 0
 
 
+def t_profiles(R, net, C):
+    why = []
+    code, P = C.get('/api/profiles')
+    if code != 200 or not isinstance(P.get('profiles'), list) or 'current' not in P:
+        return R.result('profiles', False, 'GET /api/profiles: %s' % code)
+    if P.get('arpa_network'):
+        return R.result('profiles', None, 'the server runs with ARPA_NETWORK (profiles overridden)')
+    names = [p['name'] for p in P['profiles']]
+    cur = P['current']
+    c1, _ = C.post('/api/profile', {'name': cur}, token=False)
+    if c1 != 403:
+        why.append('without token: %s' % c1)
+    c2, _ = C.post('/api/profile', {'name': 'no-such-profile'})
+    if c2 != 400:
+        why.append('unknown profile: %s' % c2)
+    # a profile that changes what runs (another description of a running IMP)
+    st = C.get('/api/status')[1]
+    running = {x['id'] for x in st.get('imps', []) + st.get('hosts', []) if x.get('pid')}
+    other = [n for n in names if n != cur and n in ('mit-foreign', 'two-machines', 'west-on-soma')]
+    if running and other:
+        c3, b3 = C.post('/api/profile', {'name': other[0]})
+        if c3 != 409 or not b3.get('conflicts'):
+            why.append('switch to %s with nodes running: %s %s' % (other[0], c3, str(b3)[:80]))
+        st2 = C.get('/api/status')[1]
+        if {x['id'] for x in st2.get('imps', []) + st2.get('hosts', []) if x.get('pid')} != running:
+            why.append('the refused switch changed what runs')
+    # the current one chosen again: a job, then a new topology version
+    v0 = C.get('/api/topology')[1].get('version')
+    c4, b4 = C.post('/api/profile', {'name': cur})
+    if c4 != 202:
+        why.append('switch to %s: %s %s' % (cur, c4, b4))
+    else:
+        end = time.time() + 60
+        while time.time() < end:
+            j = C.get(b4['url'])[1]
+            if j.get('state') != 'running':
+                break
+            time.sleep(1)
+        if j.get('state') != 'done':
+            why.append('job %s %s' % (b4['job'], j.get('state')))
+        time.sleep(1)
+        C.get('/api/state')
+        v1 = C.get('/api/topology')[1].get('version')
+        P2 = C.get('/api/profiles')[1]
+        if v1 == v0:
+            why.append('topology version did not move (%s)' % v0)
+        if P2.get('current') != cur or 'chosen' not in P2.get('how', ''):
+            why.append('current %s (%s)' % (P2.get('current'), P2.get('how')))
+    R.result('profiles', not why, '; '.join(why) or '%d profiles, current %s; refused/allowed as they should' % (
+        len(names), cur))
+
+
 def run(R, net, url, nodearg, updown, browser):
     C = Client(url)
 
@@ -297,6 +354,9 @@ def run(R, net, url, nodearg, updown, browser):
     ok = (outs[0][0] == 200 and outs[0][1].get('ok') and outs[1][1].get('select') == net.hosts[0].id
           and outs[2][1].get('ok') and outs[3][0] == 400)
     R.result('command', ok, '; '.join(str(o[1].get('message', o[1].get('error', '')))[:60] for o in outs))
+
+    # -- profiles
+    t_profiles(R, net, C)
 
     # -- the page in a browser
     if browser:

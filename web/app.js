@@ -104,7 +104,8 @@ const multi = () => !!(S.topo && (S.topo.machines.length > 1 || S.topo.segments.
 function whereOf(n) {
   if (!n) return '';
   if (n.segment) return '[' + n.segment + ']';
-  return multi() && n.config === 'active' ? n.machine || '' : '';
+  // (only with several machines: with one, everything of ours is here)
+  return S.topo && S.topo.machines.length > 1 && n.config === 'active' ? n.machine || '' : '';
 }
 // what a node is, as colour class and word
 function view(id) {

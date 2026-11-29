@@ -258,7 +258,7 @@ class Test:
         why = None
         for attempt in range(3):
             s = self.ncp('ncp-telnet', target, self.log(name))
-            if target.get('cage') == 'its':
+            if target.get('cage') == 'its' or target.get('type') == 'ITS':
                 why = self.its_login(s)
             elif target.get('cage') == 'tops-20':
                 if not s.expect(r'TOPS-20AN', 120):
