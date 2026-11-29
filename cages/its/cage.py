@@ -18,6 +18,12 @@ with the four RP03 packs (`106/`, `134/` ...).  arpa never writes there:
   (a percentage throttle calibrates itself against an idle DSKDMP and then
   runs ITS at about 0.4 MIPS, so slowly that console input is lost; with
   `set cpu idle` ITS needs a few per cent of a CPU when idle).
+* `install` then boots the fresh packs once by themselves (no IMP, no
+  terminal lines, the console on a pseudo-terminal) and patches the user
+  TELNET, SYS;TS TELNET, with DDT, so that `:NCPTN host` works over NCP:
+  patch_telnet() says what and why (patches/its-telnet-ncp.patch is the
+  source form).  It checks the words it changes first and leaves another
+  TELNET alone; `"settings": {"its": {"patch_telnet": false}}` skips it.
 * `stop` shuts ITS down the way its operators did: control-Z on the console
   (a DDT), `:LOCK`, `5KILL`, `Y`, an empty message (control-C), `Q`; ITS
   logs out its users, says SHUTDOWN COMPLETE and falls into DDT; then the
@@ -143,15 +149,112 @@ class Cage(CageBase):
         shutil.copy(run, os.path.join(tmp, 'mini-run'))
         info = {'source': src, 'packs': pk, 'time': time.strftime('%Y-%m-%d %H:%M:%S')}
         json.dump(info, open(os.path.join(tmp, 'installed.json'), 'w'), indent=1)
+        if self.net.setting('its', 'patch_telnet') is not False:
+            ok, why = self.patch_telnet(node, tmp)
+            print('%s: user TELNET: %s' % (node, why))
+            if not ok:
+                return False
+            info['telnet'] = why
+            json.dump(info, open(os.path.join(tmp, 'installed.json'), 'w'), indent=1)
         shutil.rmtree(m, ignore_errors=True)
         os.rename(tmp, m)
         print('%s: packs from %s copied to %s (%.0f s)' % (node, pk, m, time.time() - t0))
         return True
 
+    # -- the user TELNET's NCP input (doc/cages.md, ITS)
+    # SYSNET;TELNET 753 (and 751, 752) reads the net with a SIOT for a whole
+    # buffer, 800 bytes, and the "don't hang" control bit, since the line
+    # that limited the count to the bytes available is commented out
+    # ("Always try for max, don't hang").  ITS's TCP code honours that bit;
+    # its NCP (NETI, and the system's SIOT loop) does not, so over NCP the
+    # SIOT waits until 800 bytes have come and :NCPTN shows nothing.  The
+    # patch puts the old limit back, in the patch area:
+    #     NTIC2:  JRST PAT          (was MOVEI J,4*NTIBFL)
+    #     PAT:    CAILE J,1440      ; J = bytes available (WHYINT)
+    #             MOVEI J,1440
+    #             JRST NTIC2+1
+    # applied to SYS;TS TELNET (NCPTN, TN ... are links to it) with DDT,
+    # on a private boot of the fresh packs, which then shuts ITS down.
+    # Source form: patches/its-telnet-ncp.patch.
+    TELNET_PATCH = [('PAT', 'CAILE J,1440'), ('PAT+1', 'MOVEI J,1440'), ('PAT+2', 'JRST NTIC2+1'),
+                    ('NTIC2', 'JRST PAT')]
+
+    def patch_telnet(self, node, media):
+        """Patch SYS;TS TELNET on the packs in MEDIA; (ok, what happened)."""
+        do = os.path.join(media, 'patch-telnet.do')
+        open(do, 'w').write(self.do_file(node, media=media, net=False))
+        log = os.path.join(media, 'patch-telnet.log')
+        con = PtyConsole([self.sim(), do], media, log)
+        t0 = time.time()
+        try:
+            ok, why = self._patch_telnet(node, con)
+            if con.alive():
+                sok, swhy = self.stop(node, con)
+                if not sok:
+                    ok, why = False, '%s; shutdown: %s' % (why, swhy)
+            con.close(20)
+        except Exception as e:
+            ok, why = False, 'patch dialogue failed: %r' % e
+        finally:
+            con.kill()
+        os.unlink(do)
+        return ok, '%s (%.0f s; dialogue in %s)' % (why, time.time() - t0,
+                                                     os.path.join(self.media(node), 'patch-telnet.log'))
+
+    def _patch_telnet(self, node, con):
+        if not con.wait(r'IN OPERATION', 300):
+            return False, 'ITS did not come up'
+        con.quiet(3, 30)
+        def ask(keys, rx, secs=20):
+            m = con.mark()
+            con.send(keys, 0.15)
+            r = con.wait(rx, secs, since=m) if rx else True
+            con.quiet(1, 5)
+            return r
+        def look(loc):
+            m = ask(loc + '/', r'/\S*?[ \t]+(\S.*?)[ \t]{2,}')   # (DDT may add 'TELNET$:)
+            con.send('\r', 0.15)
+            con.quiet(1, 5)
+            return m.group(1).strip() if m else None
+        if not ask(b'\032', r'\*|Fair share|DDT'):
+            return False, 'no DDT on the console'
+        ask(':LOGIN ARPA\r', None)       # (DDT says nothing more after a :LOGIN)
+        try:
+            return self._patch_telnet_ddt(con, ask, look)
+        finally:
+            ask(':KILL\r', None)
+            ask(':LOGOUT\r', r'Free|LOGOUT|Culpa|\d+:\d+:\d+', 20)
+            con.quiet(3, 15)
+
+    def _patch_telnet_ddt(self, con, ask, look):
+        ask(':JOB TPATCH\r', r'\*')
+        if not ask(':LOAD SYS;TS TELNET\r', r'\*'):
+            return False, ':LOAD SYS;TS TELNET failed'
+        want = dict(self.TELNET_PATCH)
+        now = {loc: look(loc) for loc in want}
+        if all(now[loc] == want[loc] for loc in want):
+            why = 'SYS;TS TELNET was patched already'
+        elif now['NTIC2'] == 'MOVEI J,1440' and all(now[loc] == '0' for loc in ('PAT', 'PAT+1', 'PAT+2')):
+            for loc, ins in self.TELNET_PATCH:
+                ask(loc + '/', r'/\S*?[ \t]+\S.*?[ \t]{2,}')
+                ask(ins + '\r', r'\r?\n')
+            now = {loc: look(loc) for loc in want}
+            if not all(now[loc] == want[loc] for loc in want):
+                return False, 'the patch did not take: %s' % now
+            if not ask(':PDUMP SYS;TS TELNET\r', r'\*', 60):
+                return False, ':PDUMP SYS;TS TELNET failed'
+            why = 'SYS;TS TELNET patched (NCP input no longer waits for 800 bytes)'
+        else:
+            why = 'not the TELNET.753 this patch is for (NTIC2/ %s, PAT/ %s): left alone' % (
+                now['NTIC2'], now['PAT'])
+        return True, why
+
     # -- the do-file, from Oscar's mini-run
-    def do_file(self, node):
+    def do_file(self, node, media=None, net=True):
+        """The do-file; MEDIA another directory with the packs, NET=False
+        without the IMP and the terminal lines (patch_telnet's private boot)."""
         e = self.env(node)
-        m = self.media(node)
+        m = media or self.media(node)
         src = open(os.path.join(m, 'mini-run'), encoding='latin-1').read().splitlines()
         out = ['; %s: generated by arpa (cages/its) from %s/mini-run, do not edit' % (
             node.name, json.load(open(os.path.join(m, 'installed.json'))).get('source', '?'))]
@@ -178,10 +281,10 @@ class Cage(CageBase):
                 dev = w[2] if len(w) > 2 and w[1].startswith('-') else w[1]
                 rest = s.split()
                 if dev == 'imp':
-                    out.append('at -u imp %s' % e['ARPA_IMPLINK'])
+                    out.append('at -u imp %s' % e['ARPA_IMPLINK'] if net else '; (arpa) no IMP: ' + l)
                     continue
                 if dev in ('tk', 'dpk', 'mty'):
-                    if dev == 'tk' and 'line=' not in low:
+                    if dev == 'tk' and 'line=' not in low and net:
                         # (mini-run has speed=300: authentic, and too slow to
                         # work on; settings.its.tty_speed)
                         out.append('at -u tk %d speed=%s' % (e['ARPA_TTYPORT'],
@@ -275,3 +378,116 @@ class Cage(CageBase):
         con.wait(r'BUGPC/', 20)
         con.quiet(2, 10)
         return quit_simh('SHUTDOWN COMPLETE')
+
+
+class PtyConsole:
+    """A simulator run on a pseudo-terminal, with the methods of arpazoo's
+    Console that the dialogues here use (for patch_telnet, which boots ITS
+    before the node has a window)."""
+
+    def __init__(self, argv, cwd, log):
+        import pty
+        import threading
+        self.buf = b''
+        self.lock = threading.Lock()
+        self.logf = open(log, 'wb')
+        self.master, slave = pty.openpty()
+        self.p = subprocess.Popen(argv, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
+                                  start_new_session=True, close_fds=True)
+        os.close(slave)
+        self.pos = 0
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        while True:
+            try:
+                b = os.read(self.master, 4096)
+            except OSError:
+                return
+            if not b:
+                return
+            with self.lock:
+                self.buf += b
+            self.logf.write(b)
+            self.logf.flush()
+
+    def _text(self, start):
+        with self.lock:
+            b = self.buf[start:] if start >= 0 else self.buf[start:]
+        return b.decode('latin-1').replace('\0', '').replace('\177', '').replace('\007', '')
+
+    def alive(self):
+        return self.p.poll() is None
+
+    def mark(self):
+        with self.lock:
+            self.pos = len(self.buf)
+        return self.pos
+
+    def text(self, since=None):
+        return self._text(self.pos if since is None else since)
+
+    def tail(self, n=300):
+        return self._text(-n).replace('\r', '')
+
+    def wait(self, pattern, timeout=30, since=None, flags=0):
+        start = self.pos if since is None else since
+        end = time.time() + timeout
+        rx = re.compile(pattern, flags)
+        while True:
+            m = rx.search(self._text(start))
+            if m:
+                return m
+            if time.time() > end or not self.alive():
+                return None
+            time.sleep(0.3)
+
+    def quiet(self, secs=2, timeout=20):
+        end = time.time() + timeout
+        with self.lock:
+            last = len(self.buf)
+        t = time.time()
+        while time.time() < end:
+            time.sleep(0.3)
+            with self.lock:
+                n = len(self.buf)
+            if n != last:
+                last, t = n, time.time()
+            elif time.time() - t >= secs:
+                return True
+        return False
+
+    def send(self, text, delay=0.12):
+        if isinstance(text, str):
+            text = text.encode('latin-1')
+        if delay <= 0:
+            os.write(self.master, text)
+            return
+        for b in text:
+            os.write(self.master, bytes([b]))
+            time.sleep(delay)
+
+    def simh_prompt(self, wru=b'\034', tries=2):
+        for _ in range(tries):
+            m = self.mark()
+            self.send(wru, 0)
+            if self.wait(r'sim> ', 5, since=m):
+                self.quiet(1, 5)
+                return True
+        return False
+
+    def close(self, timeout=20):
+        try:
+            self.p.wait(timeout)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def kill(self):
+        if self.alive():
+            self.p.kill()
+            self.p.wait()
+        try:
+            os.close(self.master)
+        except OSError:
+            pass
+        self.logf.close()

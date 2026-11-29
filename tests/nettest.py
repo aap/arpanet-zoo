@@ -369,6 +369,70 @@ class Test:
             s.close()
         self.result(name, not why, why)
 
+    def t_its_telnet(self, src, dst, socket=None):
+        """On an ITS's console: :NCPTN to DST by number (SOCKET 1 = old
+        Telnet; default 27, new), log in, a command, log out, quit TELNET.
+        Needs the patched SYS;TS TELNET (cages/its: arpa install)."""
+        name = 'its-telnet-%s-%s%s' % (src.id, dst.id, '-old' if socket == 1 else '')
+        s = ConsoleSession(self.net, src, self.log(name))
+        why = None
+        try:
+            for attempt in range(2):
+                s.send(b'\x1a')                   # a DDT on the console
+                if s.expect(r'\*|Fair share|DDT', 20):
+                    break
+                # a TELNET that an earlier check left there: quit it, log out
+                s.send(b'\x1e')
+                if s.expect(r'TELNET>', 10):
+                    s.send('QY')
+                    s.expect(r':KILL', 20)
+                s.settle(2)
+                s.send(':LOGOUT\r')
+                s.expect(r'Free|LOGOUT', 30)
+                s.settle(3)
+            else:
+                return self.result(name, False, 'no DDT on the console of %s' % src.name)
+            s.settle(3)
+            s.send(':LOGIN ARPA\r')
+            s.settle(3)
+            arg = ('%o,' % socket if socket else '') + dst.octal
+            s.send(':NCPTN %s\r' % arg)
+            if not s.expect(r' Open', 120):
+                why = 'no connection'
+            elif dst.get('cage') == 'its':
+                why = self.its_login(s)
+            elif dst.get('cage') == 'tops-20':
+                if not s.expect(r'TOPS-20AN', 120):
+                    why = 'no herald'
+                else:
+                    s.settle(2)
+                    s.send('LOGIN GUEST SECRET\r')
+                    why = None if s.expect(r'Job \d+ on TTY', 60) else 'no login'
+                    s.settle(2)
+                    s.send('LOGOUT\r')
+                    why = why or (None if s.expect(r'Killed Job', 60) else 'no logout')
+            else:
+                why = self.tenex_login(s, r'TENEX 1\.\d+')
+            if why == 'no herald' or (why or '').startswith('no herald'):
+                why += ' (output not shown: is SYS;TS TELNET of %s patched? arpa install %s)' % (src.name, src.id)
+            # leave TELNET: the foreign host may have closed (TELNET then
+            # goes back to DDT by itself), else its command character ^^, Q, Y
+            s.settle(5)
+            if not s.expect(r':KILL', 10):
+                s.send(b'\x1e')
+                if s.expect(r'TELNET>', 10):
+                    s.send('Q')
+                    s.send('Y')
+                    s.expect(r':KILL', 20)
+                else:
+                    s.send(b'\x07')                # (DDT: forget the ^^)
+            s.settle(2)
+            s.send(':LOGOUT\r')
+            s.expect(r'Free|LOGOUT', 30)
+        finally:
+            s.close()
+        self.result(name, not why, why)
+
     def tty(self, node, name):
         return Tcp(self.net.cage(node).tty(node), self.log(name))
 
@@ -639,6 +703,11 @@ def main(net, args):
         checks.append(('linux-telnet-' + its[0].id, lambda: t.t_linux_telnet(its[0])))
         if h('bbn-tenex'):
             checks.append(('telnet-bbn-tenex-' + its[-1].id, lambda: t.t_tenex_telnet_its(h('bbn-tenex'), its[-1])))
+            checks.append(('its-telnet-%s-bbn-tenex' % its[0].id, lambda: t.t_its_telnet(its[0], h('bbn-tenex'))))
+        if len(its) > 1:
+            checks.append(('its-telnet-%s-%s' % (its[0].id, its[-1].id), lambda: t.t_its_telnet(its[0], its[-1])))
+        if h('utah-20'):
+            checks.append(('its-telnet-%s-utah-20-old' % its[-1].id, lambda: t.t_its_telnet(its[-1], h('utah-20'), 1)))
     if h('elf') and h('bbn-tenex'):
         checks.append(('telnet-elf-bbn-tenex', lambda: t.t_elf_telnet(h('elf'), h('bbn-tenex'))))
     if h('utah-20'):

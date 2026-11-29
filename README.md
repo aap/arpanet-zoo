@@ -105,6 +105,35 @@ Systems that boot need a minute or two before they are on the net (`arpa
 status`: `net on`).  The first TELNET or FTP after a start may fail with
 `host is disconnected` or time out; try again.
 
+### From an ITS
+
+ITS's host table knows none of our names (it is on the packs, SYSBIN;), so
+on an ITS give the foreign host by its number, in octal (`arpa list`: 361 =
+BBN-TENEX, 304 = UTAH-20, 102 = SRI-AI, 261 = LINUX, 106/206/306 = MIT-DMS,
+-AI, -ML).  Log in first (`^Z`, `:LOGIN name`), on the console or a
+terminal line (`arpa tty mit-ai`).
+
+    :NCPTN 361          TELNET over NCP, new Telnet (socket 27 octal = 23)
+    :NCPTN 1,361        the same with old Telnet (socket 1): SOCKET,HOST
+    ^^ Q Y              (control-^, the TELNET command character) quit;
+                        ^^ C closes, ^^ O opens another, ^^ H is the help
+    :UT                 the old user TELNET (old protocol, socket 1): at its
+                        "^^C" prompt give the host (ML, AI, DMS or a number
+                        such as 361); ^^ QUIT leaves
+    :FTP                FTP: type NCP first (it starts in TCP mode), then
+                        CONNECT 361, LOGIN GUEST (password, account), LISTF,
+                        GET file (ITS file name: .TEMP.;MESSAG TXT), BYE, QUIT
+
+Plain `:TELNET` uses TCP ("waiting for response to SYN") until its `N`
+command switches it to NCP; `:NCPTN` is TELNET started in NCP mode.  The
+user TELNET (TELNET 753) as built for these packs shows nothing over NCP
+(it waits for 800 bytes before it prints any: `patches/its-telnet-ncp.patch`);
+`arpa install` patches SYS;TS TELNET on our copy of the packs (cages/its),
+so install the ITS hosts again if yours were installed before that.  `:UT`
+works unpatched.  Names would need our hosts in ITS's host table
+(SYSBIN;HOSTS3 >, built by H3MAKE from SYSHST;HOSTS >), which this cage
+does not write yet.
+
 | Command | |
 |---|---|
 | `arpa list [--json]` | the nodes, addresses, ports (static) |
@@ -426,7 +455,10 @@ host), copy the file again and `arpa hosts`.
   (copy-on-write where possible); the cage turns mini-run into its own
   do-file at each start and halts ITS with `:LOCK` `5KILL` (cages/its/cage.py
   says what and why).  The host address is assembled into ITS (IMPUS): the
-  description must match it.
+  description must match it.  Install also boots the fresh packs once, by
+  themselves, to patch the user TELNET (SYS;TS TELNET, with DDT: two
+  minutes; `"settings": {"its": {"patch_telnet": false}}` skips it), see
+  "From an ITS".
 
 `arpa build` clones from the URLs in `network.json`.  On a machine that has
 local copies, an overlay can point each source at one (`"sources":
@@ -444,4 +476,5 @@ local copies, an overlay can point each source at one (`"sources":
 | `pdp11-ii.patch` | the PDP-11 | ELF's IMP interface (findings 27) |
 | `0001`-`0004` | ka10-simh | the TOPS-20 work's KL10 fixes and the AN20 (findings 28) |
 | `linux-ncp.patch` | linux-ncp | the Linux-host work's changes (branch `tenex`, 2cf13ca) |
+| `its-telnet-ncp.patch` | ITS (PDP-10/its, upstream candidate) | SYSNET;TELNET: over NCP read only the bytes that are there; before, TELNET's SIOT for 800 bytes with the "don't hang" bit, which only ITS's TCP honours, hung until 800 bytes had come, so `:NCPTN` showed nothing.  Not assembled here; cages/its applies the same change as a binary patch to SYS;TS TELNET. |
 | `linux-ncp-ready.patch` | linux-ncp | ncpd takes the IMP's ready line also from a datagram that carries nothing else.  Needed with the fixed eom patch: before, the IMP's error replies to ncpd's NOPs were what told ncpd that the IMP was up. |

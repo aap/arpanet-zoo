@@ -1,0 +1,36 @@
+ITS user TELNET (SYSNET;TELNET 753, PDP-10/its src/sysnet/telnet.753):
+over NCP (:NCPTN, or TELNET's N command) nothing the foreign host sends is
+shown until 800 bytes have come.
+
+ntic2 reads the net with a SIOT for a whole buffer (4*ntibfl = 800 bytes)
+and the "don't hang" control bit 10, since the line that limited the count
+to the bytes available (j, from WHYINT) was commented out ("Always try for
+max, don't hang").  ITS's TCP input honours bit 10 (SYSTEM;TCP 276, "See if
+call had don't-hang bit set"); the NCP's unit input NETI (SYSTEM;NCP 9),
+called byte by byte by the system's SIOT loop (NSIOIL), does not: it hangs
+until a byte comes.  So the SIOT returns only after 800 bytes.  The network
+side is all right: the foreign host's text reaches ITS and is taken from the
+NCP's buffer (ITS returns allocations), into TELNET's buffer, but TELNET
+never gets to print it.
+
+The fix takes the limit back for NCP only.  (arpanet-zoo applies the same
+change as a binary patch to SYS;TS TELNET at `arpa install`: cages/its.)
+
+--- a/src/sysnet/telnet.753
++++ b/src/sysnet/telnet.753
+@@ -829,9 +829,12 @@
+ ntic4x:	movei c,(d)			; get the losing state
+ 	jrst badskt			; socket entered illegal state!
+ ntic2:
+-;	caile j,4*ntibfl		; more came than can take now?
+-; Always try for max, don't hang.
+-	 movei j,4*ntibfl		; yes, then size down to what can take
++;  Over TCP, always try for max: the "don't-hang" bit below makes the
++; SIOT return with what there is.  The NCP ignores that bit (NETI hangs
++; until a byte comes), so there take no more than WHYINT said is there.
++	skipn tcpp			; NCP?
++	 caile j,4*ntibfl		; yes, more came than can take now?
++	  movei j,4*ntibfl		; TCP, or yes: size down to what can take
+ 	movem j,ntictr			; save input counter
+ 	store ntibuf(441000),ntiptr,,d	; load pointer to net buffer
+ 	syscal SIOT,[	%clbit,,10	; Set "don't-hang" bit!!
