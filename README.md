@@ -403,6 +403,98 @@ host), copy the file again and `arpa hosts`.
 
 `arpa test --multi` repeats the checks of both modes (tests/multi.py).
 
+## Joining lines when you cannot open ports (NAT)
+
+A joining modem line is a pair of UDP sockets, and simh accepts datagrams
+only from exactly the address and port it was given.  Between two homes
+behind NAT routers that does not work by itself.  There are three ways
+(doc/design.md, "Joining lines through NAT", has how and why):
+
+1. **Direct** (as above): both machines have addresses the other reaches
+   (one LAN, a VPN, forwarded ports).  Nothing to do.
+2. **One side can be reached** (a public address, or one forwarded UDP
+   port): that side listens, the other connects.  No server.
+3. **Neither can be reached**: a **rendezvous server** on any machine with
+   a fixed public address (a small VPS) introduces the two ends; they then
+   send to each other directly (UDP hole punching).  The traffic does not
+   go through the server, unless both of you allow its **relay** and
+   punching fails (symmetric NAT, phone hotspots with carrier-grade NAT).
+
+In 2 and 3 each IMP talks to a small **line bridge** on loopback (`arpa
+_bridge`, started and stopped with the IMP, one per joining line), which
+owns the socket to the outside, finds the other end and forwards the IMP's
+datagrams unchanged.  Every datagram between the bridges carries an HMAC
+made with the line's **secret**: nobody without it can talk to your IMP,
+not even the rendezvous server.  It is authentication, not encryption.
+
+**The rendezvous server** is one file, `tools/rendezvous.py`, Python 3,
+nothing else; copy it alone to the VPS:
+
+    scp tools/rendezvous.py vps:
+    ssh vps
+    python3 rendezvous.py --port 4004 --port 4005            # or: tmux new -d -s rv 'python3 rendezvous.py ...'
+    python3 rendezvous.py --port 4004 --port 4005 --relay    # also relays for lines that allow it
+
+Open UDP 4004 (and 4005, which only `arpa link test` uses to tell what
+kind of NAT you are behind) in the VPS's firewall.  It keeps nothing on
+disk and may be restarted at any time (the bridges register again within
+seconds; lines that are through do not need it).  On a machine with
+several addresses give `--bind ADDRESS`.  `--key KEY` makes it serve only
+bridges that know KEY (`arpa link new ... --server-key KEY`).  Kept running
+as a user service (`~/.config/systemd/user/rendezvous.service`):
+
+    [Service]
+    ExecStart=/usr/bin/python3 %h/rendezvous.py --port 4004 --port 4005
+    Restart=always
+    [Install]
+    WantedBy=default.target
+
+    systemctl --user enable --now rendezvous   # loginctl enable-linger: also when you are not logged in
+
+**Setting up a line through the server** (here 12-6, between your IMP 12
+and Oscar's IMP 6; the line is in both descriptions as before).  You:
+
+    arpa link test --server vps.example.org:4004     # is it there, what NAT are you behind
+    arpa link new 12-6 --rendezvous vps.example.org:4004 [--relay]
+
+This makes the line's id and secret, keeps them in `links.local.json`
+(gitignored, mode 600; `ARPA_LINKS` names another file) and prints one
+line, `arpa link add azlink1:...`, to send to the other side over a
+channel you trust (it holds the secret).  The other side:
+
+    arpa link add azlink1:...                        # the line gets its "via" from links.local.json
+    arpa link test 6-12                              # optional: both run it at the same time (or one side's IMP is up)
+
+and both: `arpa export` / import as before (the export names the server and
+the line's id, never the secret), `arpa up all`, `arpa status`:
+
+    line 12-6    up        IMP 12 mi2: receiving (78 words in 5 s); our end receives from segment mit
+         bridge IMP 12 line-6-12-3f1a (rendezvous vps.example.org:4004): direct: to 203.0.113.7:41106 (public candidate) [to peer 812, ...]
+
+The bridge says `waiting for peer`, `punching`, `direct`, `relayed`
+(**all traffic goes through the server**, named) or `dead`; the page
+shows the line's state (UP, UP, RELAYED, PUNCHING, WAITING FOR PEER,
+BRIDGE DEAD) and the bridge's addresses and counters among the IMP's
+facts.  A bridge that died is started again by `arpa up IMPNAME` (the IMP
+keeps running).  Instead of links.local.json the description may say it
+itself: `{"imps": [12, 6], "via": {"rendezvous": "HOST:PORT", "id": "ID",
+"relay": true}}` (the secret stays in links.local.json under that id).
+
+**One side reachable** (say yours, UDP 4100 forwarded to this machine):
+
+    arpa link new 12-6 --listen 4100                  # you
+    arpa link add azlink1:... --connect=YOUR.PUBLIC.ADDRESS:4100   # the other side
+
+The listening bridge learns where the other end is from its authenticated
+datagrams, so the other side may move (a new address, a restart).
+
+**What does not work**: both sides behind symmetric NAT (each destination
+gets another port) without `--relay`; one symmetric and one
+port-restricted NAT (the usual home router) likewise.  `arpa link test`
+says "SYMMETRIC NAT: ... use a relay" when that is you.  Two machines
+behind the same router find each other by their local addresses (the
+registrations carry them), whether the router hairpins or not.  Only IPv4.
+
 ## What each cage needs
 
 * **imp** — Open SIMH's H316 (`open-simh`, ref 87eb7d5) with

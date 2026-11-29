@@ -46,6 +46,17 @@ FAST_FOR = 12
 RELAY_AFTER = 12   # s of punching without success before the relay is used (when allowed)
 SERVER_DEAD = 30   # s without an answer from the server: it is unreachable
 REG_WAIT, REG_UP = 4, 10   # s between registrations while waiting / once through
+# Punching goes in rounds (both ends start one when the server tells them of
+# each other, so they keep step): first LOW_FOR seconds of datagrams with a
+# small TTL, which open our own NAT's mapping but die before the other end's
+# NAT (otherwise the first datagram to arrive there, before that end has sent
+# anything, leaves an "unreplied" entry in a Linux-style NAT that makes it
+# give the other end's own datagrams another port, and both sides then wait
+# for each other for ever); then ordinary datagrams until ROUND; if the line
+# is not through by then, QUIET seconds of silence (such stale NAT entries
+# time out after 30 s) and a new round.
+LOW_FOR, ROUND, QUIET = 2.0, 15.0, 35.0
+PUNCH_TTL = 3      # passes a home router (and a second NAT in the house), not the internet
 
 TOKEN_PREFIX = 'azlink1:'
 
@@ -191,11 +202,15 @@ class Bridge:
         self.t_hears_relay = 0
         self.relaying = self.relay_cfg == 'force'
         self.next_peer = 0
+        self.round_t = 0            # when the present punching round began
+        self.rounds = 0
+        self.psess_reg = None       # the other end's session as its registration says
+        self.punch_ttl = int(cfg.get('punch_ttl') or PUNCH_TTL)
         self.state, self.detail, self.since = None, '', time.time()
         self.events = []
         self.c = dict.fromkeys(('imp_rx', 'imp_tx', 'imp_drop', 'peer_rx', 'peer_tx', 'relay_rx', 'relay_tx',
                                 'srv_rx', 'srv_tx', 'bad_mac', 'stranger', 'replay', 'stale', 'peer_restarts',
-                                'moves'), 0)
+                                'moves', 'relay_refused'), 0)
         self.next_status = 0
         local = cfg.get('local', True)
         toward = self.server[0] if self.server else (self.fixed[0] if self.fixed else '192.0.2.1')
@@ -220,12 +235,33 @@ class Bridge:
                 self.server = None
             self.event('cannot resolve %s: %s' % (h, e))
 
-    def sendto(self, b, addr, counter):
+    def sendto(self, b, addr, counter, ttl=None):
         try:
+            if ttl:
+                self.out.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, ttl)
             self.out.sendto(b, addr)
             self.c[counter] += 1
         except OSError:
             pass
+        finally:
+            if ttl:
+                self.out.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, 64)
+
+    def new_round(self, now, why):
+        self.round_t = now
+        self.rounds += 1
+        self.next_peer = now
+
+    def phase(self, now):
+        """'low', 'normal' or 'quiet': where the present punching round is."""
+        t = now - self.round_t
+        if t < LOW_FOR and self.mode == 'rendezvous':
+            return 'low'
+        if t < ROUND:
+            return 'normal'
+        if t < ROUND + QUIET:
+            return 'quiet'
+        return 'next'
 
     # -- datagrams of ours
     def next_seq(self):
@@ -274,7 +310,7 @@ class Bridge:
                 d += '; server %s not answering (not needed now)' % self.server_name
         elif self.relaying and self.relay_both(now):
             st = 'relayed'
-            d = 'RELAYED by the rendezvous server %s: the traffic goes through it' % self.server_name
+            d = 'through the rendezvous server %s: ALL TRAFFIC GOES THROUGH IT' % self.server_name
         elif self.mode == 'rendezvous' and not srv_ok and now - self.t0 > SERVER_DEAD and \
                 now - max(self.t_direct, self.t_relay) > DEAD:
             st = 'dead'
@@ -285,8 +321,11 @@ class Bridge:
             d = 'hear the peer at %s; it does not hear us yet' % fmt(self.paddr)
         elif self.cands or (self.relaying and self.peer_registered):
             st = 'punching'
-            d = 'trying %s for %d s%s' % (', '.join('%s (%s)' % (fmt(a), k) for a, k in self.cands) or 'the relay',
-                                         now - self.cands_t, '; relay asked for' if self.relaying else '')
+            ph = self.phase(now)
+            d = 'trying %s for %d s (round %d%s)%s' % (
+                ', '.join('%s (%s)' % (fmt(a), k) for a, k in self.cands) or 'the relay', now - self.cands_t,
+                self.rounds, {'low': ', TTL %d' % self.punch_ttl, 'quiet': ', quiet until the next'}.get(ph, ''),
+                '; relay asked for' if self.relaying else '')
         else:
             st = 'waiting for peer'
             if self.mode == 'rendezvous':
@@ -461,6 +500,9 @@ class Bridge:
                 if i['peer']:
                     self.peer_info(i['peer'], i['blob'], now)
             elif t == RV.T_RELAYED:
+                if not self.relay_cfg:
+                    self.c['relay_refused'] += 1    # our line does not allow the relay: nothing through it
+                    return
                 self.from_peer(b[4:], self.server, True, now)
             elif t == RV.T_SEEN:
                 pass
@@ -487,11 +529,15 @@ class Bridge:
         cands = [(addr, 'public')]
         if self.cfg.get('local', True):
             cands += [(tuple(a), 'local') for a in p['cands'] if tuple(a) != addr]
-        if cands != self.cands:
+        if cands != self.cands or p['session'] != self.psess_reg:
             self.event('the other end registered: %s' % ', '.join('%s (%s)' % (fmt(a), k) for a, k in cands))
-            self.cands, self.cands_t = cands, now
+            if cands != self.cands:
+                self.cands_t = now
+            self.cands, self.psess_reg = cands, p['session']
+            if self.paddr and self.pkind == 'seen':
+                self.pkind = dict(cands).get(self.paddr, 'seen')
             if not self.direct_both(now):
-                self.next_peer = now
+                self.new_round(now, 'the other end registered')
 
     # -- the loop
     def tick(self, now):
@@ -506,6 +552,7 @@ class Bridge:
             self.paddr = None
             self.next_reg = now
             self.cands_t = now
+            self.new_round(now, 'peer lost')
         # the relay: when allowed, offered, and punching has not worked
         if self.relay_cfg and self.relay_cfg != 'force' and self.mode == 'rendezvous':
             if self.direct_both(now):
@@ -517,22 +564,33 @@ class Bridge:
                 self.event('punching failed for %d s: using the relay of %s' % (RELAY_AFTER, self.server_name))
                 self.relaying = True
         if now >= self.next_peer:
-            pk = None
+            ttl = None
+            ph = 'normal'
             if self.paddr and now - self.t_direct < DEAD:
-                targets = [self.paddr]
+                targets = [self.paddr]          # we hear it: answer there, plainly
             elif self.fixed:
                 targets = [self.fixed]
+            elif not self.cands:
+                targets = []
             else:
                 targets = [a for a, k in self.cands]
+                ph = self.phase(now)
+                if ph == 'next':
+                    self.new_round(now, 'next round')
+                    ph = self.phase(now)
+                if ph == 'quiet':
+                    targets = []
+                elif ph == 'low':
+                    ttl = self.punch_ttl
             if self.relay_cfg != 'force':
                 for a in targets:
-                    pk = self.peer_pkt(now)
-                    self.sendto(pk, a, 'peer_tx')
+                    self.sendto(self.peer_pkt(now), a, 'peer_tx', ttl if a[0] != '127.0.0.1' and
+                                not a[0].startswith('127.') else None)
             if self.relaying and self.peer_registered:
                 self.via_relay(self.peer_pkt(now))
             punching = not (self.direct_both(now) or self.relay_both(now))
-            fast = punching and now - self.cands_t < FAST_FOR
-            self.next_peer = now + (FAST if fast else KEEPALIVE)
+            fast = punching and ph in ('low', 'normal') and now - self.round_t < ROUND
+            self.next_peer = now + (FAST / 2 if ph == 'low' else FAST if fast else KEEPALIVE)
         self.judge(now)
         if now >= self.next_status:
             self.write_status(now)
@@ -884,7 +942,7 @@ def link_new(net, args):
     tv = their_via(via)
     tentry = dict(entry, via=tv)
     print('line %d-%d: link %s kept in %s (with its secret; never commit it)' % (a, b, lid, links_path()))
-    print('our end: "via": %s  (added to the line automatically from links.local.json)' % json.dumps(via))
+    print('our end: "via": %s  (the line gets it from %s)' % (json.dumps(via), links_path()))
     print()
     print('Send this to the other side over a channel you trust (it contains the secret):')
     print()

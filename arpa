@@ -177,6 +177,20 @@ def c_list(net, args):
             print('line IMP %d <-> IMP %d   of segment %s' % (ln['a'], ln['b'], ln['foreign']))
             continue
         st = ln['state']
+        if ln.get('via'):
+            import arpalink
+            v = ln['via']
+            ends = []
+            for imp, k in ((a, ln['ka']), (b, ln['kb'])):
+                if not imp.foreign:
+                    c = arpalink.bridge_config(net, imp, k, ln)
+                    ends.append('%s: UDP %d -> bridge %d, out %d' % (end(imp, k), c['imp_port'], c['bridge_port'],
+                                                                   c['out_port']))
+            print('line %s <-> %s   %s   via %s, link %s (%s)%s' % (
+                end(a, ln['ka']), end(b, ln['kb']), st, arpalink.describe(arpalink.bridge_config(
+                    net, a if not a.foreign else b, ln['ka'] if not a.foreign else ln['kb'], ln)), v['id'],
+                '; '.join(ends), '*' if ln['local'] else ''))
+            continue
         if ln['border'] and st == 'active' and ln['far'] is None:
             st = 'unjoined (their export has no end for it)'
         print('line %s <-> %s   UDP %s/%s   %s%s' % (end(a, ln['ka']), end(b, ln['kb']), port(a, ln['ka']),

@@ -429,14 +429,23 @@ function drawGraph() {
   const lineWord = (l) => {
     const s = lineStatus(l.imps[0], l.imps[1]);
     const st = s ? s.state : (l.config === 'active' ? 'unknown' : l.config);
-    return { st, word: ({ up: 'UP', half: 'HALF', down: 'DOWN', planned: 'PLANNED', inactive: 'INACTIVE',
-      unreachable: 'UNREACHABLE', unjoined: 'NOT JOINED', foreign: 'THEIRS' })[st] || '…' };
+    let word = ({ up: 'UP', half: 'HALF', down: 'DOWN', planned: 'PLANNED', inactive: 'INACTIVE',
+      unreachable: 'UNREACHABLE', unjoined: 'NOT JOINED', foreign: 'THEIRS' })[st] || '…';
+    // a line through bridges (doc/design.md, Joining lines through NAT): what the bridges say
+    const bs = s && s.bridges ? Object.values(s.bridges) : [];
+    if (st === 'up' && s.path === 'relayed') word = 'UP, RELAYED';
+    else if (st === 'down' && bs.length) {
+      const bad = bs.find((b) => b.state !== 'direct' && b.state !== 'relayed') || bs[0];
+      word = ({ punching: 'PUNCHING', 'waiting for peer': 'WAITING FOR PEER', dead: 'BRIDGE DEAD' })[bad.state] || word;
+    }
+    return { st: st === 'up' && s.path === 'relayed' ? 'half' : st, word };
   };
   const lineCls = (lw, rt) => (rt ? 'f-accent' : 'f-' + (lw.st === 'half' ? 'warn' : lw.st === 'inactive' ? 'planned' : lw.st));
   const across = (l) => {
     const ia = impBy[l.imps[0]]; const ib = impBy[l.imps[1]];
-    return l.border ? ' (to ' + (ia.segment || ib.segment) + ')'
-      : (multi() && l.machines && l.machines[0] !== l.machines[1] ? ' (LAN)' : '');
+    const via = l.via ? (l.via.rendezvous ? ', rendezvous' : l.via.listen ? ', listening' : ', connecting') : '';
+    return l.border ? ' (to ' + (ia.segment || ib.segment) + via + ')'
+      : (multi() && l.machines && l.machines[0] !== l.machines[1] ? ' (LAN' + via + ')' : via ? ' (' + via.slice(2) + ')' : '');
   };
   busEdges.forEach((l) => {
     const [a, b] = l.imps;
@@ -732,6 +741,28 @@ function drawSelected() {
       return `${l.mi[me] !== null ? 'mi' + l.mi[me] : 'line'} → IMP ${peer} <span class="st-${w === 'half' ? 'warn' : w}">${esc(w)}</span>`;
     });
     facts.push(['lines', ls.join(' · ') || '—']);
+    // the line bridges of this IMP: state, addresses, counters
+    S.topo.lines.filter((l) => l.via && l.imps.includes(t.number)).forEach((l) => {
+      const me = l.imps[0] === t.number ? 0 : 1;
+      const lst = lineStatus(l.imps[0], l.imps[1]);
+      const b = lst && lst.bridges ? lst.bridges[String(t.number)] : null;
+      const v = l.via;
+      const how = v.rendezvous ? `rendezvous ${esc(v.rendezvous)}${v.relay ? ' (relay ' + (v.relay === 'force' ? 'forced' : 'allowed') + ')' : ''}`
+        : v.listen ? `listening on UDP ${esc(v.listen)}` : `connecting to ${esc(v.connect)}`;
+      let x = `${how}, link ${esc(v.id)} · `;
+      if (!b) x += '<span class="st-down">no bridge running</span>';
+      else {
+        const w = b.state === 'direct' ? 'up' : b.state === 'relayed' ? 'warn' : 'down';
+        const c = b.counters || {};
+        x += `<span class="st-${w}">${esc((b.state || '?').toUpperCase())}</span> ${esc(b.detail || '')}`
+          + (b.public ? ` · we are ${esc(b.public)} to the server` : '')
+          + (b.peer ? ` · peer ${esc(b.peer)}` : '')
+          + ` · out ${(c.peer_tx || 0) + (c.relay_tx || 0)}, in ${(c.peer_rx || 0) + (c.relay_rx || 0)}`
+          + ((c.relay_tx || c.relay_rx) ? ` (relayed ${c.relay_tx || 0}/${c.relay_rx || 0})` : '')
+          + ((c.bad_mac || c.stranger || c.replay) ? ` · ignored: ${c.bad_mac || 0} bad MAC, ${c.stranger || 0} strangers, ${c.replay || 0} replays` : '');
+      }
+      facts.push([`bridge ${l.mi[me] !== null ? 'mi' + l.mi[me] : ''}`, x]);
+    });
     const hs = S.topo.hosts.filter((h) => h.address.imp === t.number && h.config !== 'offline')
       .map((h) => `h${h.address.host} ${esc(h.name)}${h.config !== 'active' ? ' (' + h.config + ')' : ''}`);
     facts.push(['hosts', hs.join(' · ') || '—']);

@@ -275,6 +275,17 @@ def main():
                   sa.get('state'), sa.get('detail'), x, y, c.get('peer_tx', 0), c.get('relay_tx', 0)))
         e.stop('A')
         e.stop('B')
+        # one side forces the relay, the other does not allow it: nothing through
+        e.bridge('A', 0, '127.0.0.2', P + 10, P + 20, P + 30, server='127.0.0.1:%d' % srv, relay='force')
+        e.bridge('B', 1, '127.0.0.3', P + 11, P + 21, P + 31, server='127.0.0.1:%d' % srv)
+        time.sleep(6)
+        x, y = exchange(ia, ib, b'sevenb')
+        sb = e.status('B')
+        check('relay-needs-both', sb.get('state') != 'relayed' and x == 0 and
+              sb['counters'].get('relay_refused', 0) > 0, 'B (no relay in its via) %s, refused %d relayed '
+              'datagrams; A->B %d' % (sb.get('state'), sb['counters'].get('relay_refused', 0), x))
+        e.stop('A')
+        e.stop('B')
         # relay asked for, but the server does not relay
         e.stop('srv')
         e.server(ports=(srv,))

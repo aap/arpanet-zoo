@@ -33,6 +33,8 @@ state.
   | imp-host | 20000 | UDP, IMP n's end of host interface k |
   | host-imp | 21000 | UDP, the host's end |
   | web | 18000 | TCP, `arpa web` (one per network, n = k = 0) |
+  | bridge | 15000 | UDP on loopback, the line bridge's end toward IMP n's line k (a line with `via`) |
+  | link | 16000 | UDP, that bridge's outward socket (unless `via` gives `listen` or `port`) |
 
   The host links do not keep tenex-zoo's numbers (23051, 24051 ...): those
   were picked one by one and follow no rule; a rule that reproduced them
@@ -345,6 +347,161 @@ nothing of it is started, stopped or opened here.
   BOOT/HALT/CONSOLE buttons.  TELNET and FTP to foreign hosts work like to
   ours (they are in every host table).
 
+## Joining lines through NAT
+
+simh's UDP sockets are bound and `connect()`ed to one peer address and
+port, so a line between two machines needs each to reach the other at a
+fixed address and port.  Two people at home behind NAT routers (no port
+forwarding; a wifi one does not control; a phone hotspot) do not have
+that.  A VPN would do, but needs accounts or keys on both machines and a
+third party; what is needed is only that two UDP endpoints find each other.
+
+**The line bridge** (`lib/arpalink.py`, `arpa _bridge CONFIG`).  A line
+with `"via"` is attached in the IMP's config to `127.0.0.1:BRIDGEPORT`
+(port class `bridge`, 15000; the IMP keeps its own `modem` port); the
+bridge binds that port on loopback, `connect()`s to the IMP's, and owns
+one outward UDP socket (class `link`, 16000, or `via.listen` / `via.port`).
+So the port that the NAT maps is the one that did the rendezvous, and the
+IMP needs no change.  One bridge per line end, a process of its own
+(`bridge-miK.pid` in the IMP's node directory, checked by cmdline and cwd
+like everything else), started by `arpa up` with the IMP (and again by
+`arpa up IMP` when the IMP runs and the bridge does not), stopped with it.
+It writes `bridge-miK.status` (JSON, every second) and `bridge-miK.log`;
+its config `bridge-miK.json` (mode 600) holds the secret.
+
+* `"via": {"rendezvous": "HOST:PORT", "id": ID [, "relay": true|"force"]
+  [, "local": false]}`: through a rendezvous server.
+* `"via": {"listen": PORT, "id": ID}` on the side that can be reached,
+  `"via": {"connect": "HOST:PORT", "id": ID}` on the other: no server; the
+  listening bridge learns the other end's address from its authenticated
+  datagrams (so that end may move).
+* The secret is never in a description: `links.local.json` (gitignored,
+  `ARPA_LINKS`), `{"links": {ID: {"line": [a, b], "secret": HEX, "via": {...}}}}`.
+  `arpa link new LINE ...` makes an entry and prints a token (`azlink1:`,
+  base64 JSON with id, line, via, secret) for `arpa link add` on the other
+  side.  A line without `via` in the description takes the via of the link
+  for its IMP pair.  `arpa deploy` copies links.local.json (mode 600) to
+  a machine that runs such an IMP.
+* Without `via` nothing changes: the generated IMP configs, host tables
+  and `arpa list` of every profile were compared before and after
+  (identical but for the new `"via": null` in `list --json`).
+* Both ends must agree on the id and the way; `arpa` warns when the
+  other segment's export disagrees.  The id need be unique only between
+  the two peers: the server sees `HMAC(secret, id)`, not the id.
+* A via line needs no `"address"` for its machine, and no `border`
+  address in the export: the export says `"via": {"rendezvous", "id"}`.
+
+**The rendezvous server** (`tools/rendezvous.py`, also `arpa rendezvous`;
+self-contained so that it can be copied alone to a rented machine).  For a
+rendezvous id it keeps, per side (0 = the lower IMP number), the observed
+address:port of that end and its signed registration, and tells each end
+the other's.  Registrations repeat every 4 s (10 s once the line is
+through), expire after 60 s, and nothing is on disk: a restarted server
+knows everything again within seconds, and a line that is through does not
+need it at all.  It answers a first registration only with a **cookie**
+bound to the sender's address (smaller than the question): only a
+registration that echoes it counts, so nobody can register somebody
+else's address.  Probes (for `arpa link test`) are answered with the
+address seen, smaller than the probe.  Per source address 60 datagrams a
+second (burst 120), datagrams over 1500 bytes dropped, at most 64
+registrations per address: no amplification, little use for floods.
+`--relay` lets it also forward datagrams for ends whose registration
+asks for it (500/s and 256 KB/s per end, 2 MB/s in all), only to the
+address the other end registered from.  `--key` restricts it to bridges
+that know a server key.
+
+**Punching.**  Each end registers with its local address:port as well
+(`local` candidates: two machines behind one router reach each other
+directly whether the router hairpins or not); the server's answer gives
+the other end's public address:port and its signed registration (whose
+MAC the bridge checks: the server can lie about where an end is, not about
+who registered).  Both ends then send PEER datagrams to every candidate.
+In **rounds**: the first 2 s with IP TTL 3 (`via.punch_ttl`), which opens
+our own NAT's mapping but dies in the internet before the other end's NAT;
+then normal datagrams every 0.5 s until 15 s; if not through, 35 s quiet,
+then the next round.  Both ends start a round when the server tells them
+of the other, so they keep step.  The low TTL is not decoration: the
+netns test showed that without it the first datagram to arrive at a Linux
+NAT before that side has sent anything leaves an "unreplied" conntrack
+entry, the other end's own datagrams then get another source port, and
+the two wait for each other for ever (`cone-cone-no-low-ttl`).  An
+authenticated datagram from anywhere teaches the bridge where the peer
+is (`seen`); it answers there at once.  The line is **direct** when we
+hear the peer and its datagrams say that it hears us; keep-alives every
+2 s hold the NAT mappings open (the IMPs' own traffic is not relied on).
+Nothing from the peer for 15 s: re-register at once and punch again
+(a new address of the peer, a restarted peer, a rebooted router).
+
+**Relay.**  With `"relay": true` and a server started with `--relay`, a
+line not through after 12 s of punching sends its datagrams (still with
+their MACs) to the server, which hands them to the other end: state
+**relayed**, the server named in `arpa status` and on the page.  Punching
+goes on in its rounds; when the direct path works, the relay is no
+longer used.  `"relay": "force"` uses only the relay (a test of it, or a
+path that punches but loses).  Without `--relay` on the server, or
+without `relay` in both ends' via, nothing is ever relayed.
+
+**The datagrams** (all begin `AZ`, version 1, a type; tools/rendezvous.py
+has the layouts): PEER (side, session, session start, time, sequence,
+"I hear you directly / through the relay", the session heard), DATA (side,
+session, sequence, the IMP's datagram), each with an HMAC-SHA256 (16
+bytes) under a key derived from the secret and the id.  A bridge accepts
+only datagrams with a valid MAC, from the other side (not its own,
+reflected), of the current peer session (a new session only with a later
+start and a time within 5 minutes of ours: clocks must be roughly right),
+with a sequence number not seen before (a window of 128).  Everything else
+is counted (`bad_mac`, `stranger`, `replay`, `stale`) and dropped.
+
+**States** (`bridges` of the IMP in `arpa status --json`, the line's
+`bridges` and `path`): `waiting for peer` (registered, the other end not;
+or the server not answering yet), `punching` (candidates known, not
+through; also "hear the peer, it does not hear us yet"), `direct`,
+`relayed`, `dead` (no bridge process, a stale status file, or the server
+silent for 30 s with no peer).  A via line is `up` only when our IMP
+receives on it *and* our bridges are direct or relayed.
+
+**Threat model.**  The bridges authenticate; they do not encrypt.
+* Anybody on the path (the wifi, the ISPs, the VPS's provider) and the
+  server's operator see the IMP traffic (TELNET passwords included, as in
+  1975) and can drop, delay or reorder it: a line can always be cut.
+* They cannot inject or alter datagrams into an IMP: without the secret
+  they cannot make a MAC; replays of captured datagrams are refused
+  (sequence window, session order).  Through the relay, the server is just
+  another such path.
+* Knowing the server and the rendezvous id (it is visible on the path) is
+  enough to register as one side with a wrong MAC: the server, which
+  cannot check the line's MAC, may then point the real other end at the
+  impostor for up to one registration interval; the bridge checks the
+  registration's MAC and ignores it.  A captured registration replayed
+  from elsewhere (within 5 minutes) can do the same; it costs at most
+  the time until the next genuine registration (DoS, not injection).
+* A fresh bridge accepts the first authenticated datagram's sender as the
+  peer: a replay from another address can divert our keep-alives until
+  the real peer's next datagram (2 s).  DoS again, not injection.
+* The server itself: rate limits, size limits, cookies (no answers to
+  spoofed addresses larger than the question), no relay unless it was
+  started with `--relay` and both ends' `via` allow it (a bridge without
+  `relay` drops what comes through the relay, `relay_refused`).  Without `--key` anybody may register random ids with it
+  (bounded by the limits).
+* The secret: in links.local.json (mode 600), the bridge configs in the
+  runtime (mode 600), and the token you send.  Send the token over a
+  channel you trust; `arpa link forget ID` and a new `arpa link new`
+  replace it.  Never in git or in an export.
+
+**Tests.**  `arpa test --link` (tests/link.py, loopback, no NAT, 18
+checks: direct, data both ways, strangers and forged datagrams, an
+impostor registration, peer restart from another port, server down and
+restarted, IMP restart, peer silent and back, forced relay, relay refused
+by a server without `--relay`, server key, listen/connect and a moving
+connecting side, no amplification).  `python3 tests/natlink.py [--imps
+H316 IMPDIR]` builds real NAT with netfilter in a user namespace (unshare
+-Urnm; no root): cone-cone direct, the control without the low TTL,
+symmetric with cone (fails, as it must), the same and symmetric-symmetric
+through the relay, two hosts behind one NAT (local candidates; and without
+them, which needs hairpinning), `arpa link test`'s estimate behind both
+kinds; with `--imps` two real H316 IMPs whose routing tables must come to
+reach each other.
+
 ## Host tables
 
 Every system's table holds every host of the network: ours (on any
@@ -383,7 +540,8 @@ host, a peer's new export) `arpa status` says "host table changed" and:
   `unreachable`; actions that were running there go on (the agent ignores
   the hang-up) and are logged in `RUNTIME/agent.log` there.
 * A machine needs one IPv4 address that every other machine can reach and
-  that its datagrams come from; NAT between machines is not handled.
+  that its datagrams come from; NAT between machines is not handled,
+  except on lines through bridges ("Joining lines through NAT").
 * The page's TELNET/FTP buttons need the Linux NCP host on the control
   machine (`arpa telnet` works from anywhere).
 * Whether a foreign host answers is not probed.

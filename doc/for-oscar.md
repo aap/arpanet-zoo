@@ -190,14 +190,61 @@ aap's offset 400 and yours 30000 they would be:
 
 So: UDP from your address, port 41106, to his address, port 11612, and the
 reverse; likewise 41206 <-> 11531.  Both directions must arrive; your
-firewall must let in UDP 41106 and 41206 from his address.  Between two
-homes behind NAT that rarely holds (the source port of your datagrams is
-rewritten, his reply has nowhere to go): use a VPN that gives both machines
-an address the other reaches directly (WireGuard, tailscale, ...), and put
-those addresses into `machines.*.address`.  `arpa probe` checks the UDP
-paths only between machines of one segment (it binds both ends); between
-two sites, run `arpa up` on both and look at `arpa status`: the joining
-line is "up" when your end receives.
+firewall must let in UDP 41106 and 41206 from his address.  `arpa probe`
+checks the UDP paths only between machines of one segment (it binds both
+ends); between two sites, run `arpa up` on both and look at `arpa status`:
+the joining line is "up" when your end receives.
+
+### When neither of us can open ports: through a rendezvous server
+
+Between two homes behind NAT the above rarely holds (the source port of
+your datagrams is rewritten, his reply has nowhere to go), and aap is often
+on a wifi he does not control.  So arpa can join a line through **line
+bridges** (README.md, "Joining lines when you cannot open ports";
+doc/design.md, "Joining lines through NAT"): each IMP talks to a small
+bridge process on loopback; the two bridges meet through a **rendezvous
+server** on a machine with a fixed public address (aap runs it on a small
+VPS) and then send to each other directly (UDP hole punching).  The
+server only introduces; the IMP traffic goes from your machine to his,
+unless you both allow its relay and punching fails.  Every datagram carries
+an HMAC with the line's secret, so nobody else (the server included) can
+put anything into your IMP 6.  Nothing to install: it is part of `arpa`.
+
+aap, once per line (VPS = the server's name, which he tells you):
+
+    ./arpa link new 12-6 --rendezvous VPS:4004 --relay
+    ./arpa link new 6-31 --rendezvous VPS:4004 --relay
+
+Each prints one line `arpa link add azlink1:...`, which he sends you (by
+mail or chat: it contains the line's secret, so not in public).  You:
+
+    ./arpa link add azlink1:....        # the one for 12-6
+    ./arpa link add azlink1:....        # the one for 6-31
+    ./arpa link show                    # the two links, kept in links.local.json (gitignored)
+    ./arpa link test --server VPS:4004  # is the server there; your public address; what kind of NAT you have
+
+Then the exports as above (they now name the server and the line ids
+instead of addresses and ports; no secrets), `./arpa up all`, and
+`./arpa status`:
+
+    line 6-12    up        IMP 6 mi1: receiving (78 words in 5 s); our end receives from segment zoo
+         bridge IMP 6 line-6-12-3f1a (rendezvous VPS:4004, relay allowed): direct: to 198.51.100.7:58474 (public candidate) [...]
+
+`direct` is what we want; `relayed` means that all traffic of that line
+goes through aap's server (it says so, with the server's name);
+`punching` / `waiting for peer` that the other end is not there yet or
+cannot be reached; `dead` that the bridge is not running (`./arpa up imp6`
+starts it again without touching the IMP).  `./arpa link test 6-12` (with
+your IMP 6 down, and aap's side up or running the same test) tries the
+whole rendezvous without any IMP and says whether we reached each other
+directly.  No port needs to be opened on your router, and nothing in
+`machines.*.address` matters for these lines.  If one of us *can* open a
+UDP port, no server is needed: that side runs `arpa link new 12-6 --listen
+PORT`, the other `arpa link add TOKEN --connect=ADDRESS:PORT`.
+
+What does not work: both of us behind symmetric NAT (`arpa link test`
+says "SYMMETRIC NAT") without the relay.  The wifi aap tested from (Nov 2026)
+*is* such a NAT; so the relay is on for his lines.
 
 The host links (ITS to IMP 6) and the terminal ports stay on your machine.
 

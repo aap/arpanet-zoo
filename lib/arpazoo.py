@@ -1403,7 +1403,7 @@ def resolved(net):
             ports[0 if a.foreign else 1] = ln['far'][1]
         if ln['foreign']:
             cfg = 'foreign'
-        elif ln['border'] and ln['state'] == 'active' and ln['far'] is None:
+        elif ln['border'] and ln['state'] == 'active' and ln['far'] is None and not ln.get('via'):
             cfg = 'unjoined'
         else:
             cfg = ln['state'] if net.line_active(ln) or ln['state'] != 'active' else 'inactive'
@@ -1593,6 +1593,18 @@ def network_status(net, nodes=None):
                 e['state'] = 'half'
             elif any(st.get(i.id, {}).get('state') == 'up' for i in (a, b)):
                 e['state'] = 'down'
+            if ln.get('via') and e['state'] in ('up', 'half') and any(st.get(i.id, {}).get('pid') for i in (a, b)):
+                # through bridges: only as good as they are (the IMP's counter
+                # may still grow from the last seconds before a bridge died)
+                bst = [x.get('state') for x in e['bridges'].values()]
+                n_ours = sum(1 for i in (a, b) if not i.foreign and st.get(i.id, {}).get('pid'))
+                if len(bst) < n_ours or any(x not in ('direct', 'relayed') for x in bst):
+                    e['state'] = 'down'
+                    e['evidence'].append('a bridge is not through (%s)' % ', '.join(map(str, bst)) if bst else
+                                         'no bridge running')
+            if e.get('bridges'):
+                paths = {x.get('path') for x in e['bridges'].values()}
+                e['path'] = 'relayed' if 'relay' in paths else ('direct' if paths == {'direct'} else None)
         elif ln['border'] and ln['state'] == 'active' and ln['far'] is None:
             e['state'] = 'unjoined'
             e['evidence'].append('segment %s has not declared its end of this line' % e['segment'])
