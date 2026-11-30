@@ -62,6 +62,10 @@ class Cage(CageBase):
     def client(self, node, prog, target, opts):
         p = os.path.join(self.tree(), 'apps', prog)
         if prog == 'ncp-telnet':
+            # a host that speaks only the old Telnet protocol (socket 1, the
+            # 1972 TENEXes: "old_telnet": true) gets -o unless one was chosen
+            if target.get('old_telnet') and not any(o in ('-o', '-n', '-b') for o in opts):
+                opts = ['-o'] + list(opts)
             return [p] + opts + ['-c', str(target.number)]
         return [p] + opts + [str(target.number)]
 

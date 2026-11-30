@@ -44,7 +44,10 @@ state.
   run here uses 400, which overlaps nothing of tenex-zoo's defaults.  Two
   networks of this kind on one machine need offsets that differ by at least
   1000 to be safe for every class (400 is enough while no IMP uses modem
-  lines 4-5).  Two *segments* (below) never clash at offsets that differ by
+  lines 4-5) — but not by about 1000-1600 either: the classes are 1000
+  apart, so a modem port at offset 1800 is a tty port at offset 600
+  (11149+1800 = 12949 = 12349+600, System C's terminal lines), and simh's
+  UDP attach fails on a number that a TCP listener holds ("bind error 98").  Two *segments* (below) never clash at offsets that differ by
   a multiple of 100, whatever the difference: their IMPs are disjoint and a
   port names its IMP; at 600 and 606 they do (11712 is IMP 12's line 1 at
   600 and IMP 6's line 1 at 606), and arpa says so.

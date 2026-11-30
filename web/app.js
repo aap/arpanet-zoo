@@ -171,9 +171,11 @@ function view(id) {
     cls = 'stopping'; word = 'HALTING';
   } else if (b && (b.action === 'up' || b.action === 'up-all') && state === 'down') {
     cls = 'starting'; word = 'BOOTING';
+  } else if (b && b.action === 'install') {
+    cls = 'starting'; word = 'INSTALLING';
   }
   if (state === 'up' && s && s.kind === 'host' && s.net === 'off') { cls = 'warn'; word = 'UP, NET OFF'; }
-  if (state === 'down' && s && s.installed === false) word = 'NOT INSTALLED';
+  if (state === 'down' && s && s.installed === false && !(b && b.action === 'install')) word = 'NOT INSTALLED';
   if (!s && !(t && t.config !== 'active')) cls = 'unknown';
   if (t && t.config === 'foreign') {
     // only what our IMPs see of it
@@ -1274,7 +1276,10 @@ function drawSelected() {
       + `<div class="actions"><span class="lock" title="${esc(why)}">NOT OURS: no boot, halt or console</span>${btns.join('')}</div>`);
     return;
   }
-  btns.push(button('BOOT', 'up', { disabled: !canBoot, title: bootWhy }));
+  if (s && s.installed === false && t.config === 'active' && !running) {
+    // a real node that is not installed yet: potentially available
+    btns.push(button('INSTALL', 'install', { disabled: busy, cls: 'primary', title: busy ? 'busy' : `arpa install ${t.id}: make its disks (may take minutes)` }));
+  } else btns.push(button('BOOT', 'up', { disabled: !canBoot, title: bootWhy }));
   btns.push(button('HALT', 'down', { disabled: !running || busy, title: running ? 'arpa down ' + t.id + ': halt it properly' : 'not running', cls: 'danger' }));
   btns.push(button('CONSOLE', 'console', { disabled: !con, cls: con ? 'primary' : '', title: con ? 'the simulator console in the terminal panel' : 'no console window: not running' }));
   if (!isImp) {
@@ -2019,7 +2024,11 @@ async function nodeAction(act) {
   if (!t) return;
   const name = t.address ? t.name : 'IMP ' + t.number;
   try {
-    if (act === 'up' || act === 'down') {
+    if (act === 'up' || act === 'down' || act === 'install') {
+      if (act === 'install') {
+        const ok = await confirmBox(`Install ${name}?`, `arpa install ${t.id}: its cage makes the system's disks; this may take minutes (the job shows the progress).`, 'INSTALL');
+        if (!ok) return;
+      }
       if (act === 'down') {
         const hostsOn = t.address ? [] : S.topo.hosts.filter((h) => h.address.imp === t.number && statusOf(h.id) && statusOf(h.id).pid).map((h) => h.name);
         const ok = await confirmBox(`Halt ${name}?`,

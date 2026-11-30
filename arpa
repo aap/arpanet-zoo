@@ -230,7 +230,9 @@ def c_status(net, args):
     for s in st['imps'] + st['hosts']:
         a = s['address']['octal'] if 'address' in s else ''
         where = ('[%s]' % s['segment'] if s.get('segment') else s.get('machine') or '') if multi else None
-        print('%-12s %-6s %-11s %-4s %-7s %s%s' % (s['name'], a, s['state'], s['net'] or '-',
+        # (a real node whose cage says it cannot boot yet: potentially available)
+        state = 'not installed' if s['state'] == 'down' and s.get('installed') is False else s['state']
+        print('%-12s %-6s %-11s %-4s %-7s %s%s' % (s['name'], a, state, s['net'] or '-',
               s['pid'] or '-', '%-10s' % where if multi else '',
               short(s['evidence'][1:] if s['pid'] else s['evidence'], w)))
     for m, x in sorted(st.get('machines', {}).items()):
@@ -479,6 +481,9 @@ def c_hosts(net, args):
     for n in here:
         c = net.cage(n)
         if not c.tables:
+            # (a cage whose system has its table built in says so: hosts_note)
+            if getattr(c, 'hosts_note', None):
+                print('%-10s %s' % (n.id, c.hosts_note))
             continue
         if not hasattr(c, 'update_hosts'):
             ev = c.status(n, Z.Console(net, n)).get('evidence', []) if Z.Proc(n).alive() else []

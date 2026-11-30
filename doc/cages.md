@@ -106,6 +106,7 @@ defaults are in `lib/arpazoo.py` (`CageBase`).
 | `state_files(node)` | the node's own state (its disks, `installed-hosts` in `node.home`): copied by `arpa deploy` when the machine has none yet; moves with the node |
 | `submodule_sources()` | `{name: checkout}` of further git trees the cage's `build()` fetches itself; `arpa deploy --sources` pushes them to the machine and writes `settings.CAGE.submodule-mirrors` there |
 | `update_hosts(node, con)` | with the system up: load the generated host table into it without reinstalling; `(ok, message)`; `arpa hosts` then halts and boots it (TENEX: a DUMPER tape, doc/design.md) |
+| `tables = ()`, `hosts_note` | a system whose host table is built in (BBN TENEX 1.29: assembled into the monitor) has no table of arpa's; `arpa hosts` prints its `hosts_note` instead of updating anything |
 | `imp_options(node)` | simh options for the host's interface on its IMP, e.g. `['convert']` for ITS (96-bit leaders converted to IMP 3050's 32-bit ones); a host entry's `"imp_options"` overrides |
 
 On another machine (doc/design.md, Machines) a cage runs unchanged: the
