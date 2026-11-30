@@ -1,0 +1,74 @@
+diff --git a/apps/telnet.c b/apps/telnet.c
+index 3642107..27ecf0b 100644
+--- a/apps/telnet.c
++++ b/apps/telnet.c
+@@ -56,6 +56,7 @@
+ static pid_t reader_pid = 0;
+ static int crlf = 1; // Send the end of a line as CR LF.
+ static pid_t writer_pid = 0;
++static char **server_cmd = NULL; // Command the server runs instead of sh.
+ 
+ static const unsigned char old_client_options[] = {
+   OECHO, NUL
+@@ -470,21 +471,23 @@ static void telnet_server (int host, int sock,
+   reader_fd = reader (connection);
+   writer_fd = writer (connection);
+ 
+-  size = strlen ((const char *)options);
+-  if (write (writer_fd, options, size) == -1) {
+-    fprintf (stderr, "write error.\n");
+-    exit (1);
+-  }
++  if (!server_cmd) {
++    size = strlen ((const char *)options);
++    if (write (writer_fd, options, size) == -1) {
++      fprintf (stderr, "write error.\n");
++      exit (1);
++    }
+ 
+-  banner = "Welcome to Unix.\r\n";
+-  size = strlen (banner);
+-  if (write (writer_fd, banner, size) == -1) {
+-    fprintf (stderr, "write error.\n");
+-    exit (1);
++    banner = "Welcome to Unix.\r\n";
++    size = strlen (banner);
++    if (write (writer_fd, banner, size) == -1) {
++      fprintf (stderr, "write error.\n");
++      exit (1);
++    }
+   }
+ 
+-  char *cmd[] = { "sh", NULL };
+-  shell_pid = tty_run (cmd, &fd);
++  char *sh_cmd[] = { "sh", NULL };
++  shell_pid = tty_run (server_cmd ? server_cmd : sh_cmd, &fd);
+ 
+   int flags = fcntl (fd, F_GETFL);
+   fcntl (fd, F_SETFL, flags | O_NONBLOCK);
+@@ -548,7 +551,7 @@ static void telnet_server (int host, int sock,
+ static void usage (const char *argv0, int code)
+ {
+   fprintf (stderr, "Usage: %s -c[bno] host\n"
+-           "or %s -s[bno]\n", argv0, argv0);
++           "or %s -s[bno] [-- command ...]\n", argv0, argv0);
+   if (code >= 0)
+     exit (code);
+ }
+@@ -624,8 +627,15 @@ int main (int argc, char **argv)
+   if (server_options == NULL)
+     server_options = new_server_options;
+ 
+-  if (telnet == telnet_client)
++  if (telnet == telnet_client) {
++    if (optind >= argc)
++      usage (argv[0], 1);
+     host = atoi (argv[optind++]);
++  } else if (optind < argc) {
++    /* "ncp-telnet -s -- command ...": run COMMAND instead of a shell. */
++    server_cmd = &argv[optind];
++    optind = argc;
++  }
+ 
+   if (argc != optind)
+     usage(argv[0], 1);

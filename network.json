@@ -27,8 +27,13 @@
     },
     "linux-ncp": {
       "git": "https://github.com/larsbrinkhoff/linux-ncp", "ref": "f76665b",
-      "apply": ["patches/linux-ncp.patch", "patches/linux-ncp-ready.patch"],
+      "apply": ["patches/linux-ncp.patch", "patches/linux-ncp-ready.patch", "patches/linux-ncp-fep.patch"],
       "note": "Lars Brinkhoff's NCP daemon for Linux, with the TENEX fixes, FTP client and mail server"
+    },
+    "dps8m": {
+      "git": "https://gitlab.com/dps8m/dps8m", "ref": "R3.1.0",
+      "make": ["all"],
+      "note": "DPS8M R3.1.0, the Multics cage's simulator"
     },
     "macro11": {
       "git": "https://gitlab.com/Rhialto/macro11", "ref": "c8fa73a",
@@ -107,9 +112,11 @@
      "type": "TENEX", "server": true, "user": true, "new": true,
      "os": "UTAH TENEX 1.28.03 (1972), from the 1.28 sources",
      "note": "host 0 (4) as in the 1972-73 map; the IMPs' status reports go to host 0 of IMP 5 while it runs"},
-    {"name": "MIT-MULTICS", "imp": 6, "host": 0, "state": "planned", "cage": null,
+    {"name": "MIT-MULTICS", "nicknames": ["MULTICS"], "imp": 6, "host": 0, "cage": "multics",
      "type": "MULTICS", "server": true, "user": true, "new": true,
-     "os": "Multics (GE 645)", "note": "in the 1972-73 map; not reconstructed"},
+     "os": "Multics MR12.8 (public QuickStart), behind a Linux NCP FEP",
+     "hardware": "DPS8M emulator; HSLA terminal line; Linux ncpd as host 6",
+     "needs": "DPS8M and the MR12.8 QuickStart media; install fetches them (cages/multics/README.md)"},
     {"name": "MIT-DMS", "nicknames": ["MIT-DM", "DMS"], "imp": 6, "host": 1, "cage": "its", "system": "mit-dms",
      "type": "ITS", "server": true, "user": true, "new": true,
      "os": "ITS (Dynamic Modeling, from Oscar Vermeulen's ARPANET reconstruction)",
