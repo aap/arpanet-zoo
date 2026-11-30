@@ -16,9 +16,9 @@
     },
     "open-simh": {
       "git": "https://github.com/open-simh/simh", "ref": "87eb7d5e",
-      "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/h316-status.patch", "patches/pdp11-ii.patch"],
-      "make": ["h316", "pdp11"], "makeargs": ["TESTS=0"],
-      "note": "H316 (the IMPs) and PDP-11 (ELF, with the ISI/ANTS IMP interface II)"
+      "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/h316-status.patch", "patches/pdp11-ii.patch", "patches/open-simh-sigma-idle.patch"],
+      "make": ["h316", "pdp11", "sigma"], "makeargs": ["TESTS=0"],
+      "note": "H316 (the IMPs), PDP-11 (ELF, with the ISI/ANTS IMP interface II) and Sigma (UCLA-NMC, with idle detection)"
     },
     "tenex-zoo": {
       "git": "https://github.com/aap/tenex-zoo", "ref": "b2f1202",
@@ -46,6 +46,7 @@
   },
 
   "imps": [
+    {"number": 1,  "site": "UCLA", "pos": [2.0, 16.6]},
     {"number": 2,  "site": "SRI", "pos": [10.0, 16.6]},
     {"number": 34, "site": "LBL", "pos": [26.3, 16.6], "note": "transit: no hosts of ours"},
     {"number": 4,  "site": "UTAH", "pos": [34.2, 16.6]},
@@ -60,6 +61,7 @@
   ],
 
   "lines": [
+    {"imps": [1, 2], "note": "UCLA-SRI: the line that put UCLA's Sigma 7 and SRI's host on the 1972 network"},
     {"imps": [34, 2], "note": "the backbone of 1972-73 (github.com/obsolescence/arpanet, mini/arpanet-topology.conf): SRI-LBL"},
     {"imps": [34, 4], "note": "LBL-UTAH"},
     {"imps": [4, 12], "note": "UTAH-ILLINOIS"},
@@ -93,9 +95,14 @@
      "hardware": "PDP-11/45, 64K, KW11-P, ISI IMP interface (Open SIMH pdp11 + II)"},
     {"name": "LINUX", "aliases": ["linux-ncp"],
      "imp": 49, "host": 2, "cage": "linux",
-     "server": true, "user": true, "new": true,
+     "type": "LINUX", "server": true, "user": true, "new": true,
      "os": "this Linux machine: linux-ncp's ncpd, ncp-telnet, ncp-ftp, ncp-mailsrv",
      "hardware": "the host computer (UDP to the IMP)"},
+    {"name": "UCLA-NMC", "nicknames": ["UCLA"], "imp": 1, "host": 1, "cage": "sigma",
+     "type": "SIGMA7", "server": true, "user": true, "new": true,
+     "os": "CP-V F00 (public Ken Rector kit), behind a Linux NCP FEP",
+     "hardware": "SDS/XDS Sigma 7, 128K, RAD + DPB; SIMH sigma",
+     "needs": "the CP-V F00 RAD kit; install fetches it (cages/sigma/README.md)"},
 
     {"name": "BBN-TENEXA", "imp": 5, "host": 1, "state": "planned", "cage": null,
      "type": "TENEX", "server": true, "user": true, "new": true,

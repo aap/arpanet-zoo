@@ -1,24 +1,28 @@
 # arpanet-zoo
 
 A small ARPANET of the 1970s under emulation, described in one file and run
-with one command.  Eight IMPs (the original IMP program on simulated
-Honeywell 316s) on the backbone of 1972-73, from SRI across the country to
-MIT and BBN, carry eight hosts of five kinds:
+with one command.  Nine IMPs (the original IMP program on simulated
+Honeywell 316s) on the backbone of 1972-73, from UCLA and SRI across the
+country to MIT and BBN, carry ten hosts of seven kinds:
 
 | Host | Address | System | Hardware |
 |---|---|---|---|
+| UCLA-NMC (UCLA) | IMP 1 host 1 = 65 = 101 octal | CP-V F00, behind a Linux NCP FEP | SDS/XDS Sigma 7, SIMH sigma |
 | BBN-TENEX (BBN-SYSTEM-C, BBNC) | IMP 49 host 3 = 241 = 361 octal | BBN TENEX 1.34.0 (1975) | KA10 with BBN pager, SA-10 and 3330s |
 | SRI-AI | IMP 2 host 1 = 66 = 102 octal | SRI-AIC TENEX 1.33.23 (1975) | KA10, RP10 and RP02s |
 | UTAH-20 | IMP 4 host 3 = 196 = 304 octal | TOPS-20AN Release 4 (1980) | KL10 model B, RP06, AN20 |
 | ELF | IMP 49 host 1 = 113 = 161 octal | ELF-I, ISI VOICE (1974) | PDP-11/45 with an ISI IMP interface |
 | LINUX | IMP 49 host 2 = 177 = 261 octal | this computer: linux-ncp | — |
+| MIT-MULTICS (MULTICS) | IMP 6 host 0 = 6 = 006 octal | Multics MR12.8, behind a Linux NCP FEP | DPS8M, HSLA terminal line |
 | MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (its packs, yours to supply) | KA10, ITS options, MIT IMP interface |
 
 The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
-Oscar's project): SRI (2) - LBL (34) - UTAH (4) - ILLINOIS (12) - MIT (6) -
-CCA (31) - BBN (5); IMPs 34, 12, 31 and 5 have no hosts of ours and only
+Oscar's project), with UCLA's IMP 1 on the SRI line: UCLA (1) - SRI (2) -
+LBL (34) - UTAH (4) - ILLINOIS (12) - MIT (6) - CCA (31) - BBN (5); IMPs 34,
+12, 31 and 5 have no hosts of ours and only
 carry traffic.  IMP 49, System C's IMP of 1975 (not on that map), hangs on
-BBN's IMP 5.  From the Linux host to UTAH-20 a message crosses 49-5-31-6-12-4.
+BBN's IMP 5.  From the Linux host to UCLA-NMC a message crosses
+49-5-31-6-12-4-34-2-1.
 MIT can also be somebody else's segment (Oscar runs it: doc/for-oscar.md);
 then our net is cut in two without it.
 `network.json` is the description: IMPs, the lines between them, hosts with

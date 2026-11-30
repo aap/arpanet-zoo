@@ -3,7 +3,7 @@
 A *cage* is a directory that knows how to build, install, start, stop and
 judge one family of systems.  `arpa` knows nothing about TENEX, TOPS-20 or
 ELF itself: every system-specific step is in a cage.  The repository has
-six (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`, `multics`); a cage can also live
+seven (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`, `multics`, `sigma`); a cage can also live
 anywhere on disk, which is how machines that cannot be published (BBN's 1972
 systems A and B) join a local network (README, "Local machines").  The ITS
 cage (`cages/its`) is the example of a cage around somebody else's systems:
