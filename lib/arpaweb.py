@@ -939,8 +939,10 @@ class App:
         no_admin(n, {'up': 'boot', 'down': 'halt'}.get(action, action))
         if action == 'install':
             # a real node that cannot boot yet (its cage: not installed)
-            if not n.active or not n.here:
-                raise BadRequest('%s: install it on its machine (arpa install %s)' % (n.name, n.id))
+            if not n.active:
+                raise BadRequest('%s is %s in the description: an overlay can make it active' % (n.name, n.cfgstate))
+            if not n.here:
+                raise BadRequest('%s runs on %s: arpa install %s' % (n.name, n.machine, n.id))
             if Z.Proc(n).alive():
                 raise Conflict('%s is running: halt it first' % n.name)
             return self.jobs.start('install', [n.id], ['install', n.id], 'install %s' % n.name)
