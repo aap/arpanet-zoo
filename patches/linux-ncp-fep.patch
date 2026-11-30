@@ -1,5 +1,5 @@
 diff --git a/apps/telnet.c b/apps/telnet.c
-index 3642107..27ecf0b 100644
+index 3642107..ce9c491 100644
 --- a/apps/telnet.c
 +++ b/apps/telnet.c
 @@ -56,6 +56,7 @@
@@ -10,7 +10,32 @@ index 3642107..27ecf0b 100644
  
  static const unsigned char old_client_options[] = {
    OECHO, NUL
-@@ -470,21 +471,23 @@ static void telnet_server (int host, int sock,
+@@ -449,42 +450,36 @@ static void telnet_client (int host, int sock,
+   fprintf (stderr, "DEBUG: client shutdown complete.\n");
+ }
+ 
+-static void telnet_server (int host, int sock,
+-                           void (*process) (unsigned char, int, int),
+-                           const unsigned char *options)
++static void telnet_serve (int host, int connection,
++                          void (*process) (unsigned char, int, int),
++                          const unsigned char *options)
+ {
+-  int connection, size;
++  int size;
+   int reader_fd, writer_fd;
+   char *banner;
+   pid_t shell_pid;
+   int fd;
+ 
+-  fprintf (stderr, "Listening to socket %d.\n", sock);
+-
+-  size = 8;
+-  if (ncp_listen (sock, &size, &host, &connection) == -1) {
+-    fprintf (stderr, "NCP listen error.\n");
+-    exit (1);
+-  }
+-
    reader_fd = reader (connection);
    writer_fd = writer (connection);
  
@@ -46,7 +71,54 @@ index 3642107..27ecf0b 100644
  
    int flags = fcntl (fd, F_GETFL);
    fcntl (fd, F_SETFL, flags | O_NONBLOCK);
-@@ -548,7 +551,7 @@ static void telnet_server (int host, int sock,
+@@ -545,10 +540,54 @@ static void telnet_server (int host, int sock,
+   fprintf (stderr, "DEBUG: server shutdown complete.\n");
+ }
+ 
++/* One long-lived listener.  ncpd gives one connection per listen request;
++   after accepting, fork a child with its own NCP client socket and listen
++   again for the next visitor.  SIGCHLD is ignored in this parent so the
++   children are reaped automatically. */
++static void telnet_server (int host, int sock,
++                           void (*process) (unsigned char, int, int),
++                           const unsigned char *options)
++{
++  int connection, size;
++  pid_t pid;
++
++  fprintf (stderr, "Listening to socket %d.\n", sock);
++  signal (SIGCHLD, SIG_IGN);
++
++  for (;;) {
++    size = 8;
++    if (ncp_listen (sock, &size, &host, &connection) == -1) {
++      fprintf (stderr, "NCP listen error.\n");
++      exit (1);
++    }
++
++    pid = fork ();
++    if (pid == -1) {
++      fprintf (stderr, "fork error.\n");
++      ncp_close (connection);
++      continue;
++    }
++    if (pid == 0) {
++      /* The child must have its own client socket: ncpd sends the close
++         reply to the client that asked for it, not to the listener. */
++      signal (SIGCHLD, SIG_DFL);
++      if (ncp_init (NULL) == -1) {
++        fprintf (stderr, "NCP initialization error in server child: %s.\n",
++                 strerror (errno));
++        _exit (1);
++      }
++      telnet_serve (host, connection, process, options);
++      exit (0);
++    }
++    fprintf (stderr, "Serving connection from host %03o in pid %d.\n",
++             host, pid);
++  }
++}
++
  static void usage (const char *argv0, int code)
  {
    fprintf (stderr, "Usage: %s -c[bno] host\n"
@@ -55,7 +127,7 @@ index 3642107..27ecf0b 100644
    if (code >= 0)
      exit (code);
  }
-@@ -624,8 +627,15 @@ int main (int argc, char **argv)
+@@ -624,8 +663,15 @@ int main (int argc, char **argv)
    if (server_options == NULL)
      server_options = new_server_options;
  

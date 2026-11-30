@@ -134,6 +134,17 @@ class Cage(CageBase):
         ]
         for var, value in settings:
             text = self._set_shell_var(text, var, value)
+        # SysEng.pdt gets the multip attribute, but the SAT must agree or
+        # the second concurrent login is still refused.  Add it at install
+        # time so a fresh disk is multi-visitor from the start.
+        lines = text.splitlines(True)
+        out = []
+        for line in lines:
+            out.append(line)
+            if line.startswith('autoinput install SysEng.pdt'):
+                out.append('autoinput edit_proj SysEng attributes multip\\n' + '\n')
+                out.append('autoinput install smf.cur.sat -a\\n' + '\n')
+        text = ''.join(out)
         open(path, 'w', encoding='latin-1').write(text)
 
     def _boot_ini(self, node, path):

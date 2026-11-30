@@ -49,8 +49,16 @@ cage.  Visitors enter through NCP.
 
 `run.sh` starts DPS8M, waits for the Multics salutation, then starts ncpd and
 the FEP listener.  DPS8M is the foreground system; ncpd and the FEP listener
-are background children.  The listener is one-shot and re-armed by a loop,
-so v1 is one visitor at a time.
+are background children.  `ncp-telnet -s` is a long-lived listener: it
+accepts one NCP connection at a time, forks a child to serve it with its own
+`fep-line.py`, and immediately listens again.  Several visitors can therefore
+be in Multics at once, each on a different HSLA line.  The shell loop around
+the listener only restarts the listener if it exits.
+
+Multics project `SysEng` is installed with the `multip` attribute in both the
+SAT and the PDT, so the same visitor account can be logged in more than once.
+`max_simh_line` remains the line policy: with the default 7, lines d.h008 and
+above get the busy message.
 
 `stop` uses the OPC console: `logout * * *`, `shut`, `die`, `yes`, then
 `quit` at the simulator prompt.  This is the tested Multics shutdown
@@ -58,8 +66,9 @@ sequence; local console input is not used for Multics commands.
 
 ## Known limits
 
-- One visitor at a time in v1.  A multi-connection FEP server can replace the
-  `ncp-telnet -s` loop without changing the cage or the network description.
+- The FEP listener is single-process but multi-session; each visitor gets a
+  separate NCP child and a separate HSLA line.  The line cap is policy
+  (`max_simh_line`), not a DPS8M limit.
 - The guest is Multics MR12.8 from public media, not a recovered 1972 MIT
   Multics; the site name is cosmetic.
 - The Multics side is a terminal last hop, not a native NCP implementation.

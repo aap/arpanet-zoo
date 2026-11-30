@@ -42,9 +42,9 @@ if [ ! -S "$NCP" ]; then
   echo "multics: ncpd did not create $NCP" >&2
 fi
 
-# v1: one visitor at a time.  ncp-telnet -s serves one NCP connection and
-# exits; the loop re-arms it.  A multi-connection server can replace this
-# block later without changing the cage or the network description.
+# The ncp-telnet server is long-lived: it accepts one NCP connection at a
+# time, forks a fep-line child for it, and listens again.  The shell loop
+# below only re-arms the listener if it exits.
 (
   while :; do
     "$LINUXNCP/apps/ncp-telnet" -s -- "$CAGE/fep-line.py" "$ARPA_HOSTOCT" \
