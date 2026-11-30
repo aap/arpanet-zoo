@@ -934,9 +934,16 @@ class App:
     def node_action(self, name, action):
         net = self.net
         n = lookup(net, name)
-        if action not in ('up', 'down'):
-            raise BadRequest('no action %r (up, down)' % action)
-        no_admin(n, 'boot' if action == 'up' else 'halt')
+        if action not in ('up', 'down', 'install'):
+            raise BadRequest('no action %r (up, down, install)' % action)
+        no_admin(n, {'up': 'boot', 'down': 'halt'}.get(action, action))
+        if action == 'install':
+            # a real node that cannot boot yet (its cage: not installed)
+            if not n.active or not n.here:
+                raise BadRequest('%s: install it on its machine (arpa install %s)' % (n.name, n.id))
+            if Z.Proc(n).alive():
+                raise Conflict('%s is running: halt it first' % n.name)
+            return self.jobs.start('install', [n.id], ['install', n.id], 'install %s' % n.name)
         if action == 'up' and not n.active:
             raise BadRequest('%s is %s in the description: an overlay can make it active' % (n.name, n.cfgstate))
         if action == 'up':
@@ -1229,7 +1236,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def post(self, path, q):
         app = self.app
         d = self.body()
-        m = re.fullmatch(r'/api/node/([A-Za-z0-9._-]+)/(up|down)', path)
+        m = re.fullmatch(r'/api/node/([A-Za-z0-9._-]+)/(up|down|install)', path)
         if m:
             j = app.node_action(m.group(1), m.group(2))
             return self.send(202, {'job': j.id, 'title': j.title, 'url': '/api/job/' + j.id})
