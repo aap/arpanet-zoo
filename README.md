@@ -334,6 +334,15 @@ but computes its own ports, so it needs the same small change tenex-zoo got
     *)      exit 3 ;;
     esac
 
+A host that speaks only the old Telnet protocol (socket 1, like the 1972
+systems) gets `"old_telnet": true` in its entry: `arpa telnet` and the
+page's TELNET then call `ncp-telnet -o` for it.  Hosts on IMP 5 change IMP
+5's generated configuration (`run/gen/imp5.simh`: its host interfaces, the
+HOST34 split): a running IMP 5 must be restarted (`arpa down imp5`,
+`arpa up imp5`) before they can join.  Until its cage says it is installed
+such a node shows as `not installed` (`arpa status`; the page offers
+INSTALL instead of BOOT).
+
 (They ask for the date and time at the start: the cage's `start` or the
 do-files must answer.  The host table on their disks is the 1972 one; to
 have them know the others, install `$ARPA_HOSTS_TENEX` the way their
