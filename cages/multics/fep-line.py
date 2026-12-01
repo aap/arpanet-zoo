@@ -50,7 +50,9 @@ def strip_telnet(data):
 
 
 def normalize_input(data):
-    return data.replace(b"\n", b"\r")
+    # Old TELNET supplies CR LF; Multics wants one CR.  Normalise before
+    # converting any bare LF to CR, so CR LF does not become CR CR.
+    return data.replace(b"\r\n", b"\r").replace(b"\n", b"\r")
 
 
 def drain_initial_output(sock, duration=1.2):

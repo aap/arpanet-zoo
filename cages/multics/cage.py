@@ -356,7 +356,13 @@ class Cage(CageBase):
                     s.close()
                     return False, 'no M-> before shut'
                 s.sendall(b'shut\r')
-                time.sleep(1)
+                # With interactive users still logged in, Multics asks
+                # "shutdown: N users still on. Do you want to shut down?"
+                # and waits at M->.  The OPC console is still connected here,
+                # so answer yes; otherwise the shutdown times out.
+                if con.wait(r'Do you want to shut down\?', 15, since=mark):
+                    s.sendall(b'yes\r')
+                    time.sleep(1)
                 s.close()
                 if not con.wait(r'shutdown complete', 90, since=mark):
                     return False, 'no "shutdown complete"'
