@@ -10,9 +10,12 @@
       "am": ["patches/0001-KL10B-one-word-global-byte-pointers-only-in-a-non-ze.patch",
              "patches/0002-KL10-the-interval-counter-starts-again-from-zero-at-.patch",
              "patches/0003-KL10-executive-address-mapping-and-physical-vectors-.patch",
-             "patches/0004-KL10-AN20-IMP-interface-TOPS-20AN-device-AN.patch"],
+             "patches/0004-KL10-AN20-IMP-interface-TOPS-20AN-device-AN.patch",
+             "patches/0005-IMP-with-the-IMP-emulator-only-the-device-unit-takes.patch",
+             "patches/0006-IMP-the-WAITS-interface-as-IMPSER-drives-it.patch",
+             "patches/0007-IMP-WAITS-interface-tell-a-restarted-IMP-that-the-ho.patch"],
       "make": ["pdp10-ka", "pdp10-ki", "pdp10-kl"],
-      "note": "PDP-10 simulators: aap's branch fable/imp with the four KL10/AN20 commits of the TOPS-20 work"
+      "note": "PDP-10 simulators: aap's branch fable/imp with the four KL10/AN20 commits of the TOPS-20 work and the three IMP commits of the WAITS work (0005 for every host in NCP mode, 0006-0007 the WAITS interface)"
     },
     "open-simh": {
       "git": "https://github.com/open-simh/simh", "ref": "87eb7d5e",
@@ -37,6 +40,11 @@
     "elf-operating-system": {
       "git": "https://github.com/pdp11/elf-operating-system", "ref": "c541130",
       "note": "the ELF sources (SAIL files)"
+    },
+    "pdp10-its-disassembler": {
+      "git": "https://github.com/larsbrinkhoff/pdp10-its-disassembler", "ref": "c745bb5",
+      "make": ["dart", "cat36"],
+      "note": "Lars Brinkhoff's PDP-10 file tools: dart and cat36 write the DART tape with WAITS's ARPANET servers (cages/waits)"
     }
   },
 
@@ -51,7 +59,11 @@
     {"number": 5,  "site": "BBN", "pos": [60.0, 11.9],
      "note": "the NCC's IMP: transit here; BBN's 1972 systems A and B (private tape: local overlay)"},
     {"number": 49, "site": "BBN", "pos": [57.0, 10.0], "note": "System C's IMP of 1975 (not in the 1972-73 map: hung on IMP 5)"},
-    {"number": 50, "site": "BBN", "state": "planned", "note": "BBN-TENEXD; only in the host tables"}
+    {"number": 50, "site": "BBN", "state": "planned", "note": "BBN-TENEXD; only in the host tables"},
+    {"number": 16, "site": "AMES", "state": "planned", "pos": [10.3, 7.9],
+     "note": "transit: STANFORD's way to SRI in the 1972-73 map; active with SU-AI (examples/su-ai.json)"},
+    {"number": 11, "site": "STANFORD", "state": "planned", "pos": [10.2, 5.0],
+     "note": "SU-AI's IMP; active with SU-AI (examples/su-ai.json)"}
   ],
 
   "lines": [
@@ -61,7 +73,9 @@
     {"imps": [12, 6], "note": "ILLINOIS-MIT"},
     {"imps": [6, 31], "note": "MIT-CCA"},
     {"imps": [31, 5], "note": "CCA-BBN"},
-    {"imps": [5, 49], "note": "IMP 49 (1975) hung on BBN's IMP 5: artistic freedom"}
+    {"imps": [5, 49], "note": "IMP 49 (1975) hung on BBN's IMP 5: artistic freedom"},
+    {"imps": [2, 16], "note": "SRI-AMES (1972-73 map); up when IMP 16 is active"},
+    {"imps": [16, 11], "note": "AMES-STANFORD (1972-73 map)"}
   ],
 
   "hosts": [
@@ -125,6 +139,13 @@
      "os": "ITS (Mathlab, from Oscar Vermeulen's ARPANET reconstruction)",
      "hardware": "KA10, 1 MW, four RP03 (pdp10-ka, set cpu its)",
      "needs": "the ITS packs of github.com/obsolescence/arpanet mini/host198 (settings.its.mini)"},
+    {"name": "SU-AI", "nicknames": ["SAIL"], "aliases": ["waits", "suai"],
+     "imp": 11, "host": 0, "state": "planned", "cage": "waits",
+     "type": "WAITS", "server": true, "user": true, "new": true,
+     "os": "WAITS 6.17/K (Stanford, 16 Aug 1974), its own NCP (IMPSER) and LOGGER/LISTNR/FTPS from SAILDART",
+     "hardware": "KA10 with WAITS's two-segment mapping, three IBM 3330-2 packs, IMP interface at device 400 (pdp10-ka, set cpu waits)",
+     "needs": "the WAITS image of Oscar Vermeulen's ARPANET reconstruction and the [NET,SYS] files from SAILDART (cages/waits/files-README.md); turn it on with examples/su-ai.json (profile su-ai)",
+     "note": "host 11 = IMP 11 host 0, as in RFC 597 and the 1972-73 map"},
     {"name": "SUMEX-AIM", "imp": 56, "host": 0, "state": "offline", "cage": "tenex", "system": "sumex",
      "type": "TENEX", "server": true, "user": true, "new": true, "table": false,
      "os": "SUMEX-AIM TENEX 1.31.82 (1977)", "hardware": "KI10, 512K, RP10 with seven RP03, two RES-10 drums (pdp10-ki)",
