@@ -3,13 +3,21 @@
 A *cage* is a directory that knows how to build, install, start, stop and
 judge one family of systems.  `arpa` knows nothing about TENEX, TOPS-20 or
 ELF itself: every system-specific step is in a cage.  The repository has
-five (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`); a cage can also live
+seven (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`, `its`,
+`waits`); a cage can also live
 anywhere on disk, which is how machines that cannot be published (BBN's 1972
 systems A and B) join a local network (README, "Local machines").  The ITS
 cage (`cages/its`) is the example of a cage around somebody else's systems:
 it runs Oscar Vermeulen's ITS directories from where they are (copies of
 their packs, a do-file derived from their own simh script) without changing
-anything there.
+anything there.  The WAITS cage (`cages/waits`, SU-AI) goes one step
+further: its system image is Oscar's too, but the network servers it lacks
+come from SAILDART, so `install` writes them on a DART tape and restores
+them with WAITS's own DART on a private boot of the fresh packs (a
+`PtyConsole` dialogue, like the ITS cage's TELNET patch); its `status`
+types one SYSTAT on an untouched CTY to see the LOGGER phantom, and its
+`stop` has no shutdown command to give, so it logs out the CTY's job and
+waits until the packs have not been written for 10 seconds.
 
 ## Where a host's cage is found
 
@@ -95,7 +103,7 @@ defaults are in `lib/arpazoo.py` (`CageBase`).
 | `install_command(node)` | the same for an install that runs in the window |
 | `env(node)` | the environment (start from `super().env(node)` = the table above) |
 | `build()` | after the sources are fetched: build tools, prepare trees |
-| `installed(node)` / `install(node)` | whether it can boot; make its disks.  `arpazoo.start_node(net, node, mode='install')` runs `install_command` in the window, `Console` waits on it, `stop_node` halts it. |
+| `installed(node)` / `install(node)` | whether it can boot; make its disks.  `arpazoo.start_node(net, node, mode='install')` runs `install_command` in the window, `Console` waits on it, `stop_node` halts it. |  `arpazoo.PtyConsole(argv, cwd, log)` runs a simulator on a pseudo-terminal with `Console`'s methods, for a private boot during `install` (cages/its, cages/waits). |
 | `after_start(node, con)` | something to type once the system runs (ELF: a RETURN to get its herald) |
 | `stop(node, con)` | halt properly; return `(ok, message)`.  `con` is a `Console`: `mark()`, `wait(regex, timeout, since=None)`, `quiet(secs)`, `tail(n)`, `text(since)`, `send(text, delay)`, `simh_prompt(wru)` |
 | `status(node, con)` | `{'state': ..., 'net': 'on'\|'off'\|None, 'evidence': [strings]}` (and, for IMPs, `lines`/`interfaces`) |

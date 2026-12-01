@@ -13,6 +13,7 @@ MIT and BBN, carry eight hosts of five kinds:
 | ELF | IMP 49 host 1 = 113 = 161 octal | ELF-I, ISI VOICE (1974) | PDP-11/45 with an ISI IMP interface |
 | LINUX | IMP 49 host 2 = 177 = 261 octal | this computer: linux-ncp | — |
 | MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (its packs, yours to supply) | KA10, ITS options, MIT IMP interface |
+| SU-AI (SAIL), optional | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (yours to supply; `planned` until you turn it on: profile `su-ai`) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
 
 The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
 Oscar's project): SRI (2) - LBL (34) - UTAH (4) - ILLINOIS (12) - MIT (6) -
@@ -20,7 +21,13 @@ CCA (31) - BBN (5); IMPs 34, 12, 31 and 5 have no hosts of ours and only
 carry traffic.  IMP 49, System C's IMP of 1975 (not on that map), hangs on
 BBN's IMP 5.  From the Linux host to UTAH-20 a message crosses 49-5-31-6-12-4.
 MIT can also be somebody else's segment (Oscar runs it: doc/for-oscar.md);
-then our net is cut in two without it.
+then our net is cut in two without it.  SU-AI, Stanford's WAITS, is
+optional (its image and network programs are yours to supply,
+`cages/waits/files-README.md`): `examples/su-ai.json` (profile `su-ai`)
+turns on IMP 11 (STANFORD) and IMP 16 (AMES) between it and SRI, as on the
+1972-73 map.  From the Linux host and from TENEX you can TELNET to it and
+log in as `NET,GUE`; its own user TELNET towards TENEX does not show the
+other side yet (`cages/waits/README.md` says what works).
 `network.json` is the description: IMPs, the lines between them, hosts with
 their addresses and what they are, where their software comes from.  `arpa`
 derives everything else from it — ports, IMP configurations, host tables in
@@ -177,6 +184,7 @@ whatever state the console is in.
     cages/elf               ELF-I: build from the SAIL sources, run on the PDP-11
     cages/linux             linux-ncp's ncpd and mail server
     cages/its               ITS from Oscar Vermeulen's ARPANET reconstruction (its packs from you)
+    cages/waits             WAITS (SU-AI): Oscar's image + SAILDART's [NET,SYS] (both from you)
     patches/                to the simulators, tenex-zoo, linux-ncp (below)
     tests/nettest.py        arpa test; tests/dummy-cage + dummy-overlay.json: the cage interface's test
     tests/web.py            arpa test --web; tests/webshot.py: headless Chromium for screenshots
@@ -700,6 +708,23 @@ itself answers, which the routing tables cannot say.
   minutes; `"settings": {"its": {"patch_telnet": false}}` skips it), see
   "From an ITS".
 
+* **waits** — `pdp10-ka` (the same tree, with `patches/0005-0007`: the
+  WAITS IMP interface) and Lars Brinkhoff's pdp10-its-disassembler (`dart`,
+  `cat36`: source `pdp10-its-disassembler`), and **two sets of files you
+  supply**: the WAITS image of Oscar's reconstruction (`mini/host11.sh`
+  names the archive; the packs `SYS000-002.ckd` and `SYSTEM.DMP.K17`) and
+  WAITS's network servers from SAILDART (`cages/waits/fetch-saildart.py
+  DIR` fetches them politely, one at a time).  Sizes, hashes and the URL
+  rule: `cages/waits/files-README.md`.  In network.local.json:
+
+      "settings": {"waits": {"dir": "/path/to/waits", "saildart": "/path/to/saildart"}}
+
+  then `arpa use su-ai` (or add `examples/su-ai.json` to your profile),
+  `arpa build`, `arpa install su-ai` (copies the packs, restores `[NET,SYS]`
+  with WAITS's DART, two minutes).  WAITS cannot idle in the simulator and
+  always runs throttled (about 3% of a core); it has no shutdown command,
+  so `arpa down` logs out the console and waits for the disks to go quiet.
+
 `arpa build` clones from the URLs in `network.json`.  On a machine that has
 local copies, an overlay can point each source at one (`"sources":
 {"tenex-zoo": {"mirror": "/path/to/clone"}}`, and for tenex-zoo's submodules
@@ -715,6 +740,8 @@ local copies, an overlay can point each source at one (`"sources":
 | `h316-udp.patch` | the H316 | tenex-zoo's, unchanged |
 | `pdp11-ii.patch` | the PDP-11 | ELF's IMP interface (findings 27) |
 | `0001`-`0004` | ka10-simh | the TOPS-20 work's KL10 fixes and the AN20 (findings 28) |
+| `0005` | ka10-simh (all PDP-10 hosts) | IMP device in NCP mode: only the device unit reads messages from the IMP; before, the Ethernet unit, started by the first send, polled as well and read a new message over the one the host was still reading (WAITS lost 70 of 256 at boot).  `arpa test` with TENEX, ITS, TOPS-20, ELF and Linux passes with it as without |
+| `0006`, `0007` | ka10-simh | the WAITS IMP interface as IMPSER drives it (interrupt channels, the STRIN/CLRWT handshake, host ready), and host ready repeated each second so a restarted IMP learns that WAITS is up; both build for the KS10 too |
 | `linux-ncp.patch` | linux-ncp | the Linux-host work's changes (branch `tenex`, 2cf13ca) |
 | `its-telnet-ncp.patch` | ITS (PDP-10/its, upstream candidate) | SYSNET;TELNET: over NCP read only the bytes that are there; before, TELNET's SIOT for 800 bytes with the "don't hang" bit, which only ITS's TCP honours, hung until 800 bytes had come, so `:NCPTN` showed nothing.  Not assembled here; cages/its applies the same change as a binary patch to SYS;TS TELNET. |
 | `linux-ncp-ready.patch` | linux-ncp | ncpd takes the IMP's ready line also from a datagram that carries nothing else.  Needed with the fixed eom patch: before, the IMP's error replies to ncpd's NOPs were what told ncpd that the IMP was up. |
