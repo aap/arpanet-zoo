@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><link rel="stylesheet" href="/css/u8.css" /><meta charset="utf-8" />
+<title>CMDS.TXT[NET,SYS]1 - www.SailDart.org</title>
+</head>
+<body id="u8body">
+<div id="tagline">perm filename CMDS.TXT[NET,SYS]1  blob <a href="CMDS.TXT[NET,SYS]1_blob">sn#106726</a> filedate 1974-06-15 generic text, type T, neo UTF8</div>
+<pre id="u8lump">al s,bh
+com netnam/com
+al net,sys
+loa host
+sa sys host
+loa listnr/com/du
+~
+loa listnr/com
+mistnr←←1
+~
+sa mistnr
+loa logger/com/du
+loa telnet/com
+~
+sa sys t
+loa telnet/com
+ftpsw←←1
+~
+sa sys ftp
+loa telnet/com
+newpro←←1
+~
+sa sys nt
+loa simper
+sa sys simper
+del /q telnet.rel,listnr.rel,simper.rel,logger.rel
+al 1,bh
+loa mail
+sa sys mail
+r fail
+remind←tty:,dsk:mail
+.P←←1
+~β
+loa remind
+al rmd,sys
+sa remind
+ren/q ↓&lt;rmnd>↓.dmp←remind.dmp
+</pre>
+</body>
+</html>

@@ -139,7 +139,9 @@ class Cage(CageBase):
         return self._setting_path('dir')
 
     def saildart_dir(self):
-        return self._setting_path('saildart')
+        # the files come with the repository (cages/waits/saildart); a setting
+        # names another directory, e.g. one filled by fetch-saildart.py
+        return self._setting_path('saildart') or os.path.join(HERE, 'saildart')
 
     def sim(self):
         return os.path.join(self.net.ext, 'ka10-simh', 'BIN', 'pdp10-ka')

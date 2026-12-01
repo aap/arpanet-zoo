@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><link rel="stylesheet" href="/css/u8.css" /><meta charset="utf-8" />
+<title>NAMES[NET,SYS]12 - www.SailDart.org</title>
+</head>
+<body id="u8body">
+<div id="tagline">perm filename NAMES[NET,SYS]12  blob <a href="NAMES[NET,SYS]12_blob">sn#105599</a> filedate 1974-06-07 generic text, type C, neo UTF8</div>
+<pre id="u8lump">COMMENT ⊗   VALID 00002 PAGES
+C REC  PAGE   DESCRIPTION
+C00001 00001
+C00002 00002	 Here we define the names (long and short) of the sites and their numbers
+C00007 ENDMK
+C⊗;
+; Here we define the names (long and short) of the sites and their numbers
+; They are in alphabetical order
+; All short names of TIPs end in T
+; This macro is used in LOGGER, LISTNR, TELNET (T and FTP), MAIL, HOST,
+; the [RMND] phantom, and SIMPER but not in FTPS
+; Please send a note to BH if you change this file.
+
+DEFINE NAMES &lt;
+X ABERDEEN,ABER,29,0
+X &lt;AFWL-TIP>,AFWLT,176,0
+X &lt;ALOHA-TIP>,ALOT,164,0
+X &lt;AMES-11>,AME11,208,0
+X &lt;AMES-67>,AME67,16,0
+X &lt;AMES-TIP>,AMET,144,0
+X &lt;ARPA-DMS>,ARPA,28,0
+X &lt;ARPA-TIP>,ARPT,156,0
+X &lt;BBN-11X>,BBN11,5,0
+X &lt;BBN-1D>,BBN1D,232,0
+X &lt;BBN-NCC>,NCC,40,0
+X &lt;BBN-PDP1>,BBN1,197,0
+X &lt;BBN-TENEX>,BBN,69,noeb
+X &lt;BBN-TENEXB>,BBNB,133,noeb
+X &lt;BBN-TESTIP>,BBNT,158,0
+X BELVOIR,BELV,27,0
+X BRL,BRL,29,0
+X &lt;CASE-10>,CASE,13,0
+X &lt;CCA-TENEX>,CCA,31,0
+X &lt;CCA-TIP>,CCAT,159,0
+X CHII,CHI,131,0
+X &lt;CMU-10A>,CMUA,78,0
+X &lt;CMU-10B>,CMU,14,0
+X &lt;CMU-11>,CMU11,142,0
+X &lt;DOCB-TIP>,DOCB,153,0
+X ETAC,ETAC,20,0
+X &lt;ETAC-TIP>,ETAT,148,0
+X FNWC,FNWC,33,0
+X &lt;FNWC-TIP>,FNWT,161,0
+X &lt;GWC-TIP>,GWCT,152,0
+X &lt;HARV-1>,HRV1,73,0
+X &lt;HARV-10>,HARV,9,0
+X &lt;HARV-11>,HRV2,137,0
+X HASKINS,HASK,197,0
+X &lt;HAWAII-500>,HA500,100,0
+X &lt;HAWAII-ALOHA>,HAAL,36,0
+X &lt;I4-TENEX>,AMES,15,0
+X &lt;I4-TENEXA>,I4TA,79,0
+X &lt;ILL-CAC>,ILL11,12,0
+X &lt;ILL-NTS>,ILNTS,76,0
+X &lt;ISI-DEVTENEX>,ISDT,150,0
+X &lt;ISI-SPEECH11>,IS11,22,0
+X LBL,LBL,34,0
+X &lt;LL-67>,LL67,10,0
+X &lt;LL-TSP>,TSP,138,0
+X &lt;LL-TX2>,TX2,74,0
+X LLANTS,LLAN,287,0
+X LLL-RISOS,RISO,21,0
+X LONDON,LOND,42,0
+X &lt;LONDON-TIP>,UKT,170,0
+X &lt;LONDON-VDH>,UKVD,234,0
+X &lt;MIT-AI>,AI,134,efcsm!noeb
+X &lt;MIT-DMS>,DMS,70,noeb!efcsm
+X &lt;MIT-ML>,ML,198,efcsm!noeb
+X &lt;MIT-MULTICS>,MLTX,44,0
+X &lt;MITRE-TIP>,MTRT,145,0
+X &lt;NBS-ICST>,NBS,19,0
+X &lt;NBS-TIP>,NBST,147,0
+X &lt;NCC-TIP>,NCCT,168,0
+X &lt;NORSAR-TIP>,NORT,169,0
+X &lt;OFFICE-1>,OFF,43,0
+X &lt;PARC-11>,PA11,160,0
+X &lt;PARC-MAXC>,MAXC,32,0
+X &lt;PARC-VTS>,VTS,96,0
+X RADC,RADC,18,0
+X &lt;RADC-TIP>,RADT,146,0
+X &lt;RAND-RCC>,RAND,7,0
+X &lt;RML-TIP>,RMLT,165,0
+X &lt;RUTGERS-TIP>,RTGT,174,0
+X SCI,SCI,45,0
+X &lt;SCRL-ELF>,SCRL,67,0
+X &lt;SDAC-44>,SDAC,26,0
+X &lt;SDAC-TIP>,SDAT,154,0
+X &lt;SDC-CC>,SDCC,72,0
+X &lt;SDC-LAB>,SDC,8,0
+X &lt;SRI-AI>,SRI,66,0
+X &lt;SRI-ARC>,NIC,2,0
+X &lt;SU-AI>,SAIL,11,noeb
+X &lt;SU-DSL>,DSL,194,0
+X &lt;SU-HP>,SUHP,75,0
+X &lt;TYMSHARE-TIP>,TYMT,171,0
+X UCB,UCB,98,0
+X &lt;UCLA-CCBS>,UCL10,129,0
+X &lt;UCLA-CCN>,CCN,65,0
+X &lt;UCLA-NMC>,NMC,1,0
+X &lt;UCSB-MOD75>,UCSB,3,0
+X &lt;UCSD-CC>,UCSD,35,0
+X &lt;UNIVAC>,ILL,76,0
+X &lt;USC-44>,USC,23,0
+X &lt;USC-ISI>,ISI,86,0
+X &lt;USC-TIP>,USCT,151,0
+X &lt;UTAH-10>,UTAH,4,0
+X &lt;UTAH-TIP>,UTAT,132,0
+X &lt;WPAFB-TIP>,WPAFT,175,0
+>
+</pre>
+</body>
+</html>

@@ -1,0 +1,1078 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><link rel="stylesheet" href="/css/u8.css" /><meta charset="utf-8" />
+<title>LISTNR[NET,SYS]21 - www.SailDart.org</title>
+</head>
+<body id="u8body">
+<div id="tagline">perm filename LISTNR[NET,SYS]21  blob <a href="LISTNR[NET,SYS]21_blob">sn#113887</a> filedate 1974-08-04 generic text, type C, neo UTF8</div>
+<pre id="u8lump">COMMENT ⊗   VALID 00019 PAGES
+C REC  PAGE   DESCRIPTION
+C00001 00001
+C00003 00002	title LISTNR
+C00006 00003	 Positions in MTAPE block
+C00008 00004	 Here is the initialize code
+C00011 00005	 Here we attempt to make connection to the caller
+C00013 00006	 Here, connections have been requested. Wait for them.
+C00016 00007	 Now for the 'illegal condition' check
+C00020 00008	 Enter main read-write loop
+C00023 00009	 Here we see if the PTY has anything to say
+C00026 00010	 Dispatch on special (≥200) characters (old protocol)
+C00028 00011	 TELNET special character handler
+C00031 00012	 Telnet command dispatches (new protocol)
+C00036 00013	 Interrupt level code
+C00037 00014	 Utility routines
+C00039 00015	 Great routine to skip if any IMP input present
+C00040 00016	 EBCDIC to ASCII table
+C00042 00017	  Routine to rename LISTNR according to name of calling site
+C00043 00018		SUBTTL	PREPARE SYSTEM STATISTICS.
+C00045 00019	 Data area
+C00047 ENDMK
+C⊗;
+title LISTNR
+subttl Server Telnet program for ARPA net
+IFNDEF NAMES,&lt;.INSERT NAMES[NET,SYS]>
+PRINTS /MISTNR(0),NEWPRO(1),OLDPRO(1),PARANOID(0)
+/
+.INSERT TTY:
+;; DCS MISTNR is -1 for socket-101 telnet server, no output trans.
+IFNDEF MISTNR,&lt;MISTNR←←0>	;default for MISTNR
+IFNDEF NEWPRO,&lt;NEWPRO←←1>	;NON ZERO FOR NEW TELNET PROTOCOL
+IFNDEF OLDPRO,&lt;OLDPRO←←1>	;ACCEPT OLD TELNET PROTOCOL
+IFNDEF PARANOID,&lt;PARANOID←←0>	;OUTPUT ALL STUFF INTO FILES
+
+ac1←2
+ac2←3
+ac3←4
+t←5
+tt←6
+ttt←7
+d←10
+e←11
+f←12
+p←17
+
+pln←←20
+array pdl[pln],obuf[3],ibuf[3]
+cstat:	0	;-1 → connection status has changed
+sttyet:	0	;when counted to 0, time to check connections
+lstchr:	0	;last character in from net
+ebcdic:	0	;-1 → do ebcdic conversion
+dmflg:	0	;-1 → data mark seen
+inscnt:	0	;count of INSs seen
+timeof:	-1	;-1 → clkint causes listnr to give up
+ifn newpro,&lt;
+nwptcm:	0	;-1 → next char is special telnet command
+nwptex:	-1	;dispatch into nwpttb for will, wont, do, dont
+whobp:	0	;byte pointer to who line buffer
+whof:	0	;-1 → need to do user who line still
+whobuf:	15⊗8+12⊗1
+	block =20
+>;newpro
+
+external jobapr,jobcni,jobtpc
+
+intpti←←001000
+intclk←←000200
+intinr←←000100
+intins←←000040
+intims←←000020
+intinp←←000010
+intmai←←004000
+
+imp←←1
+paro←←2
+pari←←3
+
+fbactl←←301
+; Positions in MTAPE block
+
+stloc←←1	; Status bits returned here
+lsloc←←2	; Local socket
+wfloc←←3	; Wait flag
+bsloc←←4	; Byte size location
+fsloc←←5	; Foreign socket
+hloc←←6		; Host number
+
+; IO error bits
+
+errbts←←0
+define X (bit,val) &lt;
+	bit←←val
+	errbts←←errbts!val
+>
+
+x(rset,400)		; Host sent us a reset
+x(ctrov,1000)		; Host overflowed our allocation
+x(hdead,2000)		; Host is dead
+x(iodend,020000)	; End of file
+x(iobktl,040000)	; Block too large
+x(iodter,100000)	; Device error
+x(ioderr,200000)	; Data error
+x(ioimpm,400000)	; Improper mode
+rfcr←←100000		; RFC has been received
+clss←←040000		; CLS sent
+clsr←←020000		; CLS received
+
+; Line characteristics bits
+
+xon←←2			; Turn off LF after CR
+fultwx←←4		; Turn off echoing (tty no echo bit)
+impbit←←1000		; This PTY is talking to an IMP
+fcs←←20			; FULL CHARACTER SET
+
+;new protocol telnet command codes
+ifn newpro,&lt;
+se←←360
+nop←←361
+datam←←362
+break←←363
+ip←←364
+ao←←365
+ayt←←366
+ec←←367
+el←←370
+ga←←371
+sb←←372
+will←←373
+wont←←374
+do←←375
+dont←←376
+iac←←377
+>;newpro
+
+pat:
+patch:	block 40
+; Here is the initialize code
+
+start:	move p,[iowd pln,pdl]
+	seto ac1,
+	getlin ac1		;get our line number
+	camn ac1,[-1]		;are we running detatched from any tty?
+	jrst start2		;  yes, everything is normal
+	move ac1,['distnr']	;  no, give us our debugging name
+	setnam ac1,
+start1:	wrcv mailbox		;  no, someone is debugging us, wait for logger
+	move ac1,mailbox+3	;someone sent us a letter!
+	came ac1,['debug?']	;was it the logger?
+	jrst start1		;  no, wait some more
+	jrst start3		;  yes
+start2:	pjob ac1,		;  yes, start doing our thing
+	movem ac1,mailbox
+IFE MISTNR,&lt;
+	move ac1,[sixbit /LISTNR/]
+>;NOT MISTNR
+IFN MISTNR,&lt;
+	move ac1,[sixbit /MISTNR/]
+>;MISTNR
+	setnam ac1,
+	movem ac1,mailbox+1
+	movni ac2,=120*=60	;we will wait for two minutes only
+	send mailhd		;send letter
+	pushj p,errkil		;  oops!
+	srcv mailbox		;read letter and skip
+	jrst	[movei ac1,0	;no lettter yet (we expect it immediately because
+				;  the logger answers at interrupt level)
+		 sleep ac1,	;sleep for 1 tick
+		 aojl ac2,.-1	;go to try again to read letter
+		 pushj p,errkil  ]	;something must be amiss
+start3:	movei ac1,intdsp
+	movem ac1,jobapr
+	movei ac1,1
+	movem ac1,sttyet
+	setzm ptylin
+	setzm cstat
+	setzm ebcdic
+	setzm insflg
+	setzm inrflg
+	setzm dmflg
+	setzm inscnt
+	setom timeof
+ifn newpro,&lt;
+	setzm nwptcm
+	setzm whof
+	setzm whobp
+	setom nwptex
+>;newpro
+	init imp,10
+	sixbit /IMP/
+	xwd obuf,ibuf
+	pushj p,errkil
+	mtape imp,[
+		=15
+		byte (6) 24,24,0,24,0
+		]		; Time out CLS, RFNM, and RFC only
+	inbuf 1,2
+	outbuf 1,2
+	movei ac1,10
+	dpb ac1,[point 6,ibuf+1,11]
+	dpb ac1,[point 6,obuf+1,11]
+	output imp,		; Dummy output to set up headers
+	aos obuf+2		; don't get out of sync
+; Here we attempt to make connection to the caller
+
+	move ac1,mailbox	;local receive socket for telnet connection
+	movem ac1,conecb+lsloc
+	move ac1,mailbox+1
+	addi ac1,3		;foreign send socket for telnet connection
+	movem ac1,conecb+fsloc
+	move ac1,mailbox+2	;host # - link #
+	lsh ac1,-10
+	movem ac1,conecb+hloc
+	setzm conecb		; Make sure we have a CONNECT code
+	mtape imp,conecb	; Make receive-side connection
+	move ac1,conecb+stloc
+	trnn ac1,-1
+	statz imp,errbts
+	pushj p,errkil
+	movei ac1,10
+	movem ac1,conecb+bsloc
+	aos conecb+lsloc	;local send socket
+	sos conecb+fsloc	;foreign receive socket
+	mtape imp,conecb
+	move ac1,conecb+stloc
+	trnn ac1,-1
+	statz imp,errbts
+	pushj p,errkil
+; Here, connections have been requested. Wait for them.
+
+	movei ac1,4
+	movem ac1,conecb	;wait for connection
+	move ac1,conecb+lsloc	;local send socket
+	movem ac1,insb+lsloc
+	subi ac1,1
+	movem ac1,inrb+lsloc	;local receive socket
+	mtape imp,conecb	;wait for send side connection
+	move ac1,conecb+1
+	tlc ac1,300000
+	tlnn ac1,300000
+	tlne ac1,060000
+	pushj p,errkil
+	statz imp,errbts
+	pushj p,errkil
+	sos conecb+lsloc
+	mtape imp,conecb	;wait for receive side connection
+	move ac1,conecb+1
+	tlc ac1,300000
+	tlnn ac1,300000
+	tlne ac1,060000
+	pushj p,errkil
+	statz imp,errbts
+	pushj p,errkil		;Cannot take more than 5 min. for connection
+	ptyget ptylin
+	pushj p,errkil
+	hrrz ac1,ptylin
+	movem ac1,ptclrb
+	ptgetl ptylin
+	movsi ac1,fultwx!impbit!fcs!xon
+	iorm ac1,ptylin+1
+	ptsetl ptylin
+
+COMMENT ⊗
+LISTNR uses the FULTWX bit to control the state of echoing of the PTY
+because the NOECHO bit in the TTY DDB is used by the program connected
+to the PTY (and hence conflicts) and, anyway, it only works when the
+PTY is not in monitor mode.  But the FULTWX bit doesn't quite do the
+right thing altogether either.  It has the problem that line feeds
+that the system inserts still get echoed.  To fix that, the XON bit
+is turned on so that the system won't insert line feeds and the
+LISTNR inserts its own line feeds.
+⊗
+; Now for the 'illegal condition' check
+
+	move	ac1,conecb+hloc	;feg number of host we connected to
+	pushj	p,salias
+IFN PARANOID,&lt;
+	push p,ac2
+	init paro,0
+	sixbit /dsk/
+	pobuf,,pibuf
+	exit
+	pjob t,
+	idivi t,=10
+	addi t,'0'
+	lsh t,6
+	addi t,'0'(tt)
+	lsh t,=24
+	movem t,pblk
+	movsi t,'tmp'
+	movem t,pblk+1
+	setzm pblk+2
+	move t,['netsys']
+	movem t,pblk+3
+parin2:	movei ac1,0
+	lookup paro,pblk
+	movni ac1,1
+	pushj p,[
+		parins:	hllzs pblk+1
+			movsi t,7000
+			movem t,pblk+2
+			move t,['netsys']
+			movem t,pblk+3
+			popj p,	]
+	enter paro,pblk
+	exit
+	jumpe ac1,parin1	;have already looked it up
+	close paro,
+	pushj p,parins
+	jrst parin2
+parin1:	ugetf paro,ac1
+	movei t,[asciz /
+∂*****************************************************************
+/]
+	pushj p,ptyp
+	acctim ac1,
+	hlrz t,ac1		;date in system date format
+	idivi t,=31
+	movei ttt,1(tt)		;day
+	idivi t,=12		;year-1964
+	movei d,1(tt)		;month
+	pushj p,pdec
+	movei tt,"/"
+	pushj p,pout
+	movei d,(ttt)
+	pushj p,pdec
+	movei tt,"/"
+	pushj p,pout
+	movei d,=64(t)
+	pushj p,pdec
+	movei tt,11
+	pushj p,pout
+	hrrz ac1,ac1
+	idivi ac1,=60
+	move t,ac2		;seconds
+	idivi ac1,=60		;hours, ac2 = minutes
+	movei d,(ac1)
+	pushj p,pdec
+	movei tt,":"
+	pushj p,pout
+	movei d,(ac2)
+	pushj p,pdec
+	movei tt,":"
+	pushj p,pout
+	movei d,(t)
+	pushj p,pdec
+	movei tt,11
+	pushj p,pout
+	pop p,t			;sixbit of host name
+	pushj p,psix
+	move t,[' host ']
+	pushj p,psix
+	move d,conecb+hloc
+	pushj p,pdec
+	movei t,[asciz /.
+/]
+	pushj p,ptyp
+>
+	movsi	ac1,intpti!intinp!intinr!intins!intims
+	intmsk	1,[intins!intinr!intims!intclk,,0]
+	intenb	ac1,
+	movei	ac1,fbactl		; See if librascore lives
+	peek	ac1,
+	peek	ac1,			;get FBACT
+	jumpn	ac1,nofb
+	pushj	p,impstr		; Flush him
+	asciz	%
+SU-AI
+Our swapping disk is down.
+Our capacity is correspondingly reduced.
+Please try again later.
+
+%
+	jrst nofb
+
+UFLUSH:	out imp,			; Dump out message
+	movei ac1,=5			; Flush user
+	sleep ac1,
+	exit				; Goodbye cruel system
+
+; Give system status
+
+NOFB:	PUSHJ	P,SYSTAT		;TELL HIM SYSTEM STATUS.
+	PUSHJ	P,IMPSTR		;HERE ONLY IF ALLOWED.
+	ASCIZ	%
+SU-AI 3.7, EXEC %
+	MOVEI	AC3,227
+	PEEK	AC3,
+FOOBAZ:	MOVEI	AC2,(AC3)
+	PEEK	AC2,
+	TRZ	AC2,1			;DRD
+	PUSH	P,AC2
+FOOBAR:	MOVEI	AC1,0
+	LSHC	AC1,7
+	PUSHJ	P,IMPOUT
+	JUMPN	AC2,FOOBAR
+	POP	P,AC2
+	TRNE	AC2,376
+	AOJA	AC3,FOOBAZ
+
+	PUSHJ	P,IMPSTR
+	ASCIZ	/.
+Please type "HELP ARPA&lt;return>".
+
+./
+; Enter main read-write loop
+
+cagin:	clkint 1,=30*=60*=60
+	skipn insflg
+	jrst cagin1
+	setzm insflg
+	skipn dmflg
+	aosa inscnt
+	setzm dmflg
+cagin1:	skipe cstat		; Any status change?
+	jrst chksta		; Yes
+	pushj p,inpskp		; Any IMP input
+	jrst ptcheck		; No, check PTY
+	pushj p,impget
+	pushj p,errkil		; Error bits or EOF
+	jumpe ac1,cagin
+	skipe dmflg
+	jrst ptcheck		; data mark but no ins...hold up imp input
+ifn newpro,&lt;
+	skipe nwptcm
+	jrst spcnxt
+>;newpro
+	trne ac1,200
+	jrst spcchr
+aftspc:	skiple inscnt
+	jrst cagin
+	skipe ebcdic		; Different code?
+	move ac1,ebctab(ac1)	; Yes, map it
+aftsp1:	movem ac1,ptylin+1
+IFN PARANOID,&lt;
+	move tt,ac1
+	pushj p,pout
+>
+	cain ac1,3
+	jrst [	ptjobx ptclrb		;clear input buffer on ↑c
+		ptwr1w ptylin
+		jrst aftsp2	]
+aftsp2:	ptwr1s ptylin
+	jrst nofit
+cdone:	cain ac1,15
+	jrst [	movei ac1,12
+		jrst aftsp1]
+ifn newpro,&lt;
+	pushj p,whochk
+	jrst ptygt1
+>;newpro
+	ptrd1s ptylin
+	jrst cagin
+	jrst ptygot
+; Here we see if the PTY has anything to say
+
+ptcheck:
+ifn newpro,&lt;
+	pushj p,whochk
+	jrst ptygt1
+>;newpro
+	ptrd1s ptylin
+	jrst iwait
+ptygot:	skipe ac1,ptylin+1
+ptygt1:	pushj p,impout
+	jrst cagin
+
+iwait:	ldb ac1,[410300,,obuf+1]
+	movei ac2,1
+	lsh ac2,(ac1)
+	subi ac2,1
+	iorm ac2,@obuf+1
+	out imp,
+	aosa obuf+2		;keep impout in sync
+	pushj p,errkil
+	intmsk 1,[0]
+	skipe insflg
+	jrst watins
+	skipe cstat
+	jrst chksta
+	imstw [xwd intpti!intinp!intinr!intins!intims!intclk,0 ↔ 1]
+	skipn cstat		; Has connection status changed?
+	jrst cagin
+chksta:	mtape imp,sttblk	; Get connection status
+	move ac1,sttblk+1
+	ior ac1,sttblk+2
+	tlne ac1,clsr!clss	; Close received?
+	pushj p,errkil		; Yes, quit now
+	setzm cstat
+watins:	intmsk 1,[intins!intinr!intims!intclk,,0]
+	jrst cagin
+
+; Get here on no room for PTY character
+
+nofit:	setzm timeof
+	clkint 1,2*=60		; Sleep for two seconds
+	movei ac1,=30*=30
+wait:	iwait
+	ptwr1s ptylin
+	sojg ac1,wait
+	jumpe ac1,errkil
+	clkint 1,=30*=60*=60
+	setom timeof
+	move ac1,ptylin+1	;get character back
+	jrst cdone
+; Dispatch on special (≥200) characters (old protocol)
+
+spcchr:
+ifn newpro,&lt;
+	caie ac1,iac
+	jrst spcchs
+spcsnw:	setom nwptcm
+	jrst cagin
+spcchs:
+>;newpro
+ifn oldpro,&lt;
+	cain ac1,202	; X'82'
+	jrst cagin	; Noop
+	cain ac1,200	; X'80'
+	jrst spcdm	; Data mark
+	cain ac1,201	; X'81'
+	jrst spcip	; Break or attention
+	cain ac1,203	; X'83'
+	jrst noecho	; Inhibit echoing
+	cain ac1,204	; X'84'
+	jrst echo	; Begin echoing
+	cain ac1,240	; X'A0'
+	jrst sascii	; Set ascii mode
+	cain ac1,242	; X'A2'
+	jrst sebcd	; EBCDIC character set
+	cain ac1,205	; X'85'
+	jrst cagin	; Hide our input, doesn't make sense to LISTNR
+	cain ac1,243	; X'A3'
+	jrst cagin	; I'll use your code
+	cain ac1,244	; X'A4'
+	jrst cagin	; I'll use my code
+	cain ac1,241	; X'A1'
+	jrst cagin	; Transparent mode
+	skipn ebcdic	; In IBM mode?
+	jrst cagin	; No
+	jrst aftspc	; Yes, might be a character
+; TELNET special character handler
+
+sascii:	setzm ebcdic
+	jrst cagin
+
+sebcd:	setom ebcdic
+	jrst cagin
+
+>;oldpro
+
+echo:	ptgetl ptylin
+	movsi ac1,fultwx
+	andcam ac1,ptylin+1
+	ptsetl ptylin
+	jrst cagin
+
+noecho:	ptgetl ptylin
+	movsi ac1,fultwx
+	iorm ac1,ptylin+1
+	ptsetl ptylin
+	jrst cagin
+
+IFN PARANOID,&lt;
+pdec:	idivi d,=10
+	jumpe d,pdec1
+	hrlm e,(p)
+	pushj p,pdec
+	hlrz e,(p)
+pdec1:	movei tt,"0"(e)
+pout:	sosg pobuf+2
+	pushj p,pouto
+	idpb tt,pobuf+1
+	popj p,
+
+pouto:	out paro,
+	jrst .+2
+	exit
+	mtape paro,updret	;update retrieval
+	popj p,
+
+psix:	move ttt,[440600,,t]
+psix1:	ildb tt,ttt
+	addi tt,40
+	pushj p,pout
+	tlne ttt,770000
+	jrst psix1
+	popj p,
+
+ptyp:	hrli t,440700
+ptyp1:	ildb tt,t
+	jumpe tt,cpopj
+	pushj p,pout
+	jrst ptyp1
+
+cpars:	move t,['netsys']
+	movem t,pcblk+3
+	hllzs pcblk+1
+	movsi t,7000
+	movem t,pcblk+2
+	popj p,
+
+parcls:	output paro,
+	init pari,0
+	sixbit /dsk/
+	pcbuf,,pdbuf
+	exit
+parcl1:	pushj p,cpars
+	lookup pari,pcblk
+	jrst cparw
+parcl2:	pushj p,cpars
+	enter pari,pcblk
+	jrst cparw1
+	ugetf pari,ac1		;go to eof
+	useti paro,1
+parcl3:	pushj p,parg
+	jrst parcl4
+	pushj p,parp
+	jrst parcl3
+parcl4:	releas pari,
+	close paro,
+	setzm pblk
+	move t,['netsys']
+	movem t,pblk+3
+	rename paro,pblk	;delete tmp file
+	exit
+	popj p,
+
+cparw1:	hrrz ac1,pcblk+1
+	caie ac1,3		;file busy
+	exit
+	close pari,
+	jrst cparw2
+
+cparw:	hrrz ac1,pcblk+1
+	caie ac1,3		;file busy
+	jrst parcl2
+cparw2:	movei ac1,2
+	sleep ac1,
+	jrst parcl1
+
+parg:	sosg pibuf+2
+	in paro,
+	jrst .+2
+	popj p,
+	ildb tt,pibuf+1
+	jrst cpopj1
+
+parp:	sosg pcbuf+2
+	out pari,
+	jrst .+2
+	jrst 4,.
+	idpb tt,pcbuf+1
+	popj p,
+>
+; Telnet command dispatches (new protocol)
+
+ifn newpro,&lt;
+spcnxt:	setzm nwptcm
+	skiple ac2,nwptex
+	jrst @nwpttb(ac2)
+	movsi ac2,-ncmds
+spcnx1:	came ac1,cmtbl(ac2)
+	aobjn ac2,spcnx1
+	jumpl ac2,@cmdsp(ac2)
+	jrst cagin
+
+nwpttb:	nwwi		;will
+	nwwo		;wont
+	nwdo		;do
+	nwdn		;dont
+
+cmtbl:	ip		;interrupt process
+	ao		;abort output
+	break		;break
+	datam		;data mark
+	ayt		;are you there?
+	will
+	wont
+	do
+	dont
+ncmds←←.-cmtbl
+
+cmdsp:	spcip
+	spcao
+	spcip
+	spcdm
+	spcayt
+	spcwi
+	spcwo
+	spcdo
+	spcdn
+ifn .-cmdsp-ncmds,&lt;error at cmdsp>
+
+spcao:	movei ac1,"O"-100
+	movem ac1,ptylin+1
+	ptwr1w ptylin		;send ↑O to pty
+	movei ac1,iac
+	pushj p,impout
+	movei ac1,datam
+	pushj p,impout		;send telnet synch
+	mtape imp,insb		;send ins
+	jrst cagin
+
+spcayt:	hrroi ac1,whobuf+1
+	who ac1,		;get system who line
+	move ac1,[170700,,whobuf]
+	movem ac1,whobp
+	setom whof
+	jrst cagin
+
+whochk:	skipn whobp
+	jrst cpopj1
+whock1:	ildb ac1,whobp
+	jumpn ac1,cpopj
+	setzm whobp
+	skipn whof
+	popj p,
+	setzm whof
+	hrrz ac1,ptylin
+	ttyjob ac1,		;must do this every time
+	trnn ac1,-1
+	popj p,			;no controlling job
+	hrlzi ac1,(ac1)
+	hrri ac1,whobuf+1
+	who ac1,
+	move ac1,[440700,,whobuf+1]
+	movem ac1,whobp
+	jrst whock1
+
+spcdn:	skipa ac1,[3]
+spcdo:	movei ac1,2
+	jrst spcexs
+spcwi:	tdza ac1,ac1
+spcwo:	movei ac1,1
+spcexs:	movem ac1,nwptex
+	jrst spcsnw
+
+nwwi:	caie ac1,1		;skip if echo option
+	jrst nwex1
+nwwiec:	movei ac1,iac		;they think they are going to echo
+	pushj p,impout		;back to us the chars we send them.
+	movei ac1,dont		;they must be confused, so tell them
+	pushj p,impout		;not to do it.  or positive response
+	movei ac1,1		;to their bright idea of not echoing
+	pushj p,impout		;back to us
+nwex:	setom nwptex
+	jrst cagin
+
+nwwo:	caie ac1,1		;skip if echo option
+	jrst nwex1
+	jrst nwwiec		;he is telling us he won't echo back, ok.
+
+nwdo:	caie ac1,1		;skip if echo option
+	jrst nwex3		;some other option
+	movei ac1,iac
+	pushj p,impout
+	movei ac1,will
+	pushj p,impout
+	movei ac1,1
+	pushj p,impout		;send iac will echo
+	setom nwptex
+	jrst echo
+
+nwdn:	caie ac1,1		;skip if echo option
+	jrst nwex2
+	movei ac1,iac
+	pushj p,impout
+	movei ac1,wont
+	pushj p,impout
+	movei ac1,1
+	pushj p,impout		;send iac wont echo
+	setom nwptex
+	jrst noecho
+
+nwex1:	hrli ac1,dont		;say dont x
+nwexx:	push p,ac1
+	movei ac1,iac
+	pushj p,impout
+	hlrz ac1,(p)
+	pushj p,impout
+	pop p,ac1
+	pushj p,impout
+	jrst nwex
+
+nwex2:	hrli ac1,wont		;say wont x
+	jrst nwexx
+
+nwex3:	caie ac1,3		;want us to do 3?
+	jrst nwex2		;no, say wont x
+nwex4:	hrli ac1,will		;yes
+	jrst nwexx		;say will x
+
+>;newpro
+
+spcip:	movei ac1,3
+	movem ac1,ptylin+1
+	ptwr1w ptylin
+	ptwr1w ptylin		;send two, they're small
+	jrst cagin
+
+spcdm:	skipe inscnt
+	sosa inscnt
+	setom dmflg
+	jrst cagin
+; Interrupt level code
+
+intdsp:	intmsk 1,[intins!intinr!intims!intclk,,0]
+	move ac1,jobcni
+	skipe timeof
+	tlnn ac1,intclk
+	jrst intds1
+	jrst intds2
+intds1:	tlne ac1,intinr!intins
+	jrst insr
+	tlne ac1,intims
+	setom cstat		; Status change interrupt
+	dismis
+
+insr:	uwait
+	debreak
+	mtape imp,inttst
+	jrst 2,@jobtpc
+
+intds2:	movei ac1,0
+	intenb ac1,
+	debreak
+	move p,[-pln,,pdl-1]
+	pushj p,errkil
+	exit
+
+inttst:	14
+insflg:	0
+inrflg:	0
+; Utility routines
+
+errkil:	movei ac1,0
+	intenb ac1,
+	mtape imp,[	17	;set up alloc time out so don't hang forever
+			byte (6) 24,24,24,24,0	]
+	close imp,
+	releas imp,
+IFN PARANOID,&lt;	pushj p,parcls	>
+	skipe ptylin
+	ptyrel ptylin
+	exit
+
+impget:	sosg imp,ibuf+2
+	jrst impge1
+impge2:	ildb ac1,ibuf+1
+	cain ac1,176
+	movei ac1,"~"
+	cain ac1,175
+	movei ac1,"{ }"&177
+	cain ac1,33
+	movei ac1,175
+	jumpe ac1,cpopj1	;for now, violate protocol about cr nul lf
+	move ac2,lstchr
+	movem ac1,lstchr
+	cain ac2,15
+	caie ac1,12
+	jrst cpopj1
+	movei ac1,0		;treat lf after cr as null char
+cpopj1:	aos (p)
+	popj p,
+
+impge1:	in 1,
+	jrst impge2
+	popj p,
+
+impout:	
+IFE MISTNR, &lt;
+	jumpe ac1,cpopj
+>;¬ MISTNR
+	sosg imp,obuf+2
+	out imp,
+	jrst impou1
+	pushj p,errkil
+impou1:
+IFE MISTNR,&lt;
+	push p,ac1
+	cain ac1,175
+	movei ac1,33
+	cain ac1,"{ }"&177
+	movei ac1,175
+	cain ac1,"~"
+	movei ac1,176
+	idpb ac1,obuf+1
+	pop p,ac1
+>;¬ MISTNR
+IFN MISTNR,&lt;
+	idpb ac1,obuf+1
+>;MISTNR
+cpopj:	popj p,
+
+
+impstr:	pop p,ac2
+	hrli ac2,440700
+impstl:	ildb ac1,ac2
+	jumpe ac1,1(ac2)
+	pushj p,impout
+	jrst impstl
+; Great routine to skip if any IMP input present
+
+inpskp:	move ac1,ibuf+2
+	caile ac1,1
+	jrst cpopj1
+	hrrz ac1,ibuf
+	hrrz ac1,(ac1)
+	skipge (ac1)
+	jrst cpopj1
+	mtape imp,[10]
+	popj p,
+	jrst cpopj1
+; EBCDIC to ASCII table
+
+ebctab:
+
+0 ↔ "↓" ↔ "α" ↔ "β" ↔ 0 ↔ "¬" ↔ 0 ↔ 177		; X'00' to X'07'
+0 ↔ 0 ↔ 0 ↔ 13 ↔ 14 ↔ 15 ↔ "∞" ↔ "∂"		; X'08' to X'0F'
+"⊂" ↔ "⊃" ↔ "∩" ↔ "∪" ↔ 0 ↔ 0 ↔ 177 ↔ 0		; X'10' to X'17'
+0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0			; X'18' to X'1F'
+0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 12 ↔ "¬"		; X'20' to X'27'
+0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ "ε" ↔ "π"		; X'28' to X'2F'
+0 ↔ 0 ↔ "∞" ↔ 0 ↔ 0 ↔ "=" ↔ "0" ↔ "∧"		; X'30' to X'37'
+0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0			; X'38' to X'3F'
+0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0			; X'40' to X'47'
+0 ↔ 0 ↔ 0 ↔ 0 ↔ "&lt;" ↔ "(" ↔ "+" ↔ "|"		; X'48' to X'4F'
+"&" ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0			; X'50' to X'57'
+0 ↔ 0 ↔ "!" ↔ "$" ↔ "*" ↔ ")" ↔ ";" ↔ "¬"	; X'58' to X'5F'
+"-" ↔ "/" ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0 ↔ 0		; X'60' to X'67'
+0 ↔ 0 ↔ "|" ↔ 0 ↔ "%" ↔ "_" ↔ ">" ↔ "?"		; X'68' to X'6F'
+0 ↔ 0 ↔ 0 ↔ "/" ↔ "'" ↔ 0 ↔ "," ↔ 0		; X'70' to X'77'
+0 ↔ "`" ↔ ":" ↔ "#" ↔ "@" ↔ "'" ↔ "=" ↔ 42	; X'78' to X'7F'
+0 ↔ "a" ↔ "b" ↔ "c" ↔ "d" ↔ "e" ↔ "f" ↔ "g"	; X'80' to X'87'
+"h" ↔ "i" ↔ "↑" ↔ "≤" ↔ "(" ↔ "+" ↔ "+"		; X'88' to X'8F'
+0 ↔ "j" ↔ "k" ↔ "l" ↔ "m" ↔ "n" ↔ "o" ↔ "p"	; X'90' to X'97'
+"q" ↔ "r" ↔ 0 ↔ "}" ↔ 0 ↔ ")" ↔ 0 ↔ 0		; X'98' to X'9F'
+
+
+;;  Routine to rename LISTNR according to name of calling site
+
+salias:	movsi	ac2,-nsites	;Set ALIAS routine
+	camn	ac1,sitabl(ac2)	;c(ac1) is number of calling site
+	jrst	saliat		;found it in table
+	aobjn	ac2,salias+1	;loop for next
+	skipa	ac2,['l-anon']	;not found, use ANONymous name
+saliat:	move	ac2,nmtabl(ac2)
+	call	ac2,['setnam']
+	popj	p,
+
+; See file NAMES for Sites
+	define x(a,name,number,b) &lt;=number>
+sitabl:	names
+nsites ←← .-sitabl
+	define x(a,name,number,b) 	&lt;foo ←← .
+					sixbit /l-name/
+					ifl foo+1-., &lt;org .-1> >
+nmtabl:	names
+	SUBTTL	PREPARE SYSTEM STATISTICS.
+A←←AC1
+B←←AC2
+C←←AC3
+SYSTAT:
+	MOVEI	A,210
+	PEEK	A,			;BASE OF JBTSTS
+	HRLI	A,A			;SET FOR INDEXING
+	MOVEM	A,JBTSTS		;SAVE IT
+	MOVEI	A,231			;PEEK
+	PEEK	A,
+	HRLI	A,A			;THE BASE OF JOBQUE
+	MOVEM	A,JOBQUE		;SAVE IT.
+	MOVEI	A,222
+	PEEK	A,
+	MOVEM	A,JOBN			;SAVE JOBN.
+	SETZB	A,C			;FOR ALL JOBS...
+SYS.1:	MOVEI	B,@JBTSTS
+	PEEK	B,
+	TLNN	B,40000			;JNA?
+	JRST	SYS.2			;FREE SLOT.
+	ADDI	C,1
+	MOVEI	B,@JOBQUE
+	PEEK	B,
+	MOVM	B,B
+	CAIN	B,6
+	JRST	SYS.1A			;COUNT DIOWQ AS A RUN QUEUE TOO.
+	CAIE	B,14
+	CAIN	B,15
+SYS.1A:	ADDI	C,1000			;COUNT RUNQ+TQ
+SYS.2:	CAMGE	A,JOBN
+	AOJA	A,SYS.1
+	MOVEM	C,SVSTAT
+	ANDI	C,777
+	MOVE	A,C
+	MOVE	A,SVSTAT
+	ANDI	A,777
+	CAIGE	A,=40
+	POPJ	P,
+	MOVE	A,CONECB+HLOC
+	CAIN	A,206
+	JRST	GOODGY
+	PUSHJ	P,IMPSTR
+	ASCIZ	/
+Stanford University Artificial Intelligence Project.
+Our system is very heavily loaded right now, please
+close your connection and try again later.
+/
+	POPJ	P,
+
+GOODGY:	PUSHJ	P,IMPSTR
+	ASCIZ 	/
+Stanford University Artificial Intelligence Project.
+Our system is heavily loaded, but since you're such good guys...
+/
+	POPJ	P,
+; Data area
+SVSTAT:	0
+JBTSTS:	0
+JOBN:	0
+JOBQUE:	0
+
+noimp:	outstr [asciz ⊗Couldn't INIT IMP
+⊗]
+	pushj p,errkil
+
+mailhd:	sixbit /LOGGER/
+	mailbox
+array mailbox[=32]
+
+conecb:	0
+	0	; status
+	0	; Local socket
+	0	; wait flag
+	10	; byte size
+	0	; foreign socket
+	0	; host number
+
+ptylin:	0
+	0
+
+ptclrb:	0
+	sixbit /clrbfi/
+
+inrb:	11
+	0	; status
+	0	; Local receive socket
+insb:	11
+	0
+	0	; Local send socket
+sttblk:	2
+	0	; Send status
+	0	; Receive status
+
+IFN PARANOID,&lt;
+updret:	sixbit /godmod/
+	17
+pblk:	block 4
+pobuf:	block 3
+pibuf:	block 3
+pcbuf:	block 3
+pdbuf:	block 3
+pcblk:	sixbit /net/
+	sixbit /log/
+	0
+	sixbit /netsys/
+>
+
+end start
+</pre>
+</body>
+</html>

@@ -710,14 +710,14 @@ itself answers, which the routing tables cannot say.
 
 * **waits** — `pdp10-ka` (the same tree, with `patches/0005-0007`: the
   WAITS IMP interface) and Lars Brinkhoff's pdp10-its-disassembler (`dart`,
-  `cat36`: source `pdp10-its-disassembler`), and **two sets of files you
+  `cat36`: source `pdp10-its-disassembler`), and **one set of files you
   supply**: the WAITS image of Oscar's reconstruction (`mini/host11.sh`
-  names the archive; the packs `SYS000-002.ckd` and `SYSTEM.DMP.K17`) and
-  WAITS's network servers from SAILDART (`cages/waits/fetch-saildart.py
-  DIR` fetches them politely, one at a time).  Sizes, hashes and the URL
-  rule: `cages/waits/files-README.md`.  In network.local.json:
+  names the archive; the packs `SYS000-002.ckd` and `SYSTEM.DMP.K17`).
+  WAITS's network servers, which the packs lack, are in the repository
+  (`cages/waits/saildart`, from SAILDART; sizes, hashes and the URL rule:
+  `cages/waits/files-README.md`).  In network.local.json:
 
-      "settings": {"waits": {"dir": "/path/to/waits", "saildart": "/path/to/saildart"}}
+      "settings": {"waits": {"dir": "/path/to/waits"}}
 
   then `arpa use su-ai` (or add `examples/su-ai.json` to your profile),
   `arpa build`, `arpa install su-ai` (copies the packs, restores `[NET,SYS]`

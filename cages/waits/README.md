@@ -8,22 +8,19 @@ LISTNR and FTPS of August 1974.  IMP 11 hangs on IMP 2 (SRI) through IMP 16
 (AMES), as in the 1972-73 map.
 
 SU-AI is `planned` in `network.json`: the system is not ours to hand out.
-You supply two sets of files (`files-README.md`):
+You supply one set of files (`files-README.md`): the WAITS system image of
+Oscar Vermeulen's ARPANET reconstruction (github.com/obsolescence/arpanet,
+`mini/host11.sh` names the archive): three 3330 packs and the monitor.
 
-* the WAITS system image of Oscar Vermeulen's ARPANET reconstruction
-  (github.com/obsolescence/arpanet, `mini/host11.sh` names the archive):
-  three 3330 packs and the monitor;
-* WAITS's network programs from SAILDART, `[NET,SYS]`, which the packs lack:
-  `fetch-saildart.py DIR` fetches them, one at a time.
+WAITS's network programs, `[NET,SYS]`, which the packs lack, come with this
+repository: `saildart/`, ten small files from SAILDART (`saildart/README.md`
+says where they are from).  `arpa install` puts them on the disk.
 
 ## Getting SU-AI running
 
-    python3 cages/waits/fetch-saildart.py ~/waits-saildart      # once; polite, 10 s between files
+In `network.local.json`:
 
-then in `network.local.json`:
-
-    "settings": {"waits": {"dir": "/path/to/arpanet/mini/host11",
-                           "saildart": "/home/you/waits-saildart"}}
+    "settings": {"waits": {"dir": "/path/to/arpanet/mini/host11"}}
 
 and
 

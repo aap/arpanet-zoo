@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><link rel="stylesheet" href="/css/u8.css" /><meta charset="utf-8" />
+<title>ARPA[NET,SYS] - www.SailDart.org</title>
+</head>
+<body id="u8body">
+<div id="tagline">perm filename ARPA[NET,SYS]  blob <a href="ARPA[NET,SYS]_blob">sn#000564</a> filedate 1972-10-05 generic text, type T, neo UTF8</div>
+<pre id="u8lump">COMMENT ⊗   VALID 00008 PAGES 
+RECORD PAGE   DESCRIPTION
+ 00001 00001
+ 00002 00002	AMET
+ 00003 00003	BBN
+ 00004 00004	CMU
+ 00005 00005	DM
+ 00006 00006	ML
+ 00007 00007	TENNEX
+ 00008 00008	UTAH
+ 00009 ENDMK
+⊗;
+AMET
+dial 965-0770 (last digit may vary somewhat)
+type E
+@H &lt;decimal site number> &lt;line feed>
+@L&lt;lf> (to make connection)
+@c&lt;lf> (to close  "  )
+BBN
+ICCC
+ICCC
+1
+CMU
+N910DS52
+SADSAC
+DM
+type LOGIN 11XXX
+	TELNET
+	SUM
+	HIS SAIL
+ML
+type :LOGIN &lt;NAME>
+:TELNET
+13
+:LOGOUT
+TENNEX
+@LOGIN
+@SNDMSG to some mail to someone
+@LOGOUT
+UTAH
+type LOG NETWORK-USER&lt;CR>
+it will respond (PASSWORD)
+password is NETPSWD
+account is 1200
+</pre>
+</body>
+</html>

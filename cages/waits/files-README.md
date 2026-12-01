@@ -1,11 +1,12 @@
-# The files SU-AI needs (not in this repository)
+# The files SU-AI needs
 
-The WAITS cage runs Stanford's system from two sets of files that you get
-yourself and keep outside the repository.  Tell arpa where they are in your
-`network.local.json`:
+The WAITS cage runs Stanford's system from two sets of files.  The system
+image you get yourself and keep outside the repository (section 1); the
+network programs are in `saildart/` here (section 2; `settings.waits.saildart`
+names another directory if you want to use files you fetched yourself).  Tell
+arpa where the image is in your `network.local.json`:
 
-    "settings": {"waits": {"dir": "/path/to/waits",
-                           "saildart": "/path/to/saildart"}}
+    "settings": {"waits": {"dir": "/path/to/waits"}}
 
 `arpa install su-ai` copies what it needs from there (the packs
 copy-on-write where the file system can) and never writes into either
