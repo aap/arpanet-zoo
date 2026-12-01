@@ -955,6 +955,119 @@ class Console:
         return False
 
 
+class PtyConsole:
+    """A simulator run on a pseudo-terminal, with the methods of Console that
+    a cage's dialogues use, for a private boot before the node has a window
+    (cages/its patch_telnet, cages/waits install)."""
+
+    def __init__(self, argv, cwd, log):
+        import pty
+        import threading
+        self.buf = b''
+        self.lock = threading.Lock()
+        self.logf = open(log, 'wb')
+        self.master, slave = pty.openpty()
+        self.p = subprocess.Popen(argv, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
+                                  start_new_session=True, close_fds=True)
+        os.close(slave)
+        self.pos = 0
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        while True:
+            try:
+                b = os.read(self.master, 4096)
+            except OSError:
+                return
+            if not b:
+                return
+            with self.lock:
+                self.buf += b
+            self.logf.write(b)
+            self.logf.flush()
+
+    def _text(self, start):
+        with self.lock:
+            b = self.buf[start:] if start >= 0 else self.buf[start:]
+        return b.decode('latin-1').replace('\0', '').replace('\177', '').replace('\007', '')
+
+    def alive(self):
+        return self.p.poll() is None
+
+    def mark(self):
+        with self.lock:
+            self.pos = len(self.buf)
+        return self.pos
+
+    def text(self, since=None):
+        return self._text(self.pos if since is None else since)
+
+    def tail(self, n=300):
+        return self._text(-n).replace('\r', '')
+
+    def wait(self, pattern, timeout=30, since=None, flags=0):
+        start = self.pos if since is None else since
+        end = time.time() + timeout
+        rx = re.compile(pattern, flags)
+        while True:
+            m = rx.search(self._text(start))
+            if m:
+                return m
+            if time.time() > end or not self.alive():
+                return None
+            time.sleep(0.3)
+
+    def quiet(self, secs=2, timeout=20):
+        end = time.time() + timeout
+        with self.lock:
+            last = len(self.buf)
+        t = time.time()
+        while time.time() < end:
+            time.sleep(0.3)
+            with self.lock:
+                n = len(self.buf)
+            if n != last:
+                last, t = n, time.time()
+            elif time.time() - t >= secs:
+                return True
+        return False
+
+    def send(self, text, delay=0.12):
+        if isinstance(text, str):
+            text = text.encode('latin-1')
+        if delay <= 0:
+            os.write(self.master, text)
+            return
+        for b in text:
+            os.write(self.master, bytes([b]))
+            time.sleep(delay)
+
+    def simh_prompt(self, wru=b'\034', tries=2):
+        for _ in range(tries):
+            m = self.mark()
+            self.send(wru, 0)
+            if self.wait(r'sim> ', 5, since=m):
+                self.quiet(1, 5)
+                return True
+        return False
+
+    def close(self, timeout=20):
+        try:
+            self.p.wait(timeout)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def kill(self):
+        if self.alive():
+            self.p.kill()
+            self.p.wait()
+        try:
+            os.close(self.master)
+        except OSError:
+            pass
+        self.logf.close()
+
+
 # ---------------------------------------------------------------------------
 # Processes: the pid of each node's window process, checked through /proc.
 
