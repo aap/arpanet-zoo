@@ -18,6 +18,11 @@ says what to type.
   `../peers/mit.json` (their `arpa export`; `peers/` is gitignored).  Our
   lines 12-6 and 6-31 become the joining lines.  Without their segment our
   net is cut in two between IMP 12 and IMP 31.
+* `su-ai.json` (profile `su-ai`): turns on SU-AI, WAITS on host 11 (IMP 11,
+  STANFORD), with IMP 16 (AMES) between it and IMP 2 (SRI), as in the
+  1972-73 map.  The WAITS image and SAILDART's network programs are the
+  user's own (`cages/waits/files-README.md`); add this overlay to a
+  profile of your own in `profiles.local.json` to combine it with others.
 * `segment-mit.json` (profile `segment-mit`, standalone, mode B, their side):
   the MIT segment as Oscar Vermeulen runs it (doc/for-oscar.md): IMP 6 with
   the ITS hosts, the lines to our IMPs 12 and 31, our export imported from

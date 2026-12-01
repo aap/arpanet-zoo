@@ -1,0 +1,10 @@
+{
+  "note": "SU-AI on: WAITS (cages/waits) as host 11 on IMP 11 (STANFORD), which hangs on IMP 2 (SRI) through IMP 16 (AMES), as in the 1972-73 map.  Needs settings.waits.dir and settings.waits.saildart in network.local.json (cages/waits/files-README.md), then arpa build, arpa install su-ai.",
+  "imps": [
+    {"number": 16, "state": "active"},
+    {"number": 11, "state": "active"}
+  ],
+  "hosts": [
+    {"name": "SU-AI", "state": "active"}
+  ]
+}

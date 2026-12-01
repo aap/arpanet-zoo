@@ -1,0 +1,18 @@
+# WAITS's ARPANET programs, [NET,SYS] of the SAIL disk, as SAILDART (www.saildart.org) has them.
+# The waits cage puts these on a DART tape and restores them into [NET,SYS] at arpa install.
+# file: the name in the user's settings.waits.saildart directory (fetch-saildart.py writes these names)
+# name: the file's name on WAITS; rev: SAILDART revision ("-": the newest, unnumbered); date: SAILDART's filedate
+#   ("-": not recorded; the tape then gets 1974-08-07); kind: dmp (SAILDART's _octal listing, one word per line) or
+#   txt (SAILDART's HTML page of a text file); need: required or optional; words: of a dmp
+# URL rule: https://www.saildart.org/NAME[NET,SYS]REV, + "_octal" for a .DMP; the newest revision has no REV.
+#file	name	rev	date	kind	need	words	bytes	sha256	url
+LOGGER.DMPr14_octal	LOGGER.DMP	14	1974-08-07T00:28	dmp	required	1446	18798	190c7d86839c9b7a91da5d1f008ac61c8447be0208d84375d2f8fb8cf9296c73	https://www.saildart.org/LOGGER.DMP[NET,SYS]14_octal
+LISTNR.DMPr22_octal	LISTNR.DMP	22	1974-08-04T20:44	dmp	required	1172	15236	f4ba8df34575951b31b0ecf3c599d2a33010499669e49764d73a38772f62eaeb	https://www.saildart.org/LISTNR.DMP[NET,SYS]22_octal
+FTPS.DMPr16_octal	FTPS.DMP	16	1974-08-17T17:55	dmp	required	2750	35750	a38336d3d4021907f79a1fd26617a15523ee8dec2ef775a216fedd0bcd66a684	https://www.saildart.org/FTPS.DMP[NET,SYS]16_octal
+MISTNR.DMPr2_octal	MISTNR.DMP	2	-	dmp	optional	1164	15132	e0985064d0d5578f7dd8de0dac28025b5492db14aee627379b8af212d2ab85c9	https://www.saildart.org/MISTNR.DMP[NET,SYS]2_octal
+NAMESr12	NAMES	12	1974-06-07T19:09	txt	optional	-	3269	a1595c0f40c68d60b6613db5246098b399dfaa464c9e359ff9a8359b769579b8	https://www.saildart.org/NAMES[NET,SYS]12
+LOGGERr10	LOGGER	10	1974-08-07T00:28	txt	optional	-	36192	c9322507f2dac3d56994f61eca59019dc465ddc90c8bbe3273c79d2f40e868df	https://www.saildart.org/LOGGER[NET,SYS]10
+LISTNRr21	LISTNR	21	1974-08-04T20:12	txt	optional	-	22472	111e557eb3a6e9fae131869f9c93c6a47710f08d0a7f60244848c13c8527f596	https://www.saildart.org/LISTNR[NET,SYS]21
+FTPSr16	FTPS	16	1974-08-17T17:53	txt	optional	-	58564	97e0f1d37f00b9eb9270114bcc82e36b9953d6cb8a9264048236f69a6f563d78	https://www.saildart.org/FTPS[NET,SYS]16
+CMDS.TXTr1	CMDS.TXT	1	1974-06-15T00:00	txt	optional	-	852	d2ee5e426a380a6e00c05515b0156de5210e202c15d27cfa408c1f6f3e729039	https://www.saildart.org/CMDS.TXT[NET,SYS]1
+ARPAr1	ARPA	-	1972-10-05T00:00	txt	optional	-	1025	76098b99a0c77cc40570698735e031d2dc04592c6fb9752e9a0404fd2b3c3d7b	https://www.saildart.org/ARPA[NET,SYS]

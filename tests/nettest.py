@@ -283,6 +283,8 @@ class Test:
             s = self.ncp('ncp-telnet', target, self.log(name))
             if target.get('cage') == 'its' or target.get('type') == 'ITS':
                 why = self.its_login(s)
+            elif target.get('cage') == 'waits':
+                why = self.waits_login(s)
             elif target.get('cage') == 'tops-20':
                 if not s.expect(r'TOPS-20AN', 120):
                     why = 'no herald'
@@ -307,6 +309,34 @@ class Test:
             time.sleep(20)
         self.result(name, not why, why)
 
+    def waits_login(self, s):
+        """At WAITS's herald (over the net): LOGIN NET,GUE, SYSTAT, KJOB.
+        The first connection after WAITS's boot is often closed at once:
+        the caller tries again ('no herald')."""
+        if not s.expect(r'SU-AI [\d.]+, EXEC', 120):
+            return 'no herald'
+        s.settle(3)
+        s.send('LOGIN NET,GUE\r', 0.15)
+        m = s.expect(r'name, please|Type Y', 120)
+        if not m:
+            return 'no login'
+        if 'Y' in m.group(0):
+            s.send('Y\r', 0.15)
+            s.expect(r'name, please', 60)
+        s.settle(2)
+        s.send('arpa test\r', 0.15)
+        if not s.expect(r'\n\.', 60):
+            return 'no prompt after login'
+        s.settle(2)
+        s.send('SYSTAT\r', 0.15)
+        if not s.expect(r'UPTIME', 180):
+            return 'no SYSTAT'
+        s.settle(5)
+        s.send('KJOB\r', 0.15)
+        if not s.expect(r'Logged off|LOGGED OFF', 120):
+            return 'no logout'
+        return None
+
     def its_login(self, s):
         """At an ITS's herald (over the net): :LOGIN, :USERS, :LOGOUT."""
         if not s.expect(r'ITS\.\d+\. DDT', 120):
@@ -324,6 +354,53 @@ class Test:
         if not s.expect(r'Console \d+ Free|LOGOUT', 30):
             return 'no logout'
         return None
+
+    def t_tenex_telnet_waits(self, src, dst):
+        """On a TENEX's terminal line: TELNET to WAITS by number (CONNECT
+        13: the TENEX's own host table may predate SU-AI, and TELNET's
+        recognition then makes SU-AI into something else), log in, SYSTAT,
+        KJOB."""
+        name = 'telnet-%s-%s' % (src.id, dst.id)
+        s = self.tty(src, name)
+        why = None
+        try:
+            s.settle(1)
+            if not self.tenex_fresh(s):
+                return self.result(name, False, 'no EXEC on the terminal line')
+            s.settle(2)
+            s.send('LOGIN GUEST SECRET 1\r')
+            if not s.expect(r'JOB \d+ ON TTY', 60):
+                return self.result(name, False, 'no login on %s' % src.name)
+            s.settle(2)
+            for attempt in range(2):
+                s.send('TELNET\r')
+                s.expect(r'#', 30)
+                s.settle(1)
+                s.send('CONNECT %s\r' % dst.octal)
+                m = s.expect(r'is complete|incomplete|rejecting|disconnected|can.t be opened', 180)
+                if m and m.group(0).lower() == 'is complete':
+                    break
+                s.settle(2)
+                s.send(b'\x03')
+                s.expect(r'@', 20)
+                time.sleep(15)
+                s.settle(1)
+            else:
+                return self.result(name, False, 'no connection')
+            why = self.waits_login(s)
+            s.settle(3)
+            s.send(b'\x1a')
+            s.expect(r'#', 20)
+            s.send('DISCONNECT\r')
+            s.settle(3)
+            s.send('QUIT\r')
+            s.expect(r'@', 20)
+            s.settle(1)
+            s.send('LOGOUT\r')
+            s.expect(r'KILLED JOB|LOGOUT JOB', 30)
+        finally:
+            s.close()
+        self.result(name, not why, why)
 
     def t_tenex_telnet_its(self, src, dst):
         """On a TENEX's terminal line: TELNET to an ITS by name, log in, out."""
@@ -696,6 +773,11 @@ def main(net, args):
     for n in ('bbn-tenex', 'sri-ai', 'utah-20'):
         if h(n):
             checks.append(('linux-telnet-' + n, lambda n=n: t.t_linux_telnet(h(n))))
+    # SU-AI (cages/waits) only when its image is installed: the files are the user's own
+    for x in [x for x in H.values() if x.get('cage') == 'waits' and net.cage(x).installed(x)]:
+        checks.append(('linux-telnet-' + x.id, lambda x=x: t.t_linux_telnet(x)))
+        if h('bbn-tenex'):
+            checks.append(('telnet-bbn-tenex-' + x.id, lambda x=x: t.t_tenex_telnet_waits(h('bbn-tenex'), x)))
     if h('bbn-tenex') and h('utah-20'):
         checks.append(('telnet-bbn-tenex-utah-20', lambda: t.t_tenex_telnet_t20(h('bbn-tenex'), h('utah-20'))))
         checks.append(('telnet-utah-20-bbn-tenex', lambda: t.t_t20_telnet_tenex(h('utah-20'), h('bbn-tenex'))))

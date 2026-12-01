@@ -18,6 +18,10 @@
       "description": "the western IMPs (2, 34, 4, 12) and SRI-AI on soma, the rest here",
       "overlays": ["examples/west-on-soma.json"]
     },
+    "su-ai": {
+      "description": "everything on this machine, plus SU-AI (WAITS, host 11) on IMP 11 via IMP 16: needs the WAITS image and SAILDART's [NET,SYS] files (cages/waits/files-README.md)",
+      "overlays": ["examples/su-ai.json"]
+    },
     "segment-mit": {
       "description": "the MIT segment alone (IMP 6 and its ITS hosts), as its owner runs it; joined to ours by lines 12-6 and 6-31",
       "standalone": true,
