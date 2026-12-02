@@ -3,14 +3,22 @@
 macro11 -rt11), standing in for DEC's LNKX11 in the ELF-I build
 (olflin.run: OLF,OLF<VOIDIS,...,VOIRK/B:4000/U/E).
 
-  link11.py -b 4000 -o out.lda -m out.map a.obj b.obj ...
+  link11.py -b 4000 -o out.lda [-m out.map] [-y out.sym] [-l LSTDIR] a.obj b.obj ...
 
 Relocatable psects of the same name are concatenated in command-line order
 (word aligned), starting at the -b address; absolute (. ABS.) text is loaded
 where it says.  Handles GSD (module, csect/psect, global, xfer), TXT and RLD
-types 1-6, 7, 10, 12, 14-17.  Writes absolute loader (LDA) format and a map
-listing modules, sections and global symbols; undefined globals are reported
-and make the exit status 1.
+types 1-6, 7, 10, 12, 14-17.  Writes absolute loader (LDA) format.
+
+-m writes the link map: the modules with their addresses and lengths, the
+globals by name (value, defining module, the modules that refer to it) and
+by value.  -y writes a symbol file, one symbol per line, sorted by address:
+"ADDRESS NAME MODULE KIND" (octal; KIND g = global, l = local label); the
+local labels come from the macro11 listings (their "Symbol table", the
+relocatable "R" entries plus the module's base) when -l names the directory
+that holds X.lst for each X.obj.  tools/elfsym.py reads it.
+
+Undefined or multiply defined globals are reported and make the exit status 1.
 """
 import sys, argparse
 
@@ -45,6 +53,8 @@ def main():
     ap.add_argument('-b', default='4000', help='bottom address (octal)')
     ap.add_argument('-o', required=True)
     ap.add_argument('-m')
+    ap.add_argument('-y', help='symbol file')
+    ap.add_argument('-l', help='directory of the macro11 listings (local symbols for -y)')
     ap.add_argument('objs', nargs='+')
     a = ap.parse_args()
     base = int(a.b, 8)
@@ -191,19 +201,71 @@ def main():
         blk(addrs[i], [mem[x] for x in addrs[i:j+1]]); i = j + 1
     blk(start if start is not None else 1, [])
     open(a.o, 'wb').write(out)
+    refs = {}
+    for m in mods:
+        for (s_, fl, v, ps) in m.globs:
+            if not fl & 0o10:
+                refs.setdefault(s_, [])
+                if m.name not in refs[s_]:
+                    refs[s_].append(m.name)
+    def mrange(m):
+        for (s_, fl, ln) in m.psects:
+            if fl & 0o40:
+                b_ = m_base[(id(m), s_)]
+                yield s_, b_, ln
+    def obj(m):
+        return m.fn.split('/')[-1]
+    def startname():
+        names = [n for n, (v, _) in gdef.items() if v == start]
+        return ' (%s)' % names[0] if names else ''
     if a.m:
         with open(a.m, 'w') as f:
-            f.write('bottom %06o  top %06o  start %s\n\n' % (base, loc, '%06o' % start if start is not None else 'none'))
+            f.write('link11.py map: %d modules, bottom %06o, top %06o, start %s%s\n\n'
+                    % (len(mods), base, loc, '%06o' % start if start is not None else 'none',
+                       startname() if start is not None else ''))
+            f.write('Modules (in load order)\n\nmodule object                   psect   from   to      length  globals\n')
             for m in mods:
-                for (s, fl, ln) in m.psects:
-                    if fl & 0o40:
-                        f.write('%-6s %-24s psect %-6s %06o-%06o (%o)\n' % (m.name, m.fn.split('/')[-1], s or '<blank>', m_base[(id(m), s)], m_base[(id(m), s)] + ln, ln))
-            f.write('\nglobals by value:\n')
-            for s, (v, mn) in sorted(gdef.items(), key=lambda x: x[1][0]):
-                f.write('%06o %-6s %s\n' % (v, s, mn))
+                ndef = sum(1 for g in m.globs if g[1] & 0o10)
+                for (s_, b_, ln) in mrange(m):
+                    f.write('%-6s %-24s %-7s %06o-%06o %06o  %d\n' % (m.name, obj(m), s_ or '<blank>', b_, b_ + ln, ln, ndef))
+            f.write('\nGlobals by name (value, defined in, referred to by)\n\n')
+            for s_ in sorted(gdef):
+                v, mn = gdef[s_]
+                f.write('%-6s %06o %-6s %s\n' % (s_, v, mn, ' '.join(refs.get(s_, [])) or '-'))
+            f.write('\nGlobals by value\n\n')
+            for s_, (v, mn) in sorted(gdef.items(), key=lambda x: (x[1][0], x[0])):
+                f.write('%06o %-6s %s\n' % (v, s_, mn))
             if undef:
-                f.write('\nundefined:\n')
-                for s in sorted(undef): f.write('%-6s %s\n' % (s, ' '.join(undef[s])))
+                f.write('\nUndefined\n\n')
+                for s_ in sorted(undef): f.write('%-6s %s\n' % (s_, ' '.join(undef[s_])))
+    if a.y:
+        import os, re
+        syms = {}
+        for s_, (v, mn) in gdef.items():
+            syms[(v, s_)] = (mn, 'g')
+        if a.l:
+            for m in mods:
+                rel = [(s_, b_) for (s_, b_, ln) in mrange(m)]
+                if len(rel) != 1:
+                    continue        # several relocatable sections: the listing cannot say which
+                mb = rel[0][1]
+                lst = os.path.join(a.l, os.path.splitext(obj(m))[0] + '.lst')
+                if not os.path.exists(lst):
+                    continue
+                t = open(lst, encoding='latin-1').read()
+                k = t.rfind('\nSymbol table\n')
+                e = t.find('\nProgram sections', k)
+                if k < 0:
+                    continue
+                for mm in re.finditer(r'(?<!\S)([A-Z0-9$.]{1,6})\s+(?:=\s*)?([0-7]{6})R(G?)', t[k:e if e > 0 else None]):
+                    v = (int(mm.group(2), 8) + mb) & 0xffff
+                    if mm.group(3) and (v, mm.group(1)) in syms:
+                        continue
+                    syms.setdefault((v, mm.group(1)), (m.name, 'g' if mm.group(3) else 'l'))
+        with open(a.y, 'w') as f:
+            f.write('; ELF symbols: address name module kind (g global, l local label), octal\n')
+            for (v, s_), (mn, k) in sorted(syms.items()):
+                f.write('%06o %-6s %-6s %s\n' % (v, s_, mn, k))
     print('linked %d modules, %06o-%06o, start %s' % (len(mods), base, loc, '%06o' % start if start is not None else 'none'))
     sys.exit(1 if (undef or err) else 0)
 

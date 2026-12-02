@@ -1,0 +1,25 @@
+# ELF-I, ISI VOICE configuration: what build.sh assembles, in link order.
+# From olfasm.run[tmp,tvr]119 (each object = voimac + one module, voirk alone)
+# and olflin.run[tmp,tvr]119 (OLF,OLF<VOIDIS,...,VOIRK/B:4000/U/E).
+#
+# object  macros  source module  SAIL file used (in the repository's files/)  why this copy
+voidis    voimac  elfdis   elfdis.o11[tmp,tvr]119   newest (114 also exists)
+voidm1    voimac  elfdm1   elfdm1.o11[tmp,tvr]119   only copy
+voidm2    voimac  elfdm2   elfdm2.o11[tmp,tvr]119   only copy
+voiclk    voimac  voiclk   voiclk.o11[tmp,tvr]114   only copy
+voiftp    voimac  elfftp   elfftp.o11[tmp,tvr]119   only copy
+voilp     voimac  elflp    elflp.o11[tmp,tvr]119    only copy
+voimdv    voimac  elfmdv   elfmdv.o11[tmp,tvr]119   only copy
+voinio    voimac  elfnio   elfnio.o11[tmp,tvr]114   only copy
+voincp    voimac  elfncp   elfncp.o11[tmp,tvr]118   NOT the newest: 119 differs by one byte, BEQ IZRNNQ for IHRNNQ (line 294), an undefined label
+voinp0    voimac  elfnp0   elfnp0.o11[tmp,tvr]119   only copy
+voinp1    voimac  elfnp1   elfnp1.o11[tmp,tvr]119   only copy
+voinp2    voimac  elfnp2   elfnp2.o11[tmp,tvr]118   NOT the newest: 119 is corrupt (binary garbage from byte 5575 to 11186 of the converted text)
+voisa     voimac  elfsa    elfsa.o11[tmp,tvr]119    newest (114 also exists: 22 big buffers instead of 16)
+voitbl    voimac  elftbl   elftbl.o11[tmp,tvr]119   newest ([net,tvr]110 is the UCB table)
+voitc     voimac  elftc    elftc.o11[tmp,tvr]114    NOT the newest: 119 is Tovar's unfinished UCB rework (duplicate label TENXT2, no .END); 114 is Raveling's last ISI edit (25 May 74)
+voiwd     voimac  elfwd    elfwd.o11[tmp,tvr]119    only copy
+voiioc    voimac  voiioc   voiioc.o11[tmp,tvr]114   only copy
+voirk     -       elfrk    elfrk.o11[tmp,tvr]119    only copy; assembled without voimac, as in olfasm.run
+# the macro file, assembled in front of every module marked voimac above
+-         -       voimac   voimac.m11[tmp,tvr]114   only copy

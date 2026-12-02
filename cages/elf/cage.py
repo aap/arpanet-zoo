@@ -15,31 +15,6 @@ import subprocess
 
 from arpazoo import CageBase, sha, imp_view, keep_table
 
-# module <- the SAIL file chosen (findings/27 section 1.3 says why)
-SOURCES = """voimac voimac.m11[tmp,tvr]114
-elfdis elfdis.o11[tmp,tvr]119
-elfdm1 elfdm1.o11[tmp,tvr]119
-elfdm2 elfdm2.o11[tmp,tvr]119
-voiclk voiclk.o11[tmp,tvr]114
-elfftp elfftp.o11[tmp,tvr]119
-elflp  elflp.o11[tmp,tvr]119
-elfmdv elfmdv.o11[tmp,tvr]119
-elfnio elfnio.o11[tmp,tvr]114
-elfncp elfncp.o11[tmp,tvr]118
-elfnp0 elfnp0.o11[tmp,tvr]119
-elfnp1 elfnp1.o11[tmp,tvr]119
-elfnp2 elfnp2.o11[tmp,tvr]118
-elfsa  elfsa.o11[tmp,tvr]119
-elftbl elftbl.o11[tmp,tvr]119
-elftc  elftc.o11[tmp,tvr]114
-elfwd  elfwd.o11[tmp,tvr]119
-voiioc voiioc.o11[tmp,tvr]114
-elfrk  elfrk.o11[tmp,tvr]119"""
-OBJS = ('voidis:elfdis voidm1:elfdm1 voidm2:elfdm2 voiclk:voiclk voiftp:elfftp voilp:elflp '
-        'voimdv:elfmdv voinio:elfnio voincp:elfncp voinp0:elfnp0 voinp1:elfnp1 voinp2:elfnp2 '
-        'voisa:elfsa voitbl:elftbl voitc:elftc voiwd:elfwd voiioc:voiioc').split()
-
-
 class Cage(CageBase):
     sources = ('open-simh', 'macro11', 'elf-operating-system')
     tables = ('elf',)
@@ -61,64 +36,30 @@ class Cage(CageBase):
         return True
 
     def lda(self, node):
-        return os.path.join(node.dir, 'build', 'olf.lda')
+        return os.path.join(node.dir, 'build', 'elf.lda')
 
     def installed(self, node):
         return os.path.exists(self.lda(node))
 
     def install(self, node):
-        """Assemble and link ELF with the network's host table."""
+        """Assemble and link ELF with the network's host table: build.sh, the
+        same script that builds it without arpa (README.md)."""
         if not self.build():
             return False
-        files = os.path.join(self.net.ext, 'elf-operating-system', 'files')
-        tools = os.path.join(self.path, 'tools')
-        src, b = os.path.join(node.dir, 'src'), os.path.join(node.dir, 'build')
-        for x in (src, b):
-            shutil.rmtree(x, ignore_errors=True)
-        os.makedirs(os.path.join(node.dir, 'src.pristine'), exist_ok=True)
-        os.makedirs(src)
-        os.makedirs(b)
-        for l in SOURCES.splitlines():
-            mod, f = l.split()
-            subprocess.run(['python3', os.path.join(tools, 'sailtext.py'), os.path.join(files, f),
-                            os.path.join(node.dir, 'src.pristine', mod + '.m11')], check=True)
-            shutil.copy(os.path.join(node.dir, 'src.pristine', mod + '.m11'), src)
-        r = subprocess.run(['patch', '-s', '-p0', '-i', os.path.join(self.path, 'elf-src.diff')],
-                           cwd=node.dir, capture_output=True, text=True)
-        if r.returncode:
-            print('elf-src.diff: ' + r.stdout + r.stderr)
-            return False
-        # the host table: the generated entries in place of the historical ones
-        p = os.path.join(src, 'elftbl.m11')
-        t = open(p, encoding='latin-1').read()
-        gen = open(self.env(node)['ARPA_HOSTS_ELF'], encoding='latin-1').read()
-        i = t.index('HEL = .-$HLIST-4')
-        i = t.index('\n', t.index('.NLIST', i)) + 1
-        j = t.index('\n', t.index('H39\t= -2')) + 1
-        t = t[:i] + gen + t[j:]
-        open(p, 'w', encoding='latin-1').write(t)
-        msgs = 0
-        def asm(o, *fs):
-            nonlocal msgs
-            r = subprocess.run([self.macro11(), '-rt11', '-e', 'LC', '-o', os.path.join(b, o + '.obj'),
-                                '-l', os.path.join(b, o + '.lst')] + list(fs), cwd=src,
-                               capture_output=True, text=True)
-            err = (r.stdout + r.stderr).strip()
-            if err:
-                msgs += len(err.splitlines())
-                print('%s: %s' % (o, err[:400]))
-        for pr in OBJS:
-            o, m = pr.split(':')
-            asm(o, 'voimac.m11', m + '.m11')
-        asm('voirk', 'elfrk.m11')
-        objs = [os.path.join(b, pr.split(':')[0] + '.obj') for pr in OBJS] + [os.path.join(b, 'voirk.obj')]
-        r = subprocess.run(['python3', os.path.join(tools, 'link11.py'), '-b', '4000', '-o', 'olf.lda',
-                            '-m', 'olf.map'] + objs, cwd=b, capture_output=True, text=True)
-        print('%s: assembled, %d messages; link: %s' % (node, msgs, (r.stdout + r.stderr).strip()[-200:]))
+        for x in ('src', 'src.pristine'):       # where earlier versions of this cage built
+            shutil.rmtree(os.path.join(node.dir, x), ignore_errors=True)
+        b = os.path.join(node.dir, 'build')
+        shutil.rmtree(b, ignore_errors=True)
+        table = self.env(node)['ARPA_HOSTS_ELF']
+        r = subprocess.run(['sh', os.path.join(self.path, 'build.sh'),
+                            '-s', os.path.join(self.net.ext, 'elf-operating-system'),
+                            '-a', self.macro11(), '-t', table, '-o', b],
+                           capture_output=True, text=True)
+        print('%s: %s' % (node, (r.stdout + r.stderr).strip()[-400:]))
         if r.returncode or not os.path.exists(self.lda(node)):
             return False
-        open(os.path.join(node.dir, 'installed-hosts'), 'w').write(sha(self.env(node)['ARPA_HOSTS_ELF']) + '\n')
-        keep_table(node, self.env(node)['ARPA_HOSTS_ELF'])
+        open(os.path.join(node.dir, 'installed-hosts'), 'w').write(sha(table) + '\n')
+        keep_table(node, table)
         return True
 
     def command(self, node):
