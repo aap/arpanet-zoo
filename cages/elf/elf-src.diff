@@ -1,6 +1,32 @@
-diff -ru src.pristine/elftc.m11 src/elftc.m11
---- src.pristine/elftc.m11	2026-11-28 15:36:28.501086975 +0100
-+++ src/elftc.m11	2026-11-28 15:36:58.380955881 +0100
+Edits to the ELF-I sources, applied by build.sh after the SAIL text
+conversion (src.pristine -> src).  Every edit, with its reason:
+
+1. elftc.m11 935: ".sbhed" -> ".SBTTL".  .SBHED is MACN11-only (a
+   conditional .PAGE plus .SBTTL; it affects the listing only).  macro11
+   does not know it and silently took the line as an implied .WORD of
+   undefined globals (.SBHED, RK05, AND, ...).
+2. elftc.m11 1073-1079, 1188-1192, 1228: ".ascii <15,12>" -> "<15><12>".
+   MACN11 takes several comma-separated expressions in one angle bracket
+   (macn11.doc[tmp,tvr]115 p. 3); macro11 does not ("complex relocation").
+   Same bytes.
+3. voiioc.m11, $TII: a CR typed while the terminal is connected is followed
+   by an LF.  Not a dialect fix: a change of behaviour, to match the old
+   TELNET protocol ELF speaks on socket 1 (RFC 137 / RFC 158: "The end of a
+   line will be represented in the NVT as carriage return followed by line
+   feed"; RFC 318: "The end of a line of text shall be indicated by the
+   character sequence Carriage Return Line Feed (CR, LF).  This convention
+   applies to both the sending (Keyboard) and receiving (Printer)
+   mechanisms").  ELF-I's user TELNET passes the keyboard through as it
+   is, so with a terminal that sends a bare CR for RETURN, TENEX (which
+   waits for the character after a CR) executed a line only with the next
+   key and swallowed that key.  Assemble with NVTEOL = 0 for ELF as it was.
+
+The host table (elftbl.m11) is not edited here: build.sh -t puts a
+generated one in place of ISI's (tools/elftbl.py).
+
+diff -ru -x elftbl.m11 src.pristine/elftc.m11 src/elftc.m11
+--- src.pristine/elftc.m11
++++ src/elftc.m11
 @@ -932,7 +932,7 @@
  
  
@@ -52,3 +78,44 @@ diff -ru src.pristine/elftc.m11 src/elftc.m11
  NOTMSL	= .-NOTMSG
  
  GETFLG:	.WORD	0
+diff -ru -x elftbl.m11 src.pristine/voiioc.m11 src/voiioc.m11
+--- src.pristine/voiioc.m11
++++ src/voiioc.m11
+@@ -124,11 +124,36 @@
+ 	MOV	DCTTCA(R0),R1	;GET ASSOC TCA, IF ANY
+ 	BEQ	TIPOP		;NONE
+ 	CMPB	TCAESC(R1),@DCTA(R0)	;ESCAPE?
+-	BNE	TIPOP
++	BNE	TICRLF		;[arpanet-zoo] was BNE TIPOP
+ 	BISB	#200,TCAMOD(R1)	;SET ESCAPE BIT IN TCA
+ TIPOP:	INC	DCTA(R0)
+ 	BR	TIR		;POST FOR EACH CHAR
+ 
++;	[arpanet-zoo] NVT end of line.  The user TELNET (elftc TCONT2)
++;	sends what the terminal typed as it is, and a terminal sends a
++;	bare CR for RETURN; the old TELNET protocol (RFC 137, 158, 318)
++;	ends a line with CR LF, and TENEX waits for the character after
++;	a CR.  So while the terminal is connected (TCACCO set, not
++;	escaped), a CR from the keyboard is followed by an LF in the
++;	input buffer.  NVTEOL = 0 assembles ELF as it was.
++	.IIF NDF NVTEOL, NVTEOL = 1
++	.IF NE	NVTEOL
++TICRLF:	CMPB	#15,@DCTA(R0)	;CARRIAGE RETURN?
++	BNE	TIPOP
++	TST	TCACCO(R1)	;TERMINAL CONNECTED?
++	BEQ	TIPOP
++	TSTB	TCAMOD(R1)	;ESCAPED TO COMMAND MODE?
++	BMI	TIPOP
++	TST	DCTCNT(R0)	;ROOM FOR ONE MORE BYTE?
++	BLE	TIPOP
++	DEC	DCTCNT(R0)
++	INC	DCTA(R0)
++	MOVB	#12,@DCTA(R0)	;LINE FEED AFTER IT
++	BR	TIPOP
++	.IFF
++TICRLF	= TIPOP
++	.ENDC
++
+ $TCI:	MOV	#$DCTL,R4
+ 	MOV	(R4)+,R3	;GET NR ENTS IN LIST
+ TCINI:	MOV	(R4)+,R0	;GET PTR TO DCT

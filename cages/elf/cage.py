@@ -6,8 +6,9 @@ ISI/ANTS IMP interface, patches/pdp11-ii.patch).  Findings 27 tells the story.
 ELF's host table is in its source (elftbl.m11): `arpa install elf` assembles
 it with the table arpa gen made (run/gen/elftbl-hosts.m11).  The console is
 ELF's terminal; NUL (control-@) is ELF's escape from a connection back to
-its `#`; ELF sends a bare CR at the end of a line, which TENEX takes only
-with the next character: type control-J after RETURN."""
+its `#`.  RETURN ends a line: while connected, ELF follows the CR with an
+LF, the old TELNET protocol's end of line (elf-src.diff, edit 3).  README.md
+in this directory has the rest."""
 import os
 import re
 import shutil

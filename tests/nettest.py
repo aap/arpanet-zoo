@@ -620,34 +620,26 @@ class Test:
         try:
             s.send('\r')
             s.settle(2)
-            for attempt in range(4):
-                s.send('CO')
-                s.send(' ')
-                s.send(dst.name + '\r')
-                m = s.expect(r'CONNECTION (COMPLETED|FAILED[^\r\n]*)', 120)
-                if m and 'COMPLETED' in m.group(0):
-                    break
-                s.settle(10)
-            else:
+            if not self.elf_connect(s, dst):
                 return self.result(name, False, 'no connection')
-            # ELF ends a line with a bare CR; TENEX completes it with the next
-            # character: ^J after each RETURN (findings/27, section 5.1)
+            # RETURN alone ends a line: ELF follows a CR typed while connected
+            # with an LF (old TELNET's CR LF, cages/elf/elf-src.diff edit 3)
             if not s.expect(r'TENEX|Tenex', 60):
                 why = 'no herald'
             else:
                 s.settle(3)
-                s.send('\r\n')
+                s.send('\r')
                 s.settle(2)
-                s.send('LOGIN GUEST SECRET 1\r\n')
+                s.send('LOGIN GUEST SECRET 1\r')
                 if not s.expect(r'JOB \d+ ON TTY', 60):
                     why = 'no login'
                 else:
                     s.settle(2)
-                    s.send('SYSTAT\r\n')
+                    s.send('SYSTAT\r')
                     if not s.expect(r'LOAD AV', 60):
                         why = 'no SYSTAT'
                     s.settle(2)
-                    s.send('LOGOUT\r\n')
+                    s.send('LOGOUT\r')
                     if not s.expect(r'KILLED JOB|LOGOUT JOB', 60):
                         why = why or 'no logout'
             s.settle(3)
@@ -657,6 +649,82 @@ class Test:
             s.expect(r'CONNECTION CLOSED', 30)
         finally:
             s.close()
+        self.result(name, not why, why)
+
+    def elf_connect(self, s, dst, socket=None):
+        """CONNECT TO a host from ELF's "#" (retried: the first RTS after the
+        other host's NCP was (re)started is lost to its RST, cages/elf/README.md)"""
+        for attempt in range(4):
+            s.send('CO')
+            s.send(' ')
+            s.send(dst.name + (' %d' % socket if socket else '') + '\r')
+            m = s.expect(r'CONNECTION (COMPLETED|FAILED[^\r\n]*)', 150)
+            if m and 'COMPLETED' in m.group(0):
+                return True
+            s.settle(10)
+        return False
+
+    def elf_close(self, s):
+        s.settle(3)
+        s.send(b'\0')               # ELF's escape back to its "#"
+        s.settle(2)
+        s.send('CL\r')
+        s.expect(r'CONNECTION CLOSED', 30)
+
+    def t_elf_telnet_other(self, elf, dst, login, check, logout):
+        """ELF's user TELNET (old protocol, socket 1) to a TOPS-20 or an ITS:
+        RETURN alone ends a line (elf-src.diff edit 3)."""
+        name = 'telnet-%s-%s' % (elf.id, dst.id)
+        s = ConsoleSession(self.net, elf, self.log(name))
+        why = None
+        try:
+            s.send('\r')
+            s.settle(2)
+            if not self.elf_connect(s, dst):
+                return self.result(name, False, 'no connection')
+            s.settle(8)
+            s.send(login + '\r')
+            s.settle(6)
+            s.send(check[0] + '\r')
+            if not s.expect(check[1], 60):
+                why = 'no answer to %s' % check[0]
+            s.settle(2)
+            s.send(logout[0] + '\r')
+            if not s.expect(logout[1], 60):
+                why = why or 'no logout'
+            self.elf_close(s)
+        finally:
+            s.close()
+        self.result(name, not why, why)
+
+    def t_elf_echo_linux(self, elf):
+        """ELF connects to the Linux host's NCP echo server (ncp-echo -s,
+        socket 7): a line typed comes back."""
+        name = 'echo-%s-%s' % (elf.id, self.linux.id)
+        c = self.net.cage(self.linux)
+        log = open(self.log(name) + '.server', 'w')
+        srv = subprocess.Popen([os.path.join(c.tree(), 'apps', 'ncp-echo'), '-s'], stdout=log, stderr=log,
+                               env=dict(os.environ, NCP=c.socket(self.linux)))
+        s = ConsoleSession(self.net, elf, self.log(name))
+        why = None
+        token = 'ELF ECHO %d' % (int(time.time()) % 100000)
+        try:
+            time.sleep(3)               # (ncp-echo listening before ELF asks)
+            s.send('\r')
+            s.settle(2)
+            if not self.elf_connect(s, self.linux, 7):
+                return self.result(name, False, 'no connection')
+            s.settle(2)
+            s.send(token + '\r')
+            if not s.expect(re.escape(token), 30):
+                why = 'nothing came back'
+            self.elf_close(s)
+        finally:
+            s.close()
+            if srv.poll() is None:
+                srv.terminate()
+            srv.wait()
+            log.close()
         self.result(name, not why, why)
 
     def t_linux_ftp(self, dst, user, passwd, acct=None):
@@ -792,6 +860,14 @@ def main(net, args):
             checks.append(('its-telnet-%s-utah-20-old' % its[-1].id, lambda: t.t_its_telnet(its[-1], h('utah-20'), 1)))
     if h('elf') and h('bbn-tenex'):
         checks.append(('telnet-elf-bbn-tenex', lambda: t.t_elf_telnet(h('elf'), h('bbn-tenex'))))
+    if h('elf') and t.linux:
+        checks.append(('echo-elf-' + t.linux.id, lambda: t.t_elf_echo_linux(h('elf'))))
+    if h('elf') and h('utah-20'):
+        checks.append(('telnet-elf-utah-20', lambda: t.t_elf_telnet_other(
+            h('elf'), h('utah-20'), 'LOGIN GUEST SECRET', ('SYSTAT', r'Load av'), ('LOGOUT', r'Killed Job'))))
+    if h('elf') and its:
+        checks.append(('telnet-elf-' + its[0].id, lambda: t.t_elf_telnet_other(
+            h('elf'), its[0], ':LOGIN ELF', (':USERS', r'ELF'), (':LOGOUT', r'Console \d+ Free'))))
     if h('utah-20'):
         checks.append(('linux-ftp-utah-20', lambda: t.t_linux_ftp(h('utah-20'), 'GUEST', 'SECRET')))
     if h('sri-ai'):
