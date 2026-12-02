@@ -65,7 +65,10 @@ class Cage(CageBase):
     def command(self, node):
         ini = ['; ELF-I, ISI VOICE configuration, IMP %d host %d (%s octal); written by the elf cage'
                % (node.imp, node.index, node.octal),
-               'set cpu 11/45', 'set cpu 64k', 'set pclk enabled', 'set dli enabled', 'set dli lines=2',
+               'set cpu 11/45', 'set cpu 64k',
+               # ELF's idle process is a WAIT loop ($DUMMY in elfdis): with idle
+               # detection simh sleeps there instead of burning a core
+               'set cpu idle', 'set pclk enabled', 'set dli enabled', 'set dli lines=2',
                'set ii enabled',
                'attach ii %s' % self.env(node)['ARPA_IMPLINK'],
                'load %s' % self.lda(node), 'go']

@@ -31,10 +31,10 @@ index 361cc16e..defd9656 100644
  #define IPL_PIR6        6
 diff --git a/PDP11/pdp11_ii.c b/PDP11/pdp11_ii.c
 new file mode 100644
-index 00000000..74e2ad58
+index 00000000..3b8c0bf6
 --- /dev/null
 +++ b/PDP11/pdp11_ii.c
-@@ -0,0 +1,563 @@
+@@ -0,0 +1,595 @@
 +/* pdp11_ii.c: ISI / ANTS PDP-11 IMP interface (ARPANET 1822 local host)
 +
 +   The IMP interface used by ELF-I at USC-ISI ("ISI variant of ANTS
@@ -131,7 +131,11 @@ index 00000000..74e2ad58
 +static int32 hr_tmo = 3000;             /* host ready hold time, ms (0 = forever) */
 +static int32 hr_left = 0;               /* ms until host ready drops */
 +static int32 tick = 0, idle_ms = 0;
-+static int32 poll_us = 500;             /* service interval */
++static int32 poll_us = 500;             /* service interval while busy */
++static int32 idle_us = 10000;           /* service interval while quiet */
++static int32 busy_us = 200000;          /* stay at poll_us this long after activity */
++static int32 busy_left = 0;             /* us left of that */
++static int32 sched_us = 500;            /* the interval last scheduled */
 +static uint32 rx_msgs, tx_msgs, rx_pkts;
 +static int32 rx_skip = 0;               /* discard to end of message after reset */
 +static int32 rx_mid = 0;                /* part of current message delivered */
@@ -150,7 +154,8 @@ index 00000000..74e2ad58
 +static TMXR ii_tmxr = { 1, NULL, 0, ii_ln };
 +static char ii_peer[256];
 +
-+UNIT ii_unit = { UDATA (&ii_svc, UNIT_ATTABLE, 0) };
++/* UNIT_IDLE: the CPU may sleep in a WAIT while this unit is the next event */
++UNIT ii_unit = { UDATA (&ii_svc, UNIT_ATTABLE|UNIT_IDLE, 0) };
 +
 +REG ii_reg[] = {
 +    { ORDATAD (SPI, spi, 16, "input start pointer") },
@@ -163,7 +168,9 @@ index 00000000..74e2ad58
 +    { ORDATAD (S2O, s2o, 16, "output status 2") },
 +    { FLDATAD (IMPRDY, imp_ready, 0, "IMP ready as last heard") },
 +    { DRDATAD (HRTMO, hr_tmo, 16, "host ready hold time, ms (0 = forever)") },
-+    { DRDATAD (POLL, poll_us, 16, "service interval, us") },
++    { DRDATAD (POLL, poll_us, 32, "service interval while busy, us") },
++    { DRDATAD (IDLEPOLL, idle_us, 32, "service interval while quiet, us") },
++    { DRDATAD (BUSYTIME, busy_us, 32, "busy for this long after activity, us") },
 +    { DRDATAD (RXMSGS, rx_msgs, 32, "messages delivered to host"), REG_RO },
 +    { DRDATAD (TXMSGS, tx_msgs, 32, "messages sent to IMP"), REG_RO },
 +    { DRDATAD (RXPKTS, rx_pkts, 32, "datagrams received"), REG_RO },
@@ -288,6 +295,17 @@ index 00000000..74e2ad58
 +}
 +
 +/* read datagrams from the IMP into the fifo */
++/* something happened: poll fast for a while; and soon, if now slow */
++static void ii_busy (void)
++{
++busy_left = busy_us;
++if ((ii_unit.flags & UNIT_ATT) && sched_us > poll_us) {
++    sim_cancel (&ii_unit);
++    sched_us = poll_us;
++    sim_activate_after (&ii_unit, sched_us);
++    }
++}
++
 +static void ii_poll_rx (void)
 +{
 +const uint8 *pbuf;
@@ -311,6 +329,7 @@ index 00000000..74e2ad58
 +    if ((size_t) (II_HDR + n * 2) != sz || n < 1)
 +        continue;
 +    rx_pkts++;
++    busy_left = busy_us;
 +    for (i = 0; i < n; i++)
 +        pkt.data[i] = ntohs (pkt.data[i]);
 +    set_imp_ready ((pkt.data[0] & PFLG_READY) != 0);
@@ -428,6 +447,7 @@ index 00000000..74e2ad58
 +if (buf[0] & PFLG_FINAL)
 +    tx_msgs++;
 +s1o = (s1o & ~S1_BUSY) | S1O_DONE | S1_BC0;
++busy_left = busy_us;
 +set_tx_int ();
 +}
 +
@@ -435,7 +455,7 @@ index 00000000..74e2ad58
 +{
 +int32 ms;
 +
-+tick += poll_us;
++tick += sched_us;
 +ms = tick / 1000;
 +tick %= 1000;
 +ii_poll_rx ();
@@ -451,7 +471,13 @@ index 00000000..74e2ad58
 +    if (hr_sent != host_ready () || idle_ms >= 1000)
 +        send_ready ();
 +    }
-+sim_activate_after (uptr, poll_us);
++/* poll fast while things happen; otherwise slowly, so that the CPU's idle
++   detection can sleep in ELF's WAIT loop (with 500 us it never could) */
++if ((s1o & S1_BUSY) || FIFO_N)
++    busy_left = busy_us;
++sched_us = (busy_left > 0) ? poll_us : idle_us;
++busy_left -= sched_us;
++sim_activate_after (uptr, sched_us);
 +return SCPE_OK;
 +}
 +
@@ -504,6 +530,7 @@ index 00000000..74e2ad58
 +    s1i = (s1i & ~(S1I_EOM|S1_BC0|S1_NXM)) | S1_BUSY;
 +    CLR_INT (IIRX);
 +    ii_do_input ();
++    ii_busy ();
 +    break;
 +case 2:
 +    s1i = (s1i & ~S1I_RW) | (data & S1I_RW);
@@ -516,6 +543,7 @@ index 00000000..74e2ad58
 +    bco = data;
 +    s1o = (s1o & ~(S1O_DONE|S1_BC0|S1_NXM)) | S1_BUSY;
 +    CLR_INT (IITX);
++    ii_busy ();
 +    break;
 +case 6:
 +    s1o = (s1o & ~S1O_RW) | (data & S1O_RW);
@@ -544,6 +572,8 @@ index 00000000..74e2ad58
 +CLR_INT (IITX);
 +if (ii_unit.flags & UNIT_ATT) {
 +    hr_sent = -1;
++    sched_us = poll_us;
++    busy_left = busy_us;
 +    sim_activate_after (&ii_unit, poll_us);
 +    }
 +else
@@ -579,6 +609,8 @@ index 00000000..74e2ad58
 +fifo_h = fifo_t = 0;
 +imp_ready = 0;
 +hr_sent = -1;                           /* service sends the ready line */
++sched_us = poll_us;
++busy_left = busy_us;
 +sim_activate_after (uptr, poll_us);
 +return SCPE_OK;
 +}
