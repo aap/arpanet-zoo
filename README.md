@@ -683,11 +683,12 @@ itself answers, which the routing tables cannot say.
   software too: keep it out of public places.
 * **elf** — `pdp11` from the same Open SIMH tree with `patches/pdp11-ii.patch`
   (the ISI/ANTS IMP interface), Rhialto's `macro11`, the ELF sources
-  (github.com/pdp11/elf-operating-system); `cages/elf/tools` has the SAIL
-  text converter and the linker, `elf-src.diff` the MACN11-dialect edits.
+  (github.com/pdp11/elf-operating-system); `cages/elf/build.sh` builds it
+  (also without arpa), `run-standalone.sh` runs it without a network,
+  `seed/` has a prebuilt image; `cages/elf/README.md` tells the rest.
   On its console, `CO` `BBN-TENEX`⏎ connects, control-@ returns to ELF's
-  `#`, `CL` closes; ELF ends lines with a bare CR, so type control-J after
-  RETURN when talking to TENEX.
+  `#`, `CL` closes; RETURN ends a line (ELF sends CR LF while connected,
+  `elf-src.diff` edit 3).
 * **linux** — linux-ncp (`f76665b` + `patches/linux-ncp.patch`, the TENEX
   work's changes, + `linux-ncp-ready.patch`).
 * **its** — `pdp10-ka` (the same ka10-simh tree: `set cpu its`, the MIT IMP
