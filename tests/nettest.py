@@ -93,7 +93,10 @@ class Pty(Session):
         return b if b else None
 
     def _write(self, b):
-        os.write(self.fd, b)
+        try:
+            os.write(self.fd, b)
+        except OSError:
+            pass                # the program has ended (the connection closed)
 
     def close(self):
         try:
@@ -285,6 +288,8 @@ class Test:
                 why = self.its_login(s)
             elif target.get('cage') == 'waits':
                 why = self.waits_login(s)
+            elif target.get('cage') == 'multics':
+                why = self.multics_visit(s, target)
             elif target.get('cage') == 'tops-20':
                 if not s.expect(r'TOPS-20AN', 120):
                     why = 'no herald'
@@ -336,6 +341,198 @@ class Test:
         if not s.expect(r'Logged off|LOGGED OFF', 120):
             return 'no logout'
         return None
+
+    # -- MIT-MULTICS (cages/multics): Multics behind its NCP front end
+    def multics_ready(self, s, timeout=60):
+        return s.expect(r'\nr \d\d:\d\d [\d.]+ \d+', timeout)
+
+    def closed(self, s, timeout=30):
+        """The connection has closed (ncp-telnet ends; TENEX's TELNET says so)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            if s.pump(0.5) is None:
+                return True
+            if re.search(r'(?i)connection (is )?closed|closed by|foreign host|disconnected', s.buf[s.pos:]):
+                return True
+        return False
+
+    def multics_visit(self, s, node, who=True, logout=True):
+        """At Multics's greeting (through its front end): log in as a
+        visitor, who, logout, and the connection closes."""
+        if not s.expect(r'Load = [\d.]+ out of', 120):
+            return 'no herald'
+        s.settle(1)
+        s.send(self.net.cage(node).guest_hint() + '\r')
+        if self.net.setting('multics', 'guest_password'):
+            s.expect(r'Password:', 30)
+            s.send(self.net.setting('multics', 'guest_password') + '\r')
+        if not s.expect(r'Anonymous user \S+ logged in', 60):
+            return 'no login as a visitor'
+        if not self.multics_ready(s):
+            return 'no ready message'
+        if who:
+            s.settle(1)
+            s.send('who\r')
+            if not s.expect(r'interactive', 30) or not self.multics_ready(s, 30):
+                return 'no who'
+        if logout:
+            s.settle(1)
+            s.send('logout\r')
+            if not s.expect(r'logged out', 60):
+                return 'no logout'
+            if not self.closed(s, 30):
+                return 'the connection did not close after logout'
+        return None
+
+    def multics_session(self, node, name):
+        return self.ncp('ncp-telnet', node, self.log(name))
+
+    def t_multics_two(self, node):
+        """Two visitors at once from the Linux host, each on a line of its
+        own: both log in, who shows both, both log out."""
+        name = 'multics-two-visitors'
+        a = self.multics_session(node, name + '-1')
+        b = self.multics_session(node, name + '-2')
+        why = None
+        try:
+            why = self.multics_visit(a, node, who=False, logout=False) or \
+                self.multics_visit(b, node, who=False, logout=False)
+            if not why:
+                b.settle(1)
+                b.send('who\r')
+                m = b.expect(r'(\d+) interactive', 30)
+                if not m or int(m.group(1)) < 2:
+                    why = 'who does not show two visitors (%s)' % (m.group(0) if m else 'no who')
+                self.multics_ready(b, 30)
+            for x in (a, b):
+                x.settle(1)
+                x.send('logout\r')
+                if not x.expect(r'logged out', 60) or not self.closed(x, 30):
+                    why = why or 'a visitor did not log out cleanly'
+        finally:
+            a.close()
+            b.close()
+        self.result(name, not why, why)
+
+    def t_multics_vanished(self, node):
+        """A visitor whose client vanishes (ncp-telnet killed with SIGKILL,
+        no NCP close): its line is hung up and freed, Multics logs the
+        process out, the front end forgets the session."""
+        name = 'multics-vanished-client'
+        fj = os.path.join(node.dir, 'fep.json')
+
+        def sessions():
+            try:
+                import json
+                return [x for x in json.load(open(fj)).get('sessions', []) if x.get('state') == 'run']
+            except (OSError, ValueError):
+                return []
+        before = {x['id'] for x in sessions()}
+        s = self.multics_session(node, name)
+        why = self.multics_visit(s, node, who=False, logout=False)
+        mine = [x for x in sessions() if x['id'] not in before]
+        if not why and not mine:
+            why = 'the front end shows no session for the visitor'
+        if not why:
+            line = mine[0]['line']
+            con = Z.Console(self.net, node)
+            mark = con.mark()
+            os.kill(s.pid, 9)
+            t0 = time.time()
+            gone = False
+            while time.time() - t0 < 90:
+                if mine[0]['id'] not in {x['id'] for x in sessions()}:
+                    gone = True
+                    break
+                time.sleep(1)
+            if not gone:
+                why = 'line %s still in use 90 s after the client vanished' % line
+            elif not con.wait(r'LOGOUT .* %s .*\(hngp\)' % re.escape(line), 30, since=mark):
+                why = 'no hang-up logout for %s on the console' % line
+            else:
+                print('     (line %s free and logged out %.0f s after the client vanished)' % (
+                    line, time.time() - t0), flush=True)
+        s.close()
+        self.result(name, not why, why)
+
+    def t_multics_closed(self, node):
+        """The public passwords and SysAdmin are closed to a visitor:
+        Repair/repair (SysAdmin, SysDaemon), HFED's anonymous "fed", a
+        visitor's name in SysAdmin."""
+        name = 'multics-not-sysadmin'
+        s = self.multics_session(node, name)
+        why = None
+        try:
+            if not s.expect(r'Load = [\d.]+ out of', 120):
+                why = 'no herald'
+            tries = [('login Repair', 'repair'), ('login Repair SysAdmin', 'repair'),
+                     ('login Repair SysDaemon', 'repair'), ('enterp HFED', 'fed'),
+                     ('login Guest SysAdmin', 'guest'), ('enter Guest SysAdmin', None)]
+            for text, pw in tries:
+                if why:
+                    break
+                s.settle(1)
+                s.send(text + '\r')
+                if pw is not None:
+                    if not s.expect(r'Password:', 30):
+                        why = 'no password prompt after %r' % text
+                        break
+                    s.send(pw + '\r')
+                m = s.expect(r'logged in|Incorrect password|not registered|not .*anonymous|try to login', 60)
+                if not m or 'logged in' in m.group(0):
+                    why = '%r with %r: %s' % (text, pw, 'LOGGED IN' if m else 'no answer')
+        finally:
+            s.close()
+        self.result(name, not why, why)
+
+    def t_tenex_telnet_multics(self, src, dst):
+        """On a TENEX's terminal line: TELNET by name to MIT-MULTICS (old
+        TELNET, socket 1), log in as a visitor, who, logout: the connection
+        closes.  Multics wants lower case: NO RAISE, LOWERCASE first."""
+        name = 'telnet-%s-%s' % (src.id, dst.id)
+        s = self.tty(src, name)
+        why = None
+        try:
+            s.settle(1)
+            if not self.tenex_fresh(s):
+                return self.result(name, False, 'no EXEC on the terminal line')
+            s.settle(2)
+            s.send('LOGIN GUEST SECRET 1\r')
+            if not s.expect(r'JOB \d+ ON TTY', 60):
+                return self.result(name, False, 'no login on %s' % src.name)
+            s.settle(2)
+            s.send('NO RAISE\r')
+            s.expect(r'@', 20)
+            s.send('LOWERCASE\r')
+            s.expect(r'@', 20)
+            s.settle(1)
+            for attempt in range(3):
+                s.send('TELNET\r')
+                s.expect(r'#', 30)
+                s.settle(1)
+                s.send(dst.name + '\r')
+                m = s.expect(r'is complete|incomplete|rejecting|disconnected', 180)
+                if m and m.group(0).lower() == 'is complete':
+                    break
+                s.settle(2)
+                s.send(b'\x03')
+                s.expect(r'@', 20)
+                time.sleep(15)
+                s.settle(1)
+            else:
+                return self.result(name, False, 'no connection')
+            why = self.multics_visit(s, dst)
+            s.settle(3)
+            s.send(b'\x1a')            # TENEX TELNET's escape (if still connected)
+            s.expect(r'#', 10)
+            s.send('QUIT\r')
+            s.expect(r'@', 20)
+            s.settle(1)
+            s.send('LOGOUT\r')
+            s.expect(r'KILLED JOB|LOGOUT JOB', 30)
+        finally:
+            s.close()
+        self.result(name, not why, why)
 
     def its_login(self, s):
         """At an ITS's herald (over the net): :LOGIN, :USERS, :LOGOUT."""
@@ -478,6 +675,8 @@ class Test:
                 why = 'no connection'
             elif dst.get('cage') == 'its':
                 why = self.its_login(s)
+            elif dst.get('cage') == 'multics':
+                why = self.multics_visit(s, dst)
             elif dst.get('cage') == 'tops-20':
                 if not s.expect(r'TOPS-20AN', 120):
                     why = 'no herald'
@@ -790,6 +989,17 @@ def main(net, args):
             checks.append(('its-telnet-%s-%s' % (its[0].id, its[-1].id), lambda: t.t_its_telnet(its[0], its[-1])))
         if h('utah-20'):
             checks.append(('its-telnet-%s-utah-20-old' % its[-1].id, lambda: t.t_its_telnet(its[-1], h('utah-20'), 1)))
+    # MIT-MULTICS (cages/multics: optional) only when it is on and installed
+    mx = [x for x in H.values() if x.get('cage') == 'multics' and net.cage(x).installed(x)]
+    for x in mx:
+        checks.append(('linux-telnet-' + x.id, lambda x=x: t.t_linux_telnet(x)))
+        checks.append(('multics-two-visitors', lambda x=x: t.t_multics_two(x)))
+        checks.append(('multics-vanished-client', lambda x=x: t.t_multics_vanished(x)))
+        checks.append(('multics-not-sysadmin', lambda x=x: t.t_multics_closed(x)))
+        if h('bbn-tenex'):
+            checks.append(('telnet-bbn-tenex-' + x.id, lambda x=x: t.t_tenex_telnet_multics(h('bbn-tenex'), x)))
+        if its:
+            checks.append(('its-telnet-%s-%s' % (its[0].id, x.id), lambda x=x: t.t_its_telnet(its[0], x)))
     if h('elf') and h('bbn-tenex'):
         checks.append(('telnet-elf-bbn-tenex', lambda: t.t_elf_telnet(h('elf'), h('bbn-tenex'))))
     if h('utah-20'):

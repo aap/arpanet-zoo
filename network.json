@@ -30,8 +30,12 @@
     },
     "linux-ncp": {
       "git": "https://github.com/larsbrinkhoff/linux-ncp", "ref": "f76665b",
-      "apply": ["patches/linux-ncp.patch", "patches/linux-ncp-ready.patch"],
-      "note": "Lars Brinkhoff's NCP daemon for Linux, with the TENEX fixes, FTP client and mail server"
+      "apply": ["patches/linux-ncp.patch", "patches/linux-ncp-ready.patch", "patches/linux-ncp-stale.patch"],
+      "note": "Lars Brinkhoff's NCP daemon for Linux, with the TENEX fixes, FTP client and mail server; connections whose applications have gone are closed, and one the remote has forgotten no longer shadows a new one on its link"
+    },
+    "dps8m": {
+      "git": "https://gitlab.com/dps8m/dps8m", "ref": "a834c552e9046ed485fabbefa3139dc5ea08e64d",
+      "note": "DPS8M R3.1.0, the Multics cage's simulator: fetched only when MIT-MULTICS is on; the cage builds it (it needs libuv's headers)"
     },
     "macro11": {
       "git": "https://gitlab.com/Rhialto/macro11", "ref": "c8fa73a",
@@ -121,9 +125,12 @@
      "type": "TENEX", "server": true, "user": true, "new": true,
      "os": "UTAH TENEX 1.28.03 (1972), from the 1.28 sources",
      "note": "host 0 (4) as in the 1972-73 map; the IMPs' status reports go to host 0 of IMP 5 while it runs"},
-    {"name": "MIT-MULTICS", "imp": 6, "host": 0, "state": "planned", "cage": null,
+    {"name": "MIT-MULTICS", "imp": 6, "host": 0, "state": "planned", "cage": "multics",
      "type": "MULTICS", "server": true, "user": true, "new": true,
-     "os": "Multics (GE 645)", "note": "in the 1972-73 map; not reconstructed"},
+     "os": "Multics MR12.8 (2023) standing in for MIT's GE 645 Multics, behind a Linux NCP front end",
+     "hardware": "DPS8M (Honeywell DPS-8/M); linux-ncp's ncpd is the ARPANET host, its front end carries TELNET to Multics's terminal lines",
+     "needs": "DPS8M (libuv's headers to build it) and the public MR12.8 QuickStart, which install fetches (cages/multics/README.md); turn it on with examples/multics.json (profile multics)",
+     "note": "host 0 (6) as in the 1972-73 map; with IMP 5 down and IMP 6 the lowest IMP up, the IMPs' status reports come here (ncpd answers them with ERRs: harmless)"},
     {"name": "MIT-DMS", "nicknames": ["MIT-DM", "DMS"], "imp": 6, "host": 1, "cage": "its", "system": "mit-dms",
      "type": "ITS", "server": true, "user": true, "new": true,
      "os": "ITS (Dynamic Modeling, from Oscar Vermeulen's ARPANET reconstruction)",
