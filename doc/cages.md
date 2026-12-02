@@ -3,8 +3,8 @@
 A *cage* is a directory that knows how to build, install, start, stop and
 judge one family of systems.  `arpa` knows nothing about TENEX, TOPS-20 or
 ELF itself: every system-specific step is in a cage.  The repository has
-seven (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`, `its`,
-`waits`); a cage can also live
+eight (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`, `its`,
+`waits`, `multics`); a cage can also live
 anywhere on disk, which is how machines that cannot be published (BBN's 1972
 systems A and B) join a local network (README, "Local machines").  The ITS
 cage (`cages/its`) is the example of a cage around somebody else's systems:
@@ -17,7 +17,17 @@ them with WAITS's own DART on a private boot of the fresh packs (a
 `PtyConsole` dialogue, like the ITS cage's TELNET patch); its `status`
 types one SYSTAT on an untouched CTY to see the LOGGER phantom, and its
 `stop` has no shutdown command to give, so it logs out the CTY's job and
-waits until the packs have not been written for 10 seconds.
+waits until the packs have not been written for 10 seconds.  The Multics
+cage (`cages/multics`, MIT-MULTICS) runs a system that speaks no NCP: its
+window runs DPS8M in the foreground (the window is Multics's operator
+console) with two helpers in the background, linux-ncp's ncpd as the
+ARPANET host and a TELNET front end (`fep.py`, on ncpd's application
+protocol) that carries each visitor to a terminal line; `run.sh` records
+the helpers as pid and start time and stops exactly those.  Its `install`
+runs the kit's own set-up, then a dialogue on a terminal line of a private
+boot (`PtyConsole` for the console), and checks the result from terminal
+lines; its `build_needs` tells `arpa build` what the machine lacks before
+anything is fetched.
 
 ## Where a host's cage is found
 
@@ -103,6 +113,7 @@ defaults are in `lib/arpazoo.py` (`CageBase`).
 | `install_command(node)` | the same for an install that runs in the window |
 | `env(node)` | the environment (start from `super().env(node)` = the table above) |
 | `build()` | after the sources are fetched: build tools, prepare trees |
+| `build_needs()` | what `build()` needs and this machine lacks (messages naming the packages), asked before the cage's sources are fetched; `[]` by default |
 | `installed(node)` / `install(node)` | whether it can boot; make its disks.  `arpazoo.start_node(net, node, mode='install')` runs `install_command` in the window, `Console` waits on it, `stop_node` halts it. |  `arpazoo.PtyConsole(argv, cwd, log)` runs a simulator on a pseudo-terminal with `Console`'s methods, for a private boot during `install` (cages/its, cages/waits). |
 | `after_start(node, con)` | something to type once the system runs (ELF: a RETURN to get its herald) |
 | `stop(node, con)` | halt properly; return `(ok, message)`.  `con` is a `Console`: `mark()`, `wait(regex, timeout, since=None)`, `quiet(secs)`, `tail(n)`, `text(since)`, `send(text, delay)`, `simh_prompt(wru)` |

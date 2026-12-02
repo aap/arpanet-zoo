@@ -13,6 +13,7 @@ MIT and BBN, carry eight hosts of five kinds:
 | ELF | IMP 49 host 1 = 113 = 161 octal | ELF-I, ISI VOICE (1974) | PDP-11/45 with an ISI IMP interface |
 | LINUX | IMP 49 host 2 = 177 = 261 octal | this computer: linux-ncp | — |
 | MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (its packs, yours to supply) | KA10, ITS options, MIT IMP interface |
+| MIT-MULTICS, optional | IMP 6 host 0 = 6 = 6 octal | Multics MR12.8 (2023), the public QuickStart, standing in for MIT's 1972 Multics; behind a Linux NCP front end (Multics speaks no NCP here); `planned` until you turn it on: profile `multics` | DPS8M (a Honeywell DPS-8/M), linux-ncp's ncpd |
 | SU-AI (SAIL), optional | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (yours to supply; `planned` until you turn it on: profile `su-ai`) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
 
 The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
@@ -27,7 +28,11 @@ optional (its image and network programs are yours to supply,
 turns on IMP 11 (STANFORD) and IMP 16 (AMES) between it and SRI, as on the
 1972-73 map.  From the Linux host and from TENEX you can TELNET to it and
 log in as `NET,GUE`; its own user TELNET towards TENEX does not show the
-other side yet (`cages/waits/README.md` says what works).
+other side yet (`cages/waits/README.md` says what works).  MIT-MULTICS is
+optional too: `examples/multics.json` (profile `multics`) runs Multics
+MR12.8 on DPS8M as host 6, with linux-ncp's ncpd as its NCP and a front end
+that takes each TELNET visitor to a Multics terminal line; visitors type
+`enter Guest` (`cages/multics/README.md`).
 `network.json` is the description: IMPs, the lines between them, hosts with
 their addresses and what they are, where their software comes from.  `arpa`
 derives everything else from it — ports, IMP configurations, host tables in
@@ -62,7 +67,7 @@ around [tenex-zoo](https://github.com/aap/tenex-zoo).
     IMP 6   MIT    up
       |  mi1 ======= IMP 12   (up)
       |  mi2 ======= IMP 31   (up)
-      +-- h0 MIT-MULTICS     6  planned    Multics (GE 645)
+      +-- h0 MIT-MULTICS     6  planned    Multics MR12.8 (2023) standing in for MI
       +-- h1 MIT-DMS       106  up net on  ITS (Dynamic Modeling, from Oscar Vermeu
       +-- h2 MIT-AI        206  up net on  ITS (AI Lab, from Oscar Vermeulen's ARPA
       `-- h3 MIT-ML        306  up net on  ITS (Mathlab, from Oscar Vermeulen's ARP
@@ -185,6 +190,7 @@ whatever state the console is in.
     cages/linux             linux-ncp's ncpd and mail server
     cages/its               ITS from Oscar Vermeulen's ARPANET reconstruction (its packs from you)
     cages/waits             WAITS (SU-AI): Oscar's image + SAILDART's [NET,SYS] (both from you)
+    cages/multics           Multics MR12.8 (MIT-MULTICS) on DPS8M behind ncpd and a TELNET front end
     patches/                to the simulators, tenex-zoo, linux-ncp (below)
     tests/nettest.py        arpa test; tests/dummy-cage + dummy-overlay.json: the cage interface's test
     tests/web.py            arpa test --web; tests/webshot.py: headless Chromium for screenshots
@@ -690,7 +696,7 @@ itself answers, which the routing tables cannot say.
   `#`, `CL` closes; RETURN ends a line (ELF sends CR LF while connected,
   `elf-src.diff` edit 3).
 * **linux** — linux-ncp (`f76665b` + `patches/linux-ncp.patch`, the TENEX
-  work's changes, + `linux-ncp-ready.patch`).
+  work's changes, + `linux-ncp-ready.patch` + `linux-ncp-stale.patch`).
 * **its** — `pdp10-ka` (the same ka10-simh tree: `set cpu its`, the MIT IMP
   interface in NCP mode) and **the ITS systems of Oscar Vermeulen's
   ARPANET reconstruction**, which you supply: a clone of
@@ -726,6 +732,18 @@ itself answers, which the routing tables cannot say.
   always runs throttled (about 3% of a core); it has no shutdown command,
   so `arpa down` logs out the console and waits for the disks to go quiet.
 
+* **multics** — DPS8M R3.1.0 (`dps8m`, gitlab.com/dps8m/dps8m, fetched and
+  built only when MIT-MULTICS is on; it needs libuv's development files,
+  which `arpa build` checks for first), linux-ncp's ncpd (as for the Linux
+  host), and the public **Multics MR12.8 QuickStart**, which `arpa install
+  mit-multics` fetches (144 MB, SHA-256 checked; or
+  `"settings": {"multics": {"quickstart": "/path/QuickStart_MR12.8.zip"}}`)
+  and sets up: the QuickStart's own `site_setup.sh`, then visitors as
+  anonymous users of project Guest and the public passwords (Repair's
+  `repair`) replaced by the owner's (`settings.multics.admin_password`, or
+  random ones in `run/nodes/mit-multics/passwords`).  About 7 minutes.
+  Then `arpa use multics` (or add `examples/multics.json` to your profile).
+
 `arpa build` clones from the URLs in `network.json`.  On a machine that has
 local copies, an overlay can point each source at one (`"sources":
 {"tenex-zoo": {"mirror": "/path/to/clone"}}`, and for tenex-zoo's submodules
@@ -746,3 +764,4 @@ local copies, an overlay can point each source at one (`"sources":
 | `linux-ncp.patch` | linux-ncp | the Linux-host work's changes (branch `tenex`, 2cf13ca) |
 | `its-telnet-ncp.patch` | ITS (PDP-10/its, upstream candidate) | SYSNET;TELNET: over NCP read only the bytes that are there; before, TELNET's SIOT for 800 bytes with the "don't hang" bit, which only ITS's TCP honours, hung until 800 bytes had come, so `:NCPTN` showed nothing.  Not assembled here; cages/its applies the same change as a binary patch to SYS;TS TELNET. |
 | `linux-ncp-ready.patch` | linux-ncp | ncpd takes the IMP's ready line also from a datagram that carries nothing else.  Needed with the fixed eom patch: before, the IMP's error replies to ncpd's NOPs were what told ncpd that the IMP was up. |
+| `linux-ncp-stale.patch` | linux-ncp | ncpd closes a connection whose applications have all gone (it probes their sockets every 5 s), so the remote learns of it; a link the remote gives for a new connection drops an older connection on that link (one the remote has forgotten, after its NCP was restarted), and the send-link lookup passes over closing connections; ncp-telnet's reader and writer end with their parent.  Before, an abandoned TELNET session stayed open at both ends, and after a restart of the remote ncpd a new connection on the same link never got its allocation ("Timeout sending data": the lost input of PR #1's review) |

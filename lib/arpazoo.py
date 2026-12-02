@@ -1169,6 +1169,11 @@ class CageBase:
     def build(self, verbose=False):
         return True
 
+    def build_needs(self):
+        """What build() needs and this machine lacks: messages naming the
+        packages, or [] (asked before the cage's sources are fetched)."""
+        return []
+
     def installed(self, node):
         return True
 
