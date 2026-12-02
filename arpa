@@ -348,10 +348,23 @@ def c_build(net, args):
     else:
         need = [a for a in names if a in net.sources]
         cages = [net._cages.get(a) or net.cage(net.find(a)) for a in names if a not in net.sources]
+    ok = True
+    # what a cage's build needs and this machine lacks, before anything is
+    # fetched for it (cages/multics: DPS8M wants libuv's headers)
+    blocked = []
+    for c in cages:
+        lack = c.build_needs()
+        if lack:
+            print('cage %s cannot be built here: %s' % (c.spec, '; '.join(lack)))
+            blocked.append(c)
+            ok = False
+    keep = {s for c in cages if c not in blocked for s in c.sources}
+    need = [s for s in need if s in keep or not any(s in c.sources for c in blocked)]
     for s in need:
         Z.fetch_source(net, s)
-    ok = True
     for c in cages:
+        if c in blocked:
+            continue
         print('cage %s: build' % c.spec)
         if not c.build():
             print('cage %s: build FAILED' % c.spec)
