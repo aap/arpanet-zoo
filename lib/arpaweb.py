@@ -1134,6 +1134,7 @@ class App:
             raise Conflict('this web server was started with ARPA_NETWORK=%s, which overrides the profiles: '
                            'restart it without ARPA_NETWORK to switch here' % os.environ['ARPA_NETWORK'])
         profiles, _ = Z.load_profiles()
+        name = Z.resolve_profile(name)[0]        # (an old name: the profile it stands for)
         if name not in profiles:
             raise BadRequest('no profile %r' % name)
         busy = self.jobs.busy_map()

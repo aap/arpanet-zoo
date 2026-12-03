@@ -139,19 +139,10 @@ class Cage(CageBase):
         con.send('quit\r')
         return True, 'Shutdown complete'
 
-    def images(self, op, d):
-        nodes = [n for n in self.net.hosts if n.active and n.get('cage') == self.spec]
-        out = []
-        for n in nodes:
-            f = os.path.join(d, 'tops-20-%s.tar.xz' % n.id)
-            if op == 'pack':
-                if not self.installed(n):
-                    continue
-                r = subprocess.run('tar -cSf - media/ps.rp06 media/installed installed-hosts | xz -2 > %s' % f,
-                                   shell=True, cwd=n.dir)
-                out.append('%s: %s' % (n.id, f if r.returncode == 0 else 'FAILED'))
-            elif os.path.exists(f):
-                os.makedirs(n.dir, exist_ok=True)
-                r = subprocess.run('xz -dc %s | tar -xSf -' % f, shell=True, cwd=n.dir)
-                out.append('%s: %s' % (n.id, 'unpacked' if r.returncode == 0 else 'FAILED'))
-        return '; '.join(out) or None
+    # -- images (arpa images): the installed RP06 holds DEC's software, so
+    # never in a release; arpa images pack --private for a machine of your own
+    image_kind = 'disk'
+    image_publish = False
+    image_why = 'the installed RP06 holds DEC\'s TOPS-20 (licensed software: not ours to publish)'
+    image_instead = ('arpa install utah-20 with DEC\'s tapes, which you supply (README, "What each cage needs": '
+                     'tops-20; cages/tops-20/files/tapes-README.md)')

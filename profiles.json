@@ -1,13 +1,13 @@
 {
-  "note": "Named configurations: each is network.json (or, for a standalone one, its first overlay), then network.local.json if it exists, then its overlays.  arpa profiles lists them, arpa use NAME makes one current (RUNTIME/profile), ARPA_NETWORK overrides.  Local ones go into profiles.local.json (gitignored), same format.",
+  "note": "Named configurations: each is network.json (or, for a standalone one, its first overlay), then network.local.json if it exists, then its overlays.  arpa profiles lists them, arpa use NAME makes one current (RUNTIME/profile), ARPA_NETWORK overrides.  An entry with an alias is an old name of another profile (arpa use takes it).  Local ones go into profiles.local.json (gitignored), same format.",
   "default": "single",
   "profiles": {
     "single": {
-      "description": "everything on this machine; MIT (IMP 6, the ITS hosts) part of our segment",
+      "description": "everything on this machine; MIT (IMP 6: MIT-MULTICS and the ITS hosts) part of our segment",
       "overlays": []
     },
     "mit-foreign": {
-      "description": "MIT (IMP 6, MIT-DMS, MIT-AI, MIT-ML) is somebody else's segment (Oscar's), imported from peers/mit.json",
+      "description": "MIT (IMP 6, MIT-MULTICS, MIT-DMS, MIT-AI, MIT-ML) is somebody else's segment (Oscar's), imported from peers/mit.json",
       "overlays": ["examples/mit-foreign.json"]
     },
     "two-machines": {
@@ -22,19 +22,18 @@
       "description": "everything on this machine, plus SU-AI (WAITS, host 11) on IMP 11 via IMP 16: needs the WAITS image and SAILDART's [NET,SYS] files (cages/waits/files-README.md)",
       "overlays": ["examples/su-ai.json"]
     },
-    "multics": {
-      "description": "everything on this machine, plus MIT-MULTICS (Multics MR12.8 on DPS8M behind a Linux NCP front end, IMP 6 host 0): install fetches the public QuickStart (cages/multics/README.md)",
-      "overlays": ["examples/multics.json"]
-    },
     "segment-mit": {
-      "description": "the MIT segment alone (IMP 6 and its ITS hosts), as its owner runs it; joined to ours by lines 12-6 and 6-31",
+      "description": "the MIT segment alone (IMP 6, MIT-MULTICS and the ITS hosts), as its owner runs it; joined to ours by lines 12-6 and 6-31",
       "standalone": true,
       "overlays": ["examples/segment-mit.json"]
     },
+    "multics": {
+      "alias": "single",
+      "description": "MIT-MULTICS is on in network.json now (Dec 2026): profile multics became the default, single"
+    },
     "segment-mit-multics": {
-      "description": "the MIT segment alone with MIT-MULTICS on (Multics MR12.8 behind a Linux NCP front end, cages/multics/README.md), as its owner runs it",
-      "standalone": true,
-      "overlays": ["examples/segment-mit.json", "examples/multics.json"]
+      "alias": "segment-mit",
+      "description": "MIT-MULTICS is on in examples/segment-mit.json now (Dec 2026): segment-mit-multics became segment-mit"
     }
   }
 }

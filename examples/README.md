@@ -23,14 +23,19 @@ says what to type.
   1972-73 map.  The WAITS image and SAILDART's network programs are the
   user's own (`cages/waits/files-README.md`); add this overlay to a
   profile of your own in `profiles.local.json` to combine it with others.
-* `multics.json` (profile `multics`): turns on MIT-MULTICS, Multics MR12.8
-  on DPS8M behind a Linux NCP front end, as host 0 of IMP 6
-  (`cages/multics/README.md`).  Not together with `mit-foreign`: there
-  MIT-MULTICS belongs to the MIT segment, whose owner turns it on with
-  profile `segment-mit-multics` (`segment-mit.json` + `multics.json`).
+* `no-multics.json`: turns MIT-MULTICS (Multics MR12.8 on DPS8M behind a
+  Linux NCP front end, host 0 of IMP 6, `cages/multics/README.md`) off,
+  for a machine that cannot or need not run it; it is on by default since
+  December 2026, in `network.json` and in `segment-mit.json`.  Add it to a
+  profile of yours in `profiles.local.json`.  Not needed with
+  `mit-foreign`: there MIT-MULTICS belongs to the MIT segment, like the
+  ITS hosts.
+* `multics.json`: empty now, kept for profiles that name it (it turned
+  MIT-MULTICS on when it was off by default).  The profiles `multics` and
+  `segment-mit-multics` are old names of `single` and `segment-mit`.
 * `segment-mit.json` (profile `segment-mit`, standalone, mode B, their side):
   the MIT segment as Oscar Vermeulen runs it (doc/for-oscar.md): IMP 6 with
-  the ITS hosts, the lines to our IMPs 12 and 31, our export imported from
+  MIT-MULTICS and the ITS hosts, the lines to our IMPs 12 and 31, our export imported from
   `../peers/zoo.json`.  Its own machine's settings (where the ITS packs are,
   port offset, address) go into that machine's network.local.json.
 * `segment-vishnu.json`, `segment-soma.json` (mode B): the descriptions of

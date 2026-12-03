@@ -35,7 +35,7 @@ import string
 import subprocess
 import time
 
-from arpazoo import CageBase, PtyConsole, Proc, fetch_source, fsize, readtext
+from arpazoo import CageBase, PtyConsole, Proc, fetch_source, fsize, readtext, mark_image
 
 QUICKSTART_URL = 'https://s3.amazonaws.com/eswenson-multics/public/releases/MR12.8/QuickStart_MR12.8.zip'
 QUICKSTART_SHA256 = '0c67af417950ca529249ce16568e8cc97cd8b4d7fde34081bd25af03cf64fac2'
@@ -43,6 +43,9 @@ QUICKSTART_SIZE = 143942587
 ZIPNAME = 'QuickStart_MR12.8.zip'
 PASSWORD = re.compile(r'[A-Za-z0-9]{1,8}')
 READY = r'\nr \d\d:\d\d [\d.]+ \d+'
+# the throw-away passwords of a published image (arpa images pack): fetch
+# changes them before the node counts as installed (image_install)
+PACKED = {'admin': 'ZooImgA1', 'repair': 'ZooImgR1'}
 
 # What a visitor sees after "help visitor" (>doc>info>visitor.info), and in
 # the README: ten commands for a first session.
@@ -210,9 +213,10 @@ class Cage(CageBase):
         os.replace(part, z)
         return z
 
-    def passwords(self, node):
+    def passwords(self, node, create=True):
         """{admin, repair, guest}: from the settings, else random ones kept
-        in nodes/ID/passwords (mode 600) from the first install on."""
+        in nodes/ID/passwords (mode 600) from the first install on.  Without
+        CREATE: None unless both are known, and nothing is written."""
         f = os.path.join(node.dir, 'passwords')
         kept = {}
         try:
@@ -222,6 +226,11 @@ class Cage(CageBase):
         except OSError:
             pass
         alnum = string.ascii_letters + string.digits
+        if not create:
+            pw = {'admin': self.s('admin_password') or kept.get('admin'),
+                  'repair': self.s('repair_password') or self.s('admin_password') or kept.get('repair'),
+                  'guest': str(self.s('guest_password') or '')}
+            return pw if pw['admin'] and pw['repair'] else None
         pw = {}
         for k in ('admin', 'repair'):
             v = self.s(k + '_password') or (self.s('admin_password') if k == 'repair' else None) \
@@ -407,6 +416,23 @@ class Cage(CageBase):
         Guest an anonymous one with a home of its own, close HFED's public
         anonymous password ("fed"), put the visitors' help in; then check
         it as a visitor and with the old passwords; shut down."""
+        def work(port, ln):
+            steps = []
+            ok, why = self._setup_accounts(ln, pw, steps)
+            ln.close()
+            lf.write('\n'.join(steps) + '\n')
+            if not ok:
+                return False, why
+            ok, why = self.check_accounts(port, pw, lf)
+            if not ok:
+                return False, 'check failed: ' + why
+            return True, ''
+        return self.private_boot(node, media, lf, work)
+
+    def private_boot(self, node, media, lf, work):
+        """Boot the system on MEDIA privately (DPS8M on a pseudo-terminal, the
+        terminal lines on the node's tty port), wait for a terminal line,
+        run WORK(port, line), shut down properly; (ok, why)."""
         ini = os.path.join(media, 'boot.ini')
         self.boot_ini(node, media, ini)
         # (TERM=dumb: DPS8M's sim> line editor asks a real terminal where
@@ -423,7 +449,6 @@ class Cage(CageBase):
             else:
                 os.environ['TERM'] = term
         port = node.port('tty')
-        steps = []
         try:
             if not con.wait(r'Answering service|Multics MR12\.8', 300):
                 return False, 'the private boot did not come up'
@@ -437,14 +462,9 @@ class Cage(CageBase):
                     time.sleep(3)
             if ln is None:
                 return False, 'no terminal line after the boot'
-            ok, why = self._setup_accounts(ln, pw, steps)
-            ln.close()
-            lf.write('\n'.join(steps) + '\n')
+            ok, why = work(port, ln)
             if not ok:
                 return False, why
-            ok, why = self.check_accounts(port, pw, lf)
-            if not ok:
-                return False, 'check failed: ' + why
             return self.opc_shutdown(con, private=True)
         finally:
             try:
@@ -453,7 +473,9 @@ class Cage(CageBase):
                 pass
             con.kill()
 
-    def _setup_accounts(self, ln, pw, steps):
+    def _dialogue(self, ln, steps):
+        """cmd(text, ok, bad, t) and qedx(script) on terminal line LN, each
+        step recorded in STEPS; a failed one raises StepError."""
         def cmd(c, ok=None, bad=r'(?m)^\w+: .*(not found|Incorrect|[Ee]rror|denied|[Ii]nsufficient)', t=60):
             out = ln.cmd(c, t)
             if out is None:
@@ -475,6 +497,28 @@ class Cage(CageBase):
             steps.append('qedx: %s' % ' / '.join(script[:2] + ['...'] + script[-2:]))
             if not out:
                 raise StepError('qedx did not end (%s)' % script[-2])
+
+        return cmd, qedx
+
+    def _cpw(self, ln, user, old, new, steps):
+        """login USER -cpw with OLD, NEW twice: logged in with NEW (or StepError)."""
+        ln.send('login %s -cpw\r' % user)
+        if not ln.expect(r'Password:', 30):
+            raise StepError('no password prompt for %s' % user)
+        ln.send(old + '\r')
+        m = ln.expect(r'New [Pp]assword:|Incorrect password|logged in', 30)
+        if not m or not m.group(0).lower().startswith('new'):
+            raise StepError('%s -cpw: %s' % (user, m.group(0) if m else 'no answer'))
+        ln.send(new + '\r')
+        if not ln.expect(r'(?i)again:', 30):
+            raise StepError('no second new-password prompt for %s' % user)
+        ln.send(new + '\r')
+        if not ln.expect(r'%s\.\w+ logged in' % re.escape(user), 60) or not ln.expect(READY, 60):
+            raise StepError('%s did not log in with the new password' % user)
+        steps.append('%s: password changed, logged in' % user)
+
+    def _setup_accounts(self, ln, pw, steps):
+        cmd, qedx = self._dialogue(ln, steps)
 
         try:
             ln.send('login Repair -cpw\r')
@@ -534,10 +578,11 @@ class Cage(CageBase):
             return False, str(e)
         return True, ''
 
-    def check_accounts(self, port, pw, lf):
+    def check_accounts(self, port, pw, lf, closed_too=()):
         """From terminal lines: the visitor gets in, has a home of its own
-        and a help; the public passwords and SysAdmin are closed to it; the
-        owner's account works."""
+        and a help; the public passwords and SysAdmin are closed to it (and
+        the doors CLOSED_TOO: [(login line, password)]); the owner's
+        account works."""
         def line():
             return Line(port, lf)
 
@@ -576,7 +621,7 @@ class Cage(CageBase):
         lf.write('\ncheck: the visitor logs in with "%s", home >udd>Guest>anonymous, help visitor\n' % hint)
         closed = [('login Repair', 'repair'), ('login Repair SysAdmin', 'repair'),
                   ('login Repair SysDaemon', 'repair'), ('enterp HFED', 'fed'),
-                  ('login Guest SysAdmin', 'guest'), ('enter Guest SysAdmin', None)]
+                  ('login Guest SysAdmin', 'guest'), ('enter Guest SysAdmin', None)] + list(closed_too)
         for text, password in closed:
             m, ln = login(text, password, r'logged in|ncorrect|not registered|not .*anonymous|'
                           r'not a valid|[Pp]lease try|rror')
@@ -584,7 +629,8 @@ class Cage(CageBase):
             if not m or 'logged in' in m.group(0):
                 return False, '"%s" (password %r) was %s' % (text, password, 'accepted' if m else 'not answered')
             lf.write('check: "%s" with %r refused: %s\n' % (text, password, m.group(0)))
-        m, ln = login('login %s' % self.admin_user(), pw['admin'], r'logged in|ncorrect|not registered')
+        # ("Incorrect password", not "ncorrect": a refused try before says "Your password was given incorrectly")
+        m, ln = login('login %s' % self.admin_user(), pw['admin'], r'logged in|Incorrect password|not registered')
         if not m or m.group(0) != 'logged in':
             return False, 'the owner\'s account %s does not log in' % self.admin_user()
         ln.expect(READY, 60)
@@ -593,6 +639,185 @@ class Cage(CageBase):
         ln.close()
         lf.write('check: the owner logs in as %s\n' % self.admin_user())
         return True, ''
+
+    # -- ready-to-run images (arpa images, lib/arpaimages.py).  The disk of an
+    # install has the owner's passwords in it (Admin's, Repair's = HFED's).
+    # A published image must not give every user of it the same ones: pack
+    # changes them on a copy to the throw-away PACKED ones (they are in
+    # images.json, as good as public), and fetch changes those to the
+    # fetcher's own (settings or random, nodes/ID/passwords) on a private
+    # boot before the node counts as installed; it then checks that the
+    # packed ones are refused and the visitors' "enter Guest" works.
+    image_kind = 'disk'
+    image_publish = True
+    image_why = 'Multics MR12.8 from the public QuickStart, set up by this cage'
+    image_requires = ('arpa build (DPS8M, which needs libuv\'s development package, and linux-ncp); fetch then boots '
+                      'it once by itself to give it passwords of its own (a minute or two)')
+    MEDIA_FILES = ('root.dsk', '12.8MULTICS.tap', 'MR12.8_boot.ini', 'README.txt')
+
+    def image_pack(self, node, work):
+        from arpaimages import ImageError
+        m = self.media(node)
+        try:
+            info = json.load(open(os.path.join(m, 'installed.json')))
+        except (OSError, ValueError):
+            raise ImageError('no installed.json in %s' % m)
+        if info.get('source') == 'image':
+            raise ImageError('installed from an image (%s): pack one installed from the QuickStart (arpa install '
+                             'mit-multics)' % info.get('image'))
+        if info.get('admin_user', 'Admin') != 'Admin' or info.get('guest') != 'enter Guest':
+            raise ImageError('an image is made from an install with the defaults: owner Admin, a public guest '
+                             '(this one: %s, %s)' % (info.get('admin_user'), info.get('guest')))
+        if not os.access(self.dps8(), os.X_OK):
+            raise ImageError('DPS8M is not built here (pack boots a copy to change its passwords)')
+        if not self._port_free(node.port('tty')):
+            raise ImageError('port %d (its terminal lines) is in use' % node.port('tty'))
+        try:
+            pw = self.passwords(node, create=False)
+        except ValueError as e:
+            raise ImageError(str(e))
+        if not pw:
+            raise ImageError('the installed passwords are not known (nodes/%s/passwords or settings.multics)' % node.id)
+        wm = os.path.join(work, 'media')
+        os.makedirs(wm)
+        for f in self.MEDIA_FILES:
+            if not os.path.exists(os.path.join(m, f)):
+                raise ImageError('no %s in %s' % (f, m))
+            r = subprocess.run(['cp', '--reflink=auto', '--sparse=always', os.path.join(m, f), os.path.join(wm, f)],
+                               capture_output=True, text=True)
+            if r.returncode:
+                raise ImageError('copy of %s: %s' % (f, r.stderr.strip()))
+        print('%s: a copy boots by itself to get the throw-away passwords of the image (a minute or two)' % node)
+        ok, why = self.rekey(node, wm, pw, dict(PACKED, guest=''), os.path.join(work, 'rekey.log'))
+        if not ok:
+            raise ImageError('password change on the copy failed: %s (%s)' % (why, os.path.join(work, 'rekey.log')))
+        members = [('media/' + f, os.path.join(wm, f)) for f in self.MEDIA_FILES]
+        return members, {'built_from': {'quickstart_sha256': QUICKSTART_SHA256, 'quickstart': QUICKSTART_URL,
+                                        'dps8m': info.get('dps8m', ''), 'installed_at': info.get('installed_at', ''),
+                                        'system_name': info.get('system_name', '')},
+                         'passwords': {'admin': PACKED['admin'], 'repair': PACKED['repair'],
+                                       'note': 'throw-away: arpa images fetch replaces them before the node '
+                                               'counts as installed'}}
+
+    def image_needs(self, node):
+        if not os.access(self.dps8(), os.X_OK) or not os.access(self.ncpd(), os.X_OK):
+            lack = self.build_needs()
+            return 'DPS8M is not built%s; fetch boots the image once to give it passwords of its own, so ' \
+                'it needs DPS8M first' % (' (%s)' % '; '.join(lack) if lack else ': arpa build')
+        if str(self.s('admin_user', 'Admin')) != 'Admin':
+            return 'the image\'s owner account is Admin, settings.multics.admin_user says %s: arpa install ' \
+                'mit-multics makes that one' % self.s('admin_user')
+        if self.s('guest_password'):
+            return 'the image has a public guest (enter Guest), settings.multics.guest_password wants ' \
+                '"enterp Guest": arpa install mit-multics makes that'
+        return None
+
+    def image_install(self, node, stage, entry):
+        sm = os.path.join(stage, 'media')
+        for f in self.MEDIA_FILES:
+            if not os.path.exists(os.path.join(sm, f)):
+                return False, 'the image has no %s' % f
+        if not self._port_free(node.port('tty')):
+            return False, 'port %d (its terminal lines) is in use: is MIT-MULTICS running?' % node.port('tty')
+        old = dict(PACKED, guest='')
+        old.update({k: v for k, v in (entry.get('passwords') or {}).items() if k in ('admin', 'repair')})
+        try:
+            pw = self.passwords(node)
+        except ValueError as e:
+            return False, str(e)
+        os.chmod(node.dir, 0o700)
+        log = os.path.join(node.dir, 'install.log')
+        print('%s: Multics boots by itself to change the image\'s throw-away passwords to yours (a minute or two)'
+              % node)
+        ok, why = self.rekey(node, sm, old, pw, log)
+        if not ok:
+            return False, 'the password change failed, the node stays NOT installed: %s (%s, %s)' % (
+                why, log, os.path.join(node.dir, 'install-console.log'))
+        info = {'source': 'image', 'image': entry['file'], 'image_sha256': entry['sha256'],
+                'release': entry.get('release') or '', 'built_from': entry.get('built_from', {}),
+                'system_name': (entry.get('built_from') or {}).get('system_name') or 'MIT Project MAC Multics',
+                'admin_user': 'Admin', 'guest': 'enter Guest',
+                'installed_at': time.strftime('%Y-%m-%d %H:%M:%S'), 'dps8m': self._dps8_version(),
+                'passwords': 'the image\'s throw-away ones changed to those of nodes/%s/passwords' % node.id}
+        json.dump(info, open(os.path.join(sm, 'installed.json'), 'w'), indent=1)
+        m = self.media(node)
+        prev = m + '.old'
+        shutil.rmtree(prev, ignore_errors=True)
+        if os.path.exists(m):
+            os.rename(m, prev)
+        os.rename(sm, m)
+        shutil.rmtree(prev, ignore_errors=True)
+        mark_image(node, entry)
+        note = ''
+        if self.s('system_name') and self.s('system_name') != info['system_name']:
+            note = '; its name is "%s" (settings.multics.system_name is for arpa install)' % info['system_name']
+        return True, 'Multics MR12.8; visitors: enter Guest; the owner: login Admin (passwords in %s)%s' % (
+            os.path.join(node.dir, 'passwords'), note)
+
+    def rekey(self, node, media, old, new, log):
+        """On a private boot of MEDIA: Repair's password OLD -> NEW (and
+        HFED's anonymous one, which install made the same), Admin's; then
+        check: the visitor's door works, the OLD ones and the public ones
+        are refused, Admin logs in with NEW.  (ok, why)"""
+        old_umask = os.umask(0o077)
+        try:
+            lf = open(log, 'a')
+        finally:
+            os.umask(old_umask)
+        lf.write('\n--- %s: passwords of %s changed (rekey) ---\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), media))
+
+        def work(port, ln):
+            steps = []
+            try:
+                cmd, qedx = self._dialogue(ln, steps)
+                self._cpw(ln, 'Repair', old['repair'], new['repair'], steps)
+                cmd('set_tty -modes ^erkl,^esc,ll200', bad=None)
+                cmd('cwd >udd>SysAdmin>a')
+                cmd('dl HFED.pmf HFED.pdt', bad=None)
+                cmd('ac x pmf HFED.pmf')
+                qedx(['r HFED.pmf', '/password:/s/%s;/%s;/' % (old['repair'], new['repair']), 'w', 'q'])
+                cmd('pr HFED.pmf', ok=r'password: *%s;' % new['repair'], bad=None)
+                cmd('cv_pmf HFED', bad=r'ERROR|SEVERITY [34]')
+                cmd('install HFED.pdt', bad=r'(?i)error|not installed|refused')
+                cmd('ac u pmf HFED.pmf')
+                cmd('dl HFED.pdt HFED.pmf', bad=None)
+                ln.send('logout\r')
+                ln.expect(r'logged out', 30)
+                ln.close()
+                ln = Line(port, lf)
+                self._cpw(ln, 'Admin', old['admin'], new['admin'], steps)
+                ln.send('logout\r')
+                ln.expect(r'logged out', 30)
+                ln.close()
+            except (StepError, OSError) as e:
+                lf.write('\n'.join(steps) + '\n')
+                return False, str(e)
+            lf.write('\n'.join(steps) + '\n')        # (the log is mode 600, like install's)
+            closed = [('login Admin', old['admin']), ('login Repair', old['repair']), ('enterp HFED', old['repair'])]
+            ok, why = self.check_accounts(port, new, lf, closed_too=closed)
+            if not ok:
+                return False, 'check failed: ' + why
+            lf.write('check: the old passwords (%s) are refused\n' % ', '.join(t for t, _ in closed))
+            return True, ''
+        try:
+            return self.private_boot(node, media, lf, work)
+        finally:
+            lf.close()
+
+    def not_installed(self, node):
+        if not os.access(self.dps8(), os.X_OK) or not os.access(self.ncpd(), os.X_OK):
+            lack = self.build_needs()
+            return 'DPS8M is not built%s; then arpa images fetch mit-multics (or arpa install mit-multics)' % (
+                ' (%s)' % '; '.join(lack) if lack else ': arpa build')
+        import arpaimages
+        try:
+            e = arpaimages.entry_for(arpaimages.load_manifest(), node)
+        except arpaimages.ImageError:
+            e = None
+        if e:
+            return 'arpa images fetch %s (a ready disk, %.0f MB, then a minute or two), or arpa install %s (from the ' \
+                'QuickStart, about 7 minutes)' % (node.id, e['size'] / 1e6, node.id)
+        return 'arpa install %s (from the public QuickStart, about 7 minutes)' % node.id
 
     # -- the operator's console (the node's window, or a PtyConsole at install)
     def opc(self, con, cmd):

@@ -1,0 +1,6 @@
+{
+  "note": "MIT-MULTICS off (planned, as before Dec 2026): for a machine that cannot or need not run it.  It stays in the host tables either way.  Add this overlay to a profile of yours in profiles.local.json (after mit-foreign.json it is not needed: there MIT-MULTICS is the MIT segment's).",
+  "hosts": [
+    {"name": "MIT-MULTICS", "state": "planned"}
+  ]
+}

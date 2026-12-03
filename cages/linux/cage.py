@@ -13,6 +13,8 @@ from arpazoo import CageBase, readtext, fsize
 
 class Cage(CageBase):
     sources = ('linux-ncp',)
+    image_kind = 'none'
+    image_why = 'this machine itself: arpa build makes linux-ncp, there are no disks'
     simulator = False           # the window runs ncpd: no sim> prompt (control-\ would be SIGQUIT)
 
     def tree(self):

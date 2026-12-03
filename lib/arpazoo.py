@@ -120,10 +120,13 @@ def base_runtime():
     return os.path.realpath(os.path.join(REPO, os.path.expanduser(run)))
 
 
-def load_profiles():
+def load_profiles(aliases=False):
     """{name: {"description", "overlays": [abs paths], "standalone", "file"}},
-    and the default profile's name."""
-    out, default = {}, None
+    and the default profile's name; with ALIASES also {old name: {"alias":
+    name, "description"}}: names that profiles.json keeps for profiles that
+    were merged into another (arpa use takes them, arpa profiles lists them
+    apart)."""
+    out, default, al = {}, None, {}
     for fn in PROFILE_FILES:
         p = os.path.join(REPO, fn)
         try:
@@ -137,11 +140,27 @@ def load_profiles():
             if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,40}', name):
                 die('%s: profile name %r: letters, digits, . _ -' % (p, name))
             pr = dict(pr)
+            pr['file'] = p
+            if pr.get('alias'):
+                al[name] = pr
+                out.pop(name, None)
+                continue
             pr['overlays'] = [os.path.realpath(os.path.join(os.path.dirname(p), os.path.expanduser(f)))
                               for f in pr.get('overlays', [])]
-            pr['file'] = p
             out[name] = pr
-    return out, default
+            al.pop(name, None)
+    for name, a in al.items():
+        if a['alias'] not in out:
+            die('%s: profile %s is an alias of %r, which is no profile' % (a['file'], name, a['alias']))
+    return (out, default, al) if aliases else (out, default)
+
+
+def resolve_profile(name):
+    """(the profile NAME stands for, the alias entry or None)."""
+    _, _, al = load_profiles(aliases=True)
+    if name in al:
+        return al[name]['alias'], al[name]
+    return name, None
 
 
 def profile_pointer():
@@ -156,6 +175,9 @@ def current_profile():
     except OSError:
         name = None
     if name:
+        real, al = resolve_profile(name)
+        if al:
+            return real, 'chosen (arpa use %s, an old name of %s)' % (name, real)
         return name, 'chosen (arpa use)'
     return default, 'the default'
 
@@ -1203,8 +1225,84 @@ class CageBase:
     def tty(self, node):
         return None
 
-    def images(self, op, path):
+    # -- ready-to-run images (arpa images; lib/arpaimages.py)
+    image_kind = 'none'       # 'disk': installed disks to pack; 'seed': prebuilt in the repository; 'none'
+    image_publish = False     # may a release carry them?  (settings.CAGE.publish_images overrides)
+    image_why = 'this cage has no images'
+    image_instead = ''        # what to do instead of a fetch, when there is no image
+    image_requires = ''       # for the manifest: what the image needs to run
+
+    def image_policy(self, node):
+        """{'kind', 'publish', 'why', 'instead', 'requires'} (lib/arpaimages.py)."""
+        return {'kind': self.image_kind, 'publish': self.image_publish, 'why': self.image_why,
+                'instead': (self.image_instead or 'arpa install {id}').replace('{id}', node.id),
+                'requires': self.image_requires}
+
+    image_node_files = ('installed-hosts', 'installed-hosts.txt')   # of the node's directory, packed along
+
+    def image_media(self, node):
+        """The directory of the node's disks (default run/nodes/ID/media)."""
+        return os.path.join(node.home, 'media')
+
+    def image_pack(self, node, work):
+        """([(member name, path)], {metadata for the manifest}) of the node's
+        installed disks: members media/... and node/...; WORK is a scratch
+        directory for copies that must be changed first.  Raises
+        arpaimages.ImageError when it cannot.  Default: every file of
+        image_media(node), and image_node_files."""
+        m = self.image_media(node)
+        out = [('media/' + f, os.path.join(m, f)) for f in sorted(os.listdir(m))
+               if os.path.isfile(os.path.join(m, f)) and not os.path.islink(os.path.join(m, f))]
+        out += [('node/' + f, os.path.join(node.home, f)) for f in self.image_node_files
+                if os.path.isfile(os.path.join(node.home, f))]
+        return out, {}
+
+    def image_needs(self, node):
+        """What the machine lacks before an image can be put in place (a
+        message, e.g. "arpa build first"), or None."""
         return None
+
+    def image_install(self, node, stage, entry):
+        """Put the unpacked image (STAGE/media, STAGE/node) in place and mark
+        the node installed; (ok, message).  Default: STAGE/media becomes
+        image_media(node) (the old one goes), STAGE/node's files go to the
+        node's directory."""
+        m = self.image_media(node)
+        old = m + '.old'
+        shutil.rmtree(old, ignore_errors=True)
+        if os.path.exists(m):
+            os.rename(m, old)
+        os.rename(os.path.join(stage, 'media'), m)
+        shutil.rmtree(old, ignore_errors=True)
+        for f in os.listdir(os.path.join(stage, 'node')):
+            os.replace(os.path.join(stage, 'node', f), os.path.join(node.home, f))
+        mark_image(node, entry)
+        return True, 'disks in %s' % m
+
+    def image_seed(self, node):
+        """kind 'seed': install the repository's prebuilt image; (ok, message)."""
+        return False, 'no seed'
+
+    def image_origin(self, node):
+        """How the installed system came: e.g. 'from image F', or ''."""
+        try:
+            return 'from image ' + open(os.path.join(node.home, 'installed-image')).read().split()[0]
+        except (OSError, IndexError):
+            return ''
+
+    def not_installed(self, node):
+        """Why the node cannot boot and what to type (arpa up, arpa status)."""
+        hint = 'arpa install %s' % node.id
+        if self.image_kind == 'disk' and not self.image_publish and self.image_instead:
+            return self.image_instead.replace('{id}', node.id)
+        try:
+            import arpaimages
+            if self.image_kind == 'disk' and arpaimages.policy(self.net, node)['publish'] and \
+                    arpaimages.entry_for(arpaimages.load_manifest(), node):
+                hint = 'arpa images fetch %s (ready disks), or %s (from scratch)' % (node.id, hint)
+        except Exception:
+            pass
+        return hint
 
     # -- arpa deploy (doc/cages.md): what a node of this cage needs on
     # another machine when the programs are built here and copied
@@ -1224,6 +1322,13 @@ class CageBase:
         """{name: checkout} of further git sources the cage fetches itself
         (sent along by arpa deploy --sources as local mirrors)."""
         return {}
+
+
+def mark_image(node, entry):
+    """nodes/ID/installed-image: the image the node's disks came from (arpa
+    install removes it)."""
+    with open(os.path.join(node.home, 'installed-image'), 'w') as f:
+        f.write('%s %s %s\n' % (entry['file'], entry['sha256'], entry.get('release') or ''))
 
 
 class ShellCage(CageBase):
@@ -1683,7 +1788,7 @@ def node_status(net, n):
         r['evidence'].append('no process' + (' (pid %d gone)' % p if p else ''))
         if not cage.installed(n):
             r['installed'] = False
-            r['evidence'].append('not installed (arpa install %s)' % n.id)
+            r['evidence'].append('not installed: %s' % cage.not_installed(n))
         return r
     r['pid'] = pid
     try:
@@ -2283,6 +2388,11 @@ def use_profile(name, down=False, dry=False):
     runs that the new profile does not have, or has configured differently;
     with DOWN those are halted first.  (ok, [messages], [(node id, why)])."""
     profiles, default = load_profiles()
+    msgs = []
+    real, al = resolve_profile(name)
+    if al:
+        msgs.append('%s is an old name of profile %s: %s' % (name, real, al.get('description') or ''))
+        name = real
     if name not in profiles:
         return False, ['no profile %r (arpa profiles: %s)' % (name, ', '.join(sorted(profiles)))], []
     files = profile_files(name, profiles)
@@ -2296,13 +2406,12 @@ def use_profile(name, down=False, dry=False):
                        '(use ARPA_RUN for another runtime)' % (name, new.run, base)], []
     old = Net()
     conf = profile_conflicts(old, new, name)
-    msgs = []
     if conf and not down:
-        return False, ['%s runs and %s' % (n.name, why) for n, why in conf] + [
+        return False, msgs + ['%s runs and %s' % (n.name, why) for n, why in conf] + [
             'halt them first (arpa down %s), or arpa use %s --down' % (' '.join(n.id for n, _ in conf), name)], \
             [(n.id, why) for n, why in conf]
     if dry:
-        return True, ['would switch to %s' % name], []
+        return True, msgs + ['would switch to %s' % name], []
     if conf:
         ids = [n.id for n, _ in conf]
         msgs.append('halting %s (profile %s does not have them as they run)' % (', '.join(ids), name))

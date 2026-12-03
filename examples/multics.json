@@ -1,6 +1,3 @@
 {
-  "note": "MIT-MULTICS on: Multics MR12.8 (the public QuickStart) on DPS8M as host 6 (IMP 6 host 0), behind a Linux NCP front end (cages/multics/README.md).  arpa build fetches and builds DPS8M (it needs libuv's headers); arpa install mit-multics fetches the QuickStart (144 MB, checked by SHA-256) and sets up the accounts.  Passwords and the like: settings.multics in network.local.json.  Not together with mit-foreign: there MIT-MULTICS is the MIT segment's (profile segment-mit-multics on their side).",
-  "hosts": [
-    {"name": "MIT-MULTICS", "state": "active"}
-  ]
+  "note": "Obsolete, kept so that profiles naming it go on working: MIT-MULTICS is on in network.json and examples/segment-mit.json since Dec 2026, so this overlay changes nothing.  examples/no-multics.json turns it off."
 }

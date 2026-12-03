@@ -1,0 +1,7 @@
+{
+ "format": "arpanet-zoo images 1",
+ "note": "Ready-to-run disk images (arpa images fetch; README, \"Prebuilt images\").  Files: base_url with {release} replaced, + file; ARPA_IMAGES_URL or settings.images.base_url overrides base_url.",
+ "release": "images-2026-12-04",
+ "base_url": "https://github.com/aap/arpanet-zoo/releases/download/{release}/",
+ "images": []
+}

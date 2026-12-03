@@ -117,6 +117,15 @@ def sail_page_text(path):
 class Cage(CageBase):
     sources = ('ka10-simh', 'pdp10-its-disassembler')
     tables = ()
+    # images (arpa images): Oscar Vermeulen's WAITS image plus SAILDART's files, not ours to publish;
+    # with their owners' agreement settings.waits.publish_images (or True here) lets pack take them
+    image_kind = 'disk'
+    image_publish = False
+    image_why = ('the packs are the WAITS image of Oscar Vermeulen\'s reconstruction with SAILDART\'s [NET,SYS], '
+                 'not ours to publish')
+    image_instead = ('arpa install su-ai with the image and SAILDART\'s files (cages/waits/files-README.md; README, '
+                     '"What each cage needs": waits)')
+    image_requires = 'arpa build (pdp10-ka, dart)'
     hosts_note = ('WAITS\'s host names (NAMES[NET,SYS], 7 Jun 1974) are assembled into LOGGER, LISTNR and the '
                   'user programs T, FTP and MAIL: arpa has no table to load.  Of our hosts it knows SRI-AI (66), '
                   'MIT-DMS (70), MIT-AI (134), MIT-ML (198), UTAH-10 (4), BBN-TENEX (69, which is BBN-TENEXA '

@@ -16,12 +16,17 @@
   arpa telnet HOST                 TELNET to HOST over the ARPANET, from the Linux NCP host
   arpa ftp HOST                    FTP to HOST from the Linux NCP host (commands on stdin)
   arpa log [-n N] [-f] [NODE...]   operator logs and consoles, merged, with times
-  arpa images pack|unpack DIR      ready-to-run disk images of the cages that have them
+  arpa images [list]               the prebuilt disk images (images.json): available, fetched, installed
+  arpa images fetch [--force] [NODE...]   download, verify and install them (instead of arpa install)
+  arpa images pack [--release TAG] [--manifest] [--private] DIR [NODE...]
+                                   the installed disks as release files (owner; README, "Making a release")
+  arpa images unpack DIR [NODE...] install from a directory that pack made
   arpa test [CHECK...]             the network test, PASS/FAIL lines
   arpa test --web [--url URL] [--node NODE]   the web interface's API test (tests/web.py)
   arpa test --multi [--url URL] [CHECK...]    several machines, foreign segments (tests/multi.py)
   arpa test --link                 line bridges and rendezvous server on loopback (tests/link.py)
   arpa test --view                 the shared view's import rules, offline (tests/view.py)
+  arpa test --images               the image mechanism: manifest, archives, downloads, offline (tests/images.py)
   arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md); --stop ends it
   arpa profiles [--json]           the named configurations (profiles.json), which one is current
   arpa use NAME [--down]           make profile NAME current (for the CLI and the web page);
@@ -357,7 +362,9 @@ def c_build(net, args):
         if lack:
             print('cage %s cannot be built here: %s' % (c.spec, '; '.join(lack)))
             blocked.append(c)
-            ok = False
+            # (asked for by name: a failure; as one of the network's cages: the rest is built, and said so)
+            if names is not None:
+                ok = False
     keep = {s for c in cages if c not in blocked for s in c.sources}
     need = [s for s in need if s in keep or not any(s in c.sources for c in blocked)]
     for s in need:
@@ -370,6 +377,12 @@ def c_build(net, args):
             print('cage %s: build FAILED' % c.spec)
             ok = False
     Z.gen(net)
+    if blocked:
+        hosts = [n.name for n in net.hosts if n.active and n.here and net.cage(n) in blocked]
+        print('NOT BUILT: cage %s (%s): %s.  Everything else is built; install that, then arpa build again.  '
+              'Until then arpa up passes over %s.' % (
+                  ', '.join(c.spec for c in blocked), ', '.join(hosts) or '-',
+                  '; '.join(x for c in blocked for x in c.build_needs()), ', '.join(hosts) or 'them'))
     if not ok:
         sys.exit(1)
 
@@ -377,16 +390,41 @@ def c_build(net, args):
 def c_install(net, args):
     o, rest = opts(args, '--yes')
     if not rest:
-        Z.die('install which node?')
+        # which nodes of ours are not installed, and how each gets installed
+        todo = []
+        for n in net.hosts:
+            if n.active and n.here and not n.foreign:
+                c = net.cage(n)
+                if c is not None and not c.installed(n):
+                    todo.append((n, c.not_installed(n)))
+        if not todo:
+            print('every active host of profile %s here is installed; arpa install NODE... installs one afresh'
+                  % (net.profile or '-'))
+            return
+        print('not installed (arpa install NODE... installs from scratch; arpa images fetch takes the ready disks '
+              'of a release where there are some):')
+        for n, hint in todo:
+            print('  %-12s %s' % (n.id, hint))
+        sys.exit(2)
     nodes = net.select(rest)
     no_admin(nodes, 'install')
     Z.gen(net, quiet=True)
     here, far = by_machine(net, nodes)
+    import arpaimages
+    try:
+        man = arpaimages.load_manifest()
+    except arpaimages.ImageError:
+        man = {'images': []}
     for n in here:
         if Z.Proc(n).alive():
             Z.die('%s is running: arpa down %s first' % (n, n.id))
         c = net.cage(n)
         print('%s: install (%s cage)' % (n, c.spec))
+        if arpaimages.entry_for(man, n) and arpaimages.policy(net, n)['publish']:
+            print('%s: (arpa images fetch %s takes the ready disk of release %s instead)' % (
+                n, n.id, arpaimages.entry_for(man, n).get('release') or man.get('release')))
+        if os.path.exists(os.path.join(n.home, 'installed-image')):
+            os.unlink(os.path.join(n.home, 'installed-image'))
         t0 = time.time()
         ok = c.install(n)
         print('%s: install %s after %d s' % (n, 'done' if ok else 'FAILED', time.time() - t0))
@@ -416,7 +454,7 @@ def c_up(net, args):
         for n in here:
             c = net.cage(n)
             if not c.installed(n):
-                print('%-10s not installed: arpa install %s' % (n.id, n.id))
+                print('%-10s not installed: %s' % (n.id, c.not_installed(n)))
                 continue
             ok, msg = Z.start_node(net, n)
             print('%-10s %s' % (n.id, msg), flush=True)
@@ -629,23 +667,51 @@ def c_log(net, args):
 
 
 def c_images(net, args):
-    if len(args) != 2 or args[0] not in ('pack', 'unpack'):
-        Z.die('usage: arpa images pack|unpack DIR')
-    op, d = args[0], os.path.abspath(args[1])
-    os.makedirs(d, exist_ok=True)
-    done = []
-    for n in net.hosts:
-        if not n.active or not n.get('cage') or not n.here:
-            continue
-        if Z.Proc(n).alive():
-            Z.die('%s is running: arpa down first' % n)
-        c = net.cage(n)
-        if c.spec in done:
-            continue
-        r = c.images(op, d)
-        if r is not None:
-            done.append(c.spec)
-            print('%s: %s' % (c.spec, r))
+    """Ready-to-run disk images (lib/arpaimages.py; README, "Prebuilt images")."""
+    import arpaimages as I
+    o, rest = opts(args, '--force', '--keep', '--private', '--manifest')
+    rel = None
+    if '--release' in rest:
+        k = rest.index('--release')
+        if k + 1 >= len(rest):
+            Z.die('--release TAG')
+        rel = rest[k + 1]
+        del rest[k:k + 2]
+    op = rest[0] if rest else 'list'
+    try:
+        if op == 'list':
+            rows, man = I.listing(net)
+            print('images of release %s from %s' % (man.get('release') or '-', I.base_url(net, man).replace(
+                '{release}', man.get('release') or '')))
+            print('%-12s %-8s %-28s %s' % ('NODE', 'KIND', 'IMAGE', 'STATE'))
+            for n, kind, img, st in rows:
+                if n is None:
+                    print('%-12s %-8s %-28s %s' % (kind, '', img, st))
+                else:
+                    print('%-12s %-8s %-28s %s' % (n.name, kind, img, st))
+            return
+        if op == 'fetch':
+            sys.exit(I.fetch(net, rest[1:] or None, force=o['--force'], keep=o['--keep']))
+        if op == 'unpack':
+            # the images of a directory of ours (arpa images pack DIR): its own images.json, from there
+            if len(rest) < 2:
+                Z.die('usage: arpa images unpack DIR [NODE...]')
+            d = os.path.abspath(rest[1])
+            if not os.path.exists(os.path.join(d, 'images.json')):
+                Z.die('%s has no images.json (arpa images pack makes one)' % d)
+            man = I.load_manifest(os.path.join(d, 'images.json'))
+            # (private ones too: they are yours; the files are used where they are)
+            sys.exit(I.fetch(net, rest[2:] or None, force=o['--force'], man=man, base=d, own=True))
+        if op == 'pack':
+            if len(rest) < 2:
+                Z.die('usage: arpa images pack [--release TAG] [--manifest] [--private] DIR [NODE...]')
+            ok, entries = I.pack(net, os.path.abspath(rest[1]), rest[2:] or None, private=o['--private'],
+                                 release=rel, manifest=o['--manifest'])
+            sys.exit(0 if ok else 1)
+    except I.ImageError as e:
+        Z.die(str(e))
+    Z.die('usage: arpa images [list] | fetch [--force] [--keep] [NODE...] | '
+          'pack [--release TAG] [--manifest] [--private] DIR [NODE...] | unpack DIR [NODE...]')
 
 
 def c_test(net, args):
@@ -656,6 +722,9 @@ def c_test(net, args):
     if '--link' in args:
         # the line bridge and the rendezvous server, on loopback (no IMP, no NAT)
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'link.py')]))
+    if '--images' in args:
+        # the image mechanism (manifest, archives, downloads), offline
+        sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'images.py')]))
     if '--view' in args:
         # the shared view's import rules, offline (no simulator, no bridge)
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'view.py')]))
@@ -680,14 +749,21 @@ def c_profiles(net, args):
                     'files': [os.path.relpath(f, Z.REPO) if f.startswith(Z.REPO) else f for f in files],
                     'missing': missing, 'from': os.path.basename(pr['file'])})
     if o['--json']:
+        _, _, aliases = Z.load_profiles(aliases=True)
         print(json.dumps({'current': cur, 'how': how, 'arpa_network': env, 'pointer': Z.profile_pointer(),
-                          'profiles': out}, indent=1))
+                          'profiles': out, 'aliases': {k: {'alias': a['alias'], 'description': a.get('description')}
+                                                       for k, a in aliases.items()}}, indent=1))
         return
     for e in out:
         print('%s %-14s %s%s' % ('*' if e['current'] else ' ', e['name'], e['description'] or '',
                                  ' (%s)' % e['from'] if e['from'] != 'profiles.json' else ''))
         print('  %16s files: %s%s' % ('', ' + '.join(e['files']),
                                      '  MISSING: %s' % ', '.join(e['missing']) if e['missing'] else ''))
+    _, _, aliases = Z.load_profiles(aliases=True)
+    if aliases and not o['--json']:
+        print('\nold names (arpa use takes them):')
+        for name, a in aliases.items():
+            print('  %-20s = %s: %s' % (name, a['alias'], a.get('description') or ''))
     print('\ncurrent: %s (%s; %s)' % (cur, how, Z.profile_pointer()))
     if env:
         print('ARPA_NETWORK=%s is set here and overrides the profile' % env)

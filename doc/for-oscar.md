@@ -81,10 +81,17 @@ Then choose the MIT segment as your configuration and build:
     ./arpa use segment-mit        # examples/segment-mit.json + network.local.json
     ./arpa build                  # ka10-simh and open-simh (and tenex-zoo unless imp.code), a few minutes
     ./arpa install mit-dms mit-ai mit-ml     # copies your packs (seconds)
-    ./arpa list                   # IMP 6, the three ITS, MIT-MULTICS (planned), our IMPs 12 and 31 as placeholders
+    ./arpa images fetch mit-multics   # MIT-MULTICS's ready disk (or: ./arpa install mit-multics, 7 minutes)
+    ./arpa list                   # IMP 6, MIT-MULTICS, the three ITS, our IMPs 12 and 31 as placeholders
+
+(`segment-mit-multics`, the profile you used for MIT-MULTICS, is an old
+name of `segment-mit` now: MIT-MULTICS is on in `segment-mit.json` since
+December 2026.  Nothing to do: `arpa use` and a runtime that has it
+recorded take it.  Without libuv's headers `arpa build` builds the rest and
+MIT-MULTICS stays "not installed", which holds up nothing.)
 
 `examples/segment-mit.json` is the whole description of your segment: IMP 6
-with MIT-MULTICS (host 0, planned: not running), MIT-DMS (host 1 = 70 = 106
+with MIT-MULTICS (host 0, cages/multics/README.md), MIT-DMS (host 1 = 70 = 106
 octal), MIT-AI (host 2 = 134 = 206 octal), MIT-ML (host 3 = 198 = 306 octal),
 the two joining lines `6-12` and `6-31`, and our IMPs 12 and 31 as
 placeholders until our export is imported.  Change it if you like (e.g.

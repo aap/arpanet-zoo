@@ -17,8 +17,12 @@ hack, and fine for now: Multics had an NCP of its own in the 1970s, and
 its code may still exist somewhere, but bringing it back would be a project
 of its own.
 
-The cage is optional: MIT-MULTICS is `planned` in `network.json`, and
-`examples/multics.json` (profile `multics`) turns it on.
+MIT-MULTICS is on by default (since December 2026; before, it was
+`planned` and profile `multics` turned it on: that name is now an alias of
+the default, `single`).  A machine without libuv's development package
+cannot build DPS8M: `arpa build` builds everything else and names the
+package, and `arpa up` passes over MIT-MULTICS ("not installed: DPS8M is
+not built ...").  `examples/no-multics.json` turns it off.
 
 It follows Oscar Vermeulen's pull request #1, which brought Multics to the
 zoo first: the idea of the front end, the use of the QuickStart and its
@@ -26,11 +30,11 @@ zoo first: the idea of the front end, the use of the QuickStart and its
 pid-and-start-time process records of its review are his or come from it.
 What is new is below ("Changes from PR #1").
 
-## Turning it on
+## Getting it running
 
-    ./arpa use multics            # or add examples/multics.json to a profile of yours
     ./arpa build                  # fetches DPS8M R3.1.0 and builds it (it needs libuv's headers)
-    ./arpa install mit-multics    # fetches the QuickStart, sets Multics up (about 7 minutes)
+    ./arpa images fetch mit-multics   # the release's ready disk (88 MB), given passwords of its own (a minute or two)
+    ./arpa install mit-multics    # or instead: the QuickStart, set up from scratch (about 7 minutes)
     ./arpa up imp49 imp5 imp31 imp6 linux mit-multics
     ./arpa telnet mit-multics     # from the Linux host: enter Guest, ... logout
     ./arpa down mit-multics
@@ -78,6 +82,40 @@ in this repository.
 
 The log is `install.log`, the private boot's console `install-console.log`
 (the node directory is mode 700: both hold what was typed).
+
+## The image of a release, and its passwords
+
+`arpa images fetch mit-multics` takes the disk of an install as above
+from the release (`images.json` names it, README "Prebuilt images"):
+`root.dsk`, the tape and the boot script of the QuickStart.  An installed
+disk holds the owner's passwords (Admin's, Repair's, which is also HFED's
+anonymous one).  A published image must not hand everybody the same ones,
+so:
+
+* `arpa images pack` packs a **copy**: it boots the copy by itself and, on
+  a terminal line, changes Admin's and Repair's passwords (`login USER
+  -cpw`) and HFED's (its PMF, `cv_pmf`, `install`) to **throw-away ones**
+  (`PACKED` in cage.py, also in `images.json`: as good as public), checks
+  them, shuts down; the installed system keeps its own.
+* `arpa images fetch` unpacks the image into `nodes/mit-multics/.image-new/`,
+  boots it by itself the same way and changes the throw-away passwords to
+  **yours** (`settings.multics.admin_password`/`repair_password`, or random
+  ones written to `nodes/mit-multics/passwords`, mode 600), then checks from
+  terminal lines that a visitor gets in with `enter Guest` (home, `help
+  visitor`), that the throw-away passwords (Admin, Repair, HFED), the public
+  ones and SysAdmin are refused, and that Admin logs in with yours.  Only
+  then does the disk become `media/` (with `installed.json` saying
+  `"source": "image"`): until then the node is not installed, and a failed
+  attempt leaves nothing usable behind.  DPS8M must be built for this, so
+  `fetch` says so before it downloads anything.  About a minute (72 s here,
+  with the download); the log is `install.log`.
+* `arpa test multics-not-sysadmin` tries the throw-away passwords too when
+  the node came from an image.
+
+The image is made with the defaults (owner `Admin`, a public guest); with
+`settings.multics.admin_user` or `guest_password` set, `fetch` refuses and
+`arpa install` is the way.  The system's name is the image's ("MIT Project
+MAC Multics").
 
 ## Visitors
 
@@ -245,8 +283,10 @@ a crash (TERM, which DPS8M takes as "stop at sim>", then KILL).
   all now.
 * **Build**: requirements checked first, failure judged by the binary,
   `arpa build mit-multics` fetches what it needs.
-* **Optional by default** (from the review), the QuickStart from a setting,
-  the boot script written at each start (ports and paths of the moment).
+* **Optional at first** (from the review; on by default since December
+  2026, with `arpa build` and `arpa up` passing over it where DPS8M cannot
+  be built), the QuickStart from a setting, the boot script written at
+  each start (ports and paths of the moment).
 
 ## What does not work
 
@@ -255,8 +295,8 @@ a crash (TERM, which DPS8M takes as "stop at sim>", then KILL).
 * **Multics's own network commands** (MR12.8's TCP/IP, mail to other
   hosts) know nothing of the ARPANET of the zoo.
 * **Other people's segments**: in profile `mit-foreign` MIT-MULTICS is the
-  MIT segment's (its owner turns it on with profile `segment-mit-multics`);
-  do not combine `multics` with `mit-foreign`.
+  MIT segment's, like the ITS hosts (on in its `segment-mit` profile; the
+  old name `segment-mit-multics` is an alias of it).
 * **IMP status reports**: with IMP 5 down, arpa's IMP patch sends the
   IMPs' reports to host 0 of the lowest-numbered other IMP that is up.
   When that is IMP 6 (tested: IMP 5 down, IMPs 49, 31, 6 up) IMP 31's

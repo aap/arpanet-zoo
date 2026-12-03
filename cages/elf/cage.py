@@ -20,6 +20,43 @@ class Cage(CageBase):
     sources = ('open-simh', 'macro11', 'elf-operating-system')
     tables = ('elf',)
     wru = b'\005'
+    # images (arpa images): the prebuilt ELF is in the repository (seed/,
+    # built by build.sh with the default network's table): fetch copies it
+    image_kind = 'seed'
+    image_why = 'its prebuilt image is in the repository (cages/elf/seed); arpa install elf assembles it anew'
+
+    def seed(self):
+        return os.path.join(self.path, 'seed')
+
+    def image_seed(self, node):
+        """seed/elf.lda (and .map, .sym) as the node's build; its host table
+        is seed/elftbl-hosts.m11, which arpa status compares as after an install."""
+        b = os.path.join(node.dir, 'build')
+        shutil.rmtree(b, ignore_errors=True)
+        os.makedirs(b)
+        for f in ('elf.lda', 'elf.map', 'elf.sym', 'MANIFEST'):
+            shutil.copy(os.path.join(self.seed(), f), os.path.join(b, f))
+        t = os.path.join(self.seed(), 'elftbl-hosts.m11')
+        open(os.path.join(node.dir, 'installed-hosts'), 'w').write(sha(t) + '\n')
+        keep_table(node, t)
+        if os.path.exists(os.path.join(node.dir, 'installed-image')):
+            os.unlink(os.path.join(node.dir, 'installed-image'))
+        same = sha(t) == sha(self.env(node)['ARPA_HOSTS_ELF'])
+        return True, 'installed from the repository\'s seed (cages/elf/seed)%s' % (
+            '' if same else '; its host table is not this network\'s: arpa install elf (seconds) assembles '
+            'one with it')
+
+    def not_installed(self, node):
+        return 'arpa images fetch elf (the prebuilt seed, at once) or arpa install elf (assembled, seconds)'
+
+    def image_origin(self, node):
+        try:
+            if open(os.path.join(node.dir, 'build', 'elf.lda'), 'rb').read() == \
+                    open(os.path.join(self.seed(), 'elf.lda'), 'rb').read():
+                return 'the seed\'s'
+        except OSError:
+            pass
+        return ''
 
     def pdp11(self):
         return os.path.join(self.net.ext, 'open-simh', 'BIN', 'pdp11')

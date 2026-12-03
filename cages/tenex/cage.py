@@ -11,7 +11,7 @@ import re
 import subprocess
 import time
 
-from arpazoo import CageBase, sha, keep_table
+from arpazoo import CageBase, sha, keep_table, mark_image
 
 
 class Cage(CageBase):
@@ -57,7 +57,8 @@ class Cage(CageBase):
         r = subprocess.run(['./setup.sh'], cwd=z, env=e, capture_output=not verbose, text=True)
         if r.returncode:
             print((r.stdout or '') + (r.stderr or ''))
-        # images.sh (pack/unpack of installed packs) is not in tenex-zoo yet
+        # images.sh (pack/unpack of installed packs, for tenex-zoo by itself) is not in tenex-zoo yet;
+        # arpa images packs and fetches per node (image_pack, image_install below)
         src = os.path.join(self.path, 'images.sh')
         if not os.path.exists(os.path.join(z, 'images.sh')) and os.path.exists(src):
             subprocess.run(['cp', src, os.path.join(z, 'images.sh')])
@@ -305,10 +306,74 @@ class Cage(CageBase):
         con.quiet(2, 20)
         return quit_simh('HALT TENEX')
 
-    def images(self, op, d):
-        f = os.path.join(d, 'tenex-images.tar.xz')
-        if op == 'unpack' and not os.path.exists(f):
-            return None
-        e = dict(os.environ, PDP10KA=os.path.join(self.net.ext, 'ka10-simh', 'BIN', 'pdp10-ka'))
-        r = subprocess.run(['./images.sh', op, f], cwd=self.zoo(), capture_output=True, text=True, env=e)
-        return (r.stdout + r.stderr).strip().replace('\n', '; ')
+    # -- ready-to-run images (arpa images, lib/arpaimages.py): the packs of
+    # a system installed from tenex-zoo's seed, with the host table that is on
+    # them; the boot tape is made again at the first start (run.sh)
+    image_kind = 'disk'
+    image_publish = True
+    image_why = 'TENEX from tenex-zoo\'s seeds (public)'
+    image_requires = 'arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)'
+    PACKS = {'system-c': 'pack%d.3330', 'sri-ai': 'pack%d.rp02', 'sumex': 'pack%d.rp03'}
+
+    def seed(self, node):
+        return os.path.join(self.zoo(), 'seed', node.get('system'))
+
+    def image_pack(self, node, work):
+        from arpaimages import ImageError
+        m = self.media(node)
+        try:
+            mon = open(os.path.join(m, 'installed-mon')).read().strip()
+        except OSError:
+            mon = ''
+        if os.path.realpath(mon) != os.path.realpath(self.seed(node)):
+            raise ImageError('installed from %s, not from the seed %s: only a seed install is packed' % (
+                mon or '?', self.seed(node)))
+        files = sorted(f for f in os.listdir(m) if f.startswith(('pack', 'drum')) or f == 'tenex-end')
+        members = [('media/' + f, os.path.join(m, f)) for f in files]
+        t = os.path.join(node.home, 'installed-hosts.txt')
+        if not os.path.exists(t):
+            raise ImageError('no %s (the host table on the packs): install it again' % t)
+        members.append(('node/installed-hosts.txt', t))
+        r = subprocess.run(['git', 'rev-parse', '--short=12', 'HEAD'], cwd=self.zoo(), capture_output=True, text=True)
+        return members, {'built_from': {'tenex-zoo': r.stdout.strip() + ' + patches/tenex-zoo.diff',
+                                        'monitor': 'seed/%s' % node.get('system'),
+                                        'host_table_sha256': sha(t)}}
+
+    def image_needs(self, node):
+        if not os.path.isdir(os.path.join(self.zoo(), '.git')) or not os.path.isdir(self.seed(node)):
+            return 'the tenex-zoo checkout is not there: arpa build first'
+        return None
+
+    def image_install(self, node, stage, entry):
+        sm = os.path.join(stage, 'media')
+        packs = sorted(f for f in os.listdir(sm))
+        last = self.PACKS[node.get('system')] % (4 if node.get('system') == 'system-c' else 7 if
+                                                   node.get('system') == 'sri-ai' else 6)
+        if last not in packs:
+            return False, 'the image has no %s: not one of %s' % (last, node.get('system'))
+        m = self.media(node)
+        os.makedirs(m, exist_ok=True)
+        # the old packs go first: a half-replaced set must not look installed
+        for f in ('installed-mon', 'boot-mon'):
+            if os.path.exists(os.path.join(m, f)):
+                os.unlink(os.path.join(m, f))
+        for f in os.listdir(m):
+            if f.startswith(('pack', 'drum')) or f == 'tenex-end':
+                os.unlink(os.path.join(m, f))
+        for f in packs:
+            os.replace(os.path.join(sm, f), os.path.join(m, f))
+        t = os.path.join(stage, 'node', 'installed-hosts.txt')
+        os.makedirs(node.home, exist_ok=True)
+        if os.path.exists(t):
+            os.replace(t, os.path.join(node.home, 'installed-hosts.txt'))
+            open(os.path.join(node.home, 'installed-hosts'), 'w').write(
+                (sha(os.path.join(node.home, 'installed-hosts.txt')) or '') + '\n')
+        mark_image(node, entry)
+        # the packs hold the seed's monitor; the boot tape is made again (run.sh: boot-mon)
+        open(os.path.join(m, 'installed-mon'), 'w').write(self.seed(node) + '\n')
+        stale = ''
+        if sha(self.env(node)['HOSTS']) != sha(os.path.join(node.home, 'installed-hosts.txt')):
+            stale = '; its host table differs from this network\'s: arpa up %s, then arpa hosts %s' % (
+                node.id, node.id)
+        return True, '%d files (packs) in %s%s' % (len(packs), m, stale)
+

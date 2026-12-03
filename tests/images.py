@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""arpa test --images: the image mechanism of lib/arpaimages.py offline (no
+simulator, no network beyond loopback): the manifest's checks, archives
+that are the same for the same files, sparse unpacking, members that may
+not be unpacked, and downloads: whole, resumed after a cut connection
+(HTTP Range and file://), from a server that cannot resume, with a wrong
+SHA-256, from a missing file.  PASS/FAIL lines like arpa test."""
+
+import http.server
+import json
+import os
+import shutil
+import sys
+import tarfile
+import tempfile
+import threading
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
+import arpaimages as I  # noqa: E402
+
+RESULTS = []
+
+
+def result(name, ok, why=''):
+    RESULTS.append((name, ok))
+    print('%s %s%s' % ('PASS' if ok else 'FAIL', name, '' if ok else ': ' + why), flush=True)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    """Serves the files of ROOT; Range when the server is told to; cuts
+    a file's first transfer after CUT bytes when asked."""
+    root, ranges, cut, cuts_done = None, True, None, set()
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        p = os.path.join(self.root, os.path.basename(self.path))
+        if not os.path.isfile(p):
+            self.send_error(404)
+            return
+        data = open(p, 'rb').read()
+        start = 0
+        r = self.headers.get('Range')
+        if r and self.ranges and r.startswith('bytes='):
+            start = int(r[6:].split('-')[0])
+            self.send_response(206)
+            self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, len(data) - 1, len(data)))
+        else:
+            self.send_response(200)
+        body = data[start:]
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        if self.cut and p not in Handler.cuts_done:
+            Handler.cuts_done.add(p)
+            self.wfile.write(body[:self.cut])
+            self.wfile.flush()
+            self.connection.shutdown(2)
+            return
+        self.wfile.write(body)
+
+
+def server(root, ranges=True, cut=None):
+    h = type('H', (Handler,), {'root': root, 'ranges': ranges, 'cut': cut})
+    h.cuts_done = set()
+    s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), h)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s, 'http://127.0.0.1:%d/' % s.server_address[1]
+
+
+def quiet(*a):
+    pass
+
+
+def main():
+    t = tempfile.mkdtemp(prefix='arpa-images-test-', dir=os.environ.get('TMPDIR', '/var/tmp'))
+    try:
+        run(t)
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
+    n = sum(1 for _, ok in RESULTS if ok)
+    print('%d/%d PASS' % (n, len(RESULTS)))
+    return 0 if n == len(RESULTS) else 1
+
+
+def run(t):
+    src = os.path.join(t, 'src')
+    os.makedirs(os.path.join(src, 'media'))
+    # a "disk": 8 MB, mostly zero, a little data in the middle and at the end
+    disk = os.path.join(src, 'media', 'pack0.dsk')
+    with open(disk, 'wb') as f:
+        f.truncate(8 << 20)
+        f.seek(3 << 20)
+        f.write(os.urandom(5000))
+        f.seek((8 << 20) - 10)
+        f.write(b'0123456789')
+    open(os.path.join(src, 'table.txt'), 'w').write('hosts\n')
+    members = [('media/pack0.dsk', disk), ('node/installed-hosts.txt', os.path.join(src, 'table.txt'))]
+
+    # 1. the same files give the same archive
+    a1, a2 = os.path.join(t, 'a1.tar.xz'), os.path.join(t, 'a2.tar.xz')
+    I.write_archive(members, a1)
+    os.utime(disk, (1, 1))                      # another time on disk: the archive does not care
+    I.write_archive(list(reversed(members)), a2)
+    result('archive-deterministic', I.sha256_file(a1) == I.sha256_file(a2), 'two packs of the same files differ')
+
+    # 2. unpacked sparse, the same bytes
+    out = os.path.join(t, 'out')
+    I.unpack_archive(a1, {'media': os.path.join(out, 'media'), 'node': os.path.join(out, 'node')})
+    got = os.path.join(out, 'media', 'pack0.dsk')
+    same = open(got, 'rb').read() == open(disk, 'rb').read()
+    st = os.stat(got)
+    result('unpack-same-bytes', same and os.path.exists(os.path.join(out, 'node', 'installed-hosts.txt')))
+    result('unpack-sparse', st.st_blocks * 512 < 1 << 20,
+           '%d bytes allocated for 8 MB with 5 KB of data' % (st.st_blocks * 512))
+
+    # 3. members that must not be unpacked
+    bad_ok = True
+    for name in ('../evil', '/etc/evil', 'media/../../evil', 'other/x', 'media', 'node/./x'):
+        try:
+            I.member_target(name, {'media': '/m', 'node': '/n'})
+            bad_ok = False
+            print('   accepted %r' % name)
+        except I.ImageError:
+            pass
+    evil = os.path.join(t, 'evil.tar.xz')
+    with tarfile.open(evil, 'w:xz') as tf:
+        ti = tarfile.TarInfo('media/link')
+        ti.type = tarfile.SYMTYPE
+        ti.linkname = '/etc/passwd'
+        tf.addfile(ti)
+    try:
+        I.unpack_archive(evil, {'media': os.path.join(t, 'evil-m'), 'node': os.path.join(t, 'evil-n')})
+        bad_ok = False
+        print('   a symbolic link was unpacked')
+    except I.ImageError:
+        pass
+    result('unpack-refuses-bad-members', bad_ok)
+
+    # 4. the manifest's checks
+    def man(d):
+        p = os.path.join(t, 'm.json')
+        json.dump(d, open(p, 'w'))
+        try:
+            I.load_manifest(p)
+            return True
+        except I.ImageError:
+            return False
+    good = {'format': I.FORMAT, 'release': 'r1', 'images': [
+        {'node': 'X', 'file': 'x.tar.xz', 'size': 1, 'sha256': '0' * 64}]}
+    ok = man(good) and not man(dict(good, format='other')) and \
+        not man(dict(good, images=[{'node': 'X', 'file': '../x', 'size': 1, 'sha256': '0'}])) and \
+        not man(dict(good, images=[{'node': 'X', 'file': 'x'}]))
+    result('manifest-checks', ok)
+    # the repository's own manifest is valid, every entry named once, published entries only
+    try:
+        m = I.load_manifest()
+        names = [e['node'].upper() for e in m['images']]
+        ok = len(names) == len(set(names)) and all(e.get('publish', True) for e in m['images']) and \
+            all(len(e['sha256']) == 64 for e in m['images'])
+        result('manifest-of-the-repository', ok, 'duplicate, private or malformed entries')
+    except I.ImageError as e:
+        result('manifest-of-the-repository', False, str(e))
+
+    class Net:
+        def __init__(self, s=None):
+            self.s = s or {}
+
+        def setting(self, cage, key, default=None):
+            return self.s.get(cage, {}).get(key, default)
+    e = {'node': 'X', 'file': 'a b.tar.xz', 'size': 1, 'sha256': '0'}
+    old = os.environ.pop('ARPA_IMAGES_URL', None)
+    try:
+        u1 = I.url_of(Net(), {'release': 'r1'}, e)
+        u2 = I.url_of(Net({'images': {'base_url': 'http://h/x/{release}'}}), {'release': 'r1'}, e)
+        os.environ['ARPA_IMAGES_URL'] = '/srv/imgs'
+        u3 = I.url_of(Net({'images': {'base_url': 'http://h/'}}), {'release': 'r1'}, dict(e, release='r2'))
+    finally:
+        os.environ.pop('ARPA_IMAGES_URL', None)
+        if old is not None:
+            os.environ['ARPA_IMAGES_URL'] = old
+    result('base-url', u1 == 'https://github.com/aap/arpanet-zoo/releases/download/r1/a%20b.tar.xz' and
+           u2 == 'http://h/x/r1/a%20b.tar.xz' and u3 == 'file:///srv/imgs/a%20b.tar.xz', '%s %s %s' % (u1, u2, u3))
+
+    # 5. downloads
+    srv = os.path.join(t, 'srv')
+    os.makedirs(srv)
+    shutil.copy(a1, os.path.join(srv, 'a.tar.xz'))
+    size, sha = os.path.getsize(a1), I.sha256_file(a1)
+    cache = os.path.join(t, 'cache')
+
+    def dl(url, name, sha_=sha, tries=3):
+        dest = os.path.join(cache, name)
+        try:
+            I.download(url, dest, size, sha_, tries=tries, say=quiet, pause=0.01)
+            return I.sha256_file(dest) == sha
+        except I.ImageError as x:
+            return x
+
+    s, base = server(srv)
+    result('download-http', dl(base + 'a.tar.xz', 'h1') is True)
+    # a truncated download (a .part from before) is resumed with Range
+    part = os.path.join(cache, 'h2.part')
+    open(part, 'wb').write(open(a1, 'rb').read()[:size // 3])
+    result('download-resume-http', dl(base + 'a.tar.xz', 'h2') is True)
+    s.shutdown()
+    # a connection cut in the middle: the next attempt resumes
+    s, base = server(srv, cut=size // 2)
+    result('download-cut-then-resumed', dl(base + 'a.tar.xz', 'h3') is True)
+    s.shutdown()
+    # a server that does not resume (200 to a Range): from the start, still right
+    s, base = server(srv, ranges=False)
+    open(os.path.join(cache, 'h4.part'), 'wb').write(b'garbage that must not stay')
+    result('download-no-range-server', dl(base + 'a.tar.xz', 'h4') is True)
+    # wrong SHA-256: refused, the file deleted
+    r = dl(base + 'a.tar.xz', 'h5', sha_='f' * 64)
+    result('download-wrong-sha256', isinstance(r, I.ImageError) and 'SHA-256' in str(r) and
+           not os.path.exists(os.path.join(cache, 'h5')) and not os.path.exists(os.path.join(cache, 'h5.part')),
+           repr(r))
+    # missing file: an error at once, no retries
+    r = dl(base + 'missing.tar.xz', 'h6')
+    result('download-missing', isinstance(r, I.ImageError) and '404' in str(r), repr(r))
+    s.shutdown()
+    # file://, resumed
+    open(os.path.join(cache, 'f1.part'), 'wb').write(open(a1, 'rb').read()[:1000])
+    result('download-file-resume', dl('file://' + os.path.join(srv, 'a.tar.xz'), 'f1') is True)
+    # a file shorter than images.json says: incomplete, kept for a resume
+    shutil.copy(a1, os.path.join(srv, 'short.tar.xz'))
+    with open(os.path.join(srv, 'short.tar.xz'), 'r+b') as f:
+        f.truncate(size - 100)
+    r = dl('file://' + os.path.join(srv, 'short.tar.xz'), 'f2', tries=2)
+    result('download-short-file', isinstance(r, I.ImageError) and 'incomplete' in str(r) and
+           os.path.getsize(os.path.join(cache, 'f2.part')) == size - 100, repr(r))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

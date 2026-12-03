@@ -3,7 +3,7 @@
 A small ARPANET of the 1970s under emulation, described in one file and run
 with one command.  Eight IMPs (the original IMP program on simulated
 Honeywell 316s) on the backbone of 1972-73, from SRI across the country to
-MIT and BBN, carry eight hosts of five kinds:
+MIT and BBN, carry nine hosts of six kinds:
 
 | Host | Address | System | Hardware |
 |---|---|---|---|
@@ -13,7 +13,7 @@ MIT and BBN, carry eight hosts of five kinds:
 | ELF | IMP 49 host 1 = 113 = 161 octal | ELF-I, ISI VOICE (1974) | PDP-11/45 with an ISI IMP interface |
 | LINUX | IMP 49 host 2 = 177 = 261 octal | this computer: linux-ncp | — |
 | MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (its packs, yours to supply) | KA10, ITS options, MIT IMP interface |
-| MIT-MULTICS, optional | IMP 6 host 0 = 6 = 6 octal | Multics MR12.8 (2023), the public QuickStart, standing in for MIT's 1972 Multics; behind a Linux NCP front end (Multics speaks no NCP here); `planned` until you turn it on: profile `multics` | DPS8M (a Honeywell DPS-8/M), linux-ncp's ncpd |
+| MIT-MULTICS | IMP 6 host 0 = 6 = 6 octal | Multics MR12.8 (2023), the public QuickStart, standing in for MIT's 1972 Multics; behind a Linux NCP front end (Multics speaks no NCP here) | DPS8M (a Honeywell DPS-8/M), linux-ncp's ncpd |
 | SU-AI (SAIL), optional | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (yours to supply; `planned` until you turn it on: profile `su-ai`) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
 
 The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
@@ -28,11 +28,13 @@ optional (its image and network programs are yours to supply,
 turns on IMP 11 (STANFORD) and IMP 16 (AMES) between it and SRI, as on the
 1972-73 map.  From the Linux host and from TENEX you can TELNET to it and
 log in as `NET,GUE`; its own user TELNET towards TENEX does not show the
-other side yet (`cages/waits/README.md` says what works).  MIT-MULTICS is
-optional too: `examples/multics.json` (profile `multics`) runs Multics
-MR12.8 on DPS8M as host 6, with linux-ncp's ncpd as its NCP and a front end
-that takes each TELNET visitor to a Multics terminal line; visitors type
-`enter Guest` (`cages/multics/README.md`).
+other side yet (`cages/waits/README.md` says what works).  MIT-MULTICS runs
+Multics MR12.8 on DPS8M as host 6, with linux-ncp's ncpd as its NCP and a
+front end that takes each TELNET visitor to a Multics terminal line;
+visitors type `enter Guest` (`cages/multics/README.md`).  It is on by
+default since December 2026; a machine that cannot build DPS8M (it needs
+libuv's development package) simply goes without it, and
+`examples/no-multics.json` turns it off.
 `network.json` is the description: IMPs, the lines between them, hosts with
 their addresses and what they are, where their software comes from.  `arpa`
 derives everything else from it — ports, IMP configurations, host tables in
@@ -67,7 +69,7 @@ around [tenex-zoo](https://github.com/aap/tenex-zoo).
     IMP 6   MIT    up
       |  mi1 ======= IMP 12   (up)
       |  mi2 ======= IMP 31   (up)
-      +-- h0 MIT-MULTICS     6  planned    Multics MR12.8 (2023) standing in for MI
+      +-- h0 MIT-MULTICS     6  up net on  Multics MR12.8 (2023) standing in for MI
       +-- h1 MIT-DMS       106  up net on  ITS (Dynamic Modeling, from Oscar Vermeu
       +-- h2 MIT-AI        206  up net on  ITS (AI Lab, from Oscar Vermeulen's ARPA
       `-- h3 MIT-ML        306  up net on  ITS (Mathlab, from Oscar Vermeulen's ARP
@@ -98,20 +100,47 @@ around [tenex-zoo](https://github.com/aap/tenex-zoo).
 ## Quick start
 
 Needs Linux, Python 3, git, a C compiler and make, tmux, telnet; libpcre2,
-libpng, zlib, SDL2 for the simulators.
+libpng, zlib, SDL2 for the simulators; for MIT-MULTICS libuv's development
+package (Debian/Ubuntu `libuv1-dev`, Fedora and Void `libuv-devel`, Arch
+`libuv`).
 
-    ./arpa build                 # clone and build: simulators, tenex-zoo, linux-ncp, macro11, ELF sources (run/ext)
+The short way, with the ready disks of a release (times on a laptop, 8
+cores, a fast line):
+
+    git clone https://github.com/aap/arpanet-zoo && cd arpanet-zoo
+    ./arpa build                 # simulators and tools from source: about 10 minutes (DPS8M only with libuv's headers)
+    ./arpa images fetch          # BBN-TENEX, SRI-AI, MIT-MULTICS (88 MB, then a minute or two of its own), ELF from the seed
+    ./arpa up                    # IMPs first, then the hosts; MIT-ITS and UTAH-20 need files of yours: passed over
+    ./arpa telnet bbn-tenex      # from the Linux host over the ARPANET (^] leaves); LOGIN GUEST SECRET 1
+    ./arpa telnet mit-multics    # enter Guest; help visitor; logout
+
+`arpa images fetch` puts every disk image of the release that this
+configuration can use in place, checked by size and SHA-256 (section
+"Prebuilt images"); the systems are then exactly as `arpa install` would
+leave them.  The long way installs each from scratch:
+
+    ./arpa build                 # clone and build: simulators, tenex-zoo, linux-ncp, macro11, ELF sources, DPS8M (run/ext)
     ./arpa install bbn-tenex     # about a minute each: fresh disks with this network's host table
     ./arpa install sri-ai
     ./arpa install elf           # assembles ELF with the host table (seconds)
+    ./arpa install mit-multics   # fetches the Multics QuickStart and sets it up (about 7 minutes)
     ./arpa install utah-20       # needs DEC's tapes: see "What each cage needs"
     ./arpa install mit-dms mit-ai mit-ml   # needs Oscar's ITS packs: see "What each cage needs"
+
+and then, either way:
+
     ./arpa up all                # IMPs first, then the hosts, each in a window
     ./arpa status                # what runs, and why arpa thinks so
     ./arpa telnet sri-ai         # TELNET over the ARPANET from the Linux host (^] leaves)
     ./arpa test                  # the network test, PASS/FAIL, about 4 minutes
     ./arpa down all              # halts every system properly, then the IMPs
     ./arpa web                   # all of it in a browser: http://127.0.0.1:PORT/, PORT = 18000 + port offset
+
+`arpa install` with no node says which nodes are not installed and how each
+gets its disks; `arpa up` passes over those (and says why), so a host whose
+files you do not have, or a MIT-MULTICS whose simulator could not be built
+here, does not hold up the rest.  `arpa build` without libuv's headers
+builds everything else and says at the end which package DPS8M needs.
 
 Systems that boot need a minute or two before they are on the net (`arpa
 status`: `net on`).  The first TELNET or FTP after a start may fail with
@@ -159,7 +188,8 @@ does not write yet.
 | `arpa tty NODE` | a terminal line of the host (telnet to its port) |
 | `arpa telnet HOST`, `arpa ftp HOST` | from the Linux host over the net (FTP commands: `login`, `put`, `get`, `dir`, `bye` ...) |
 | `arpa log [-n N] [-f] [NODE...]` | consoles and operator logs, merged, with times |
-| `arpa images pack\|unpack DIR` | ready-to-run disks (TENEX packs, the TOPS-20 RP06) |
+| `arpa images [list]`, `arpa images fetch [--force] [NODE...]` | the ready disks of a release: what there is, and download, check and install them (below) |
+| `arpa images pack [--release TAG] [--manifest] [--private] DIR [NODE...]`, `arpa images unpack DIR` | the installed disks as release files (the owner, "Making a release"); a pack directory of your own installed elsewhere |
 | `arpa test [CHECK...]` | `arpa test --list` shows the checks |
 | `arpa web [--port N] [--bind ADDR]` | the control room in a browser: graph, consoles, IMP panel, log, buttons (doc/web.md); `arpa test --web` tests it |
 | `arpa profiles`, `arpa use NAME [--down]` | the named configurations, and switching between them (below) |
@@ -177,6 +207,8 @@ whatever state the console is in.
     lib/arpazoo.py          its library: description, ports, gen, tmux, status, start/stop, build
     lib/arpaweb.py          arpa web: the HTTP server and its JSON API (doc/web.md)
     lib/arpaview.py         the shared view: descriptions over the joining lines (arpa peers)
+    lib/arpaimages.py       arpa images: ready-to-run disks of a release (pack, fetch, unpack)
+    images.json             the release's images: file, size, SHA-256, what built them (arpa images)
     web/                    the page: index.html, style.css, app.js (no libraries)
     network.json            the network
     network.local.json      your local overlay (gitignored; see below)
@@ -196,6 +228,7 @@ whatever state the console is in.
     tests/web.py            arpa test --web; tests/webshot.py: headless Chromium for screenshots
     tests/link.py           arpa test --link: line bridges and rendezvous server on loopback
     tests/view.py           arpa test --view: the shared view's import rules, offline
+    tests/images.py         arpa test --images: manifest, archives, sparse unpacking, downloads, offline
     tests/natlink.py        the same through real NAT (netfilter in a user namespace, no root)
     tools/rendezvous.py     the rendezvous server: one file, copied alone to a public machine
     links.local.json        (gitignored) the secrets of joining lines through bridges (arpa link)
@@ -228,6 +261,15 @@ in the runtime directory (`run/profile`).
 | `two-machines` | IMP 2 and SRI-AI on soma (examples/two-machines.json) |
 | `west-on-soma` | the western IMPs 2, 34, 4, 12 and SRI-AI on soma (examples/west-on-soma.json) |
 | `segment-mit` | standalone: the MIT segment alone, as Oscar runs it (examples/segment-mit.json) |
+
+Old names (an `"alias"` in profiles.json): `multics` is `single` and
+`segment-mit-multics` is `segment-mit` now that MIT-MULTICS is on by
+default; `arpa use` takes them and a runtime that has one recorded goes on
+working.  `examples/multics.json` is kept, empty, for profiles of yours
+that name it; `examples/no-multics.json` turns MIT-MULTICS off.  In
+`mit-foreign` MIT-MULTICS is the MIT segment's like the ITS hosts (the
+overlay says so; adding `multics.json` after it no longer turns it back
+into ours).
 
 `arpa use` refuses while a node runs that the new profile does not have, or
 has configured differently (another machine, other ports, an IMP with other
@@ -657,6 +699,104 @@ delete it to follow the line).  Lines without bridges carry nothing: there
 you ask; the page can do the same for a foreign host): whether the host
 itself answers, which the routing tables cannot say.
 
+## Prebuilt images
+
+`images.json` (in the repository) lists the ready-to-run disks of a
+release: per image the node it is for, the file, its size and SHA-256, the
+release (a tag of `aap/arpanet-zoo`) whose assets hold it, what it was
+built from (the arpanet-zoo commit, the date, tenex-zoo's commit or the
+QuickStart's hash) and what it needs.  `arpa images list` shows them
+against this configuration:
+
+    NODE         KIND     IMAGE                        STATE
+    BBN-TENEX    disk     bbn-tenex.tar.xz 0.6 MB      available: arpa images fetch bbn-tenex
+    UTAH-20      private  -                            not installed; no image: the installed RP06 holds DEC's TOPS-20 ...
+    ELF          seed     -                            installed (its prebuilt image is in the repository (cages/elf/seed) ...)
+    LINUX        -        -                            nothing to install: this machine itself: arpa build makes linux-ncp ...
+    MIT-MULTICS  disk     mit-multics.tar.xz 88.4 MB   available: arpa images fetch mit-multics
+
+`arpa images fetch` (no node: every active node of the current profile
+that has an image and is not installed) downloads each file into
+`run/images/` (an interrupted download is resumed: `arpa images fetch`
+again; each one is tried six times), checks size and SHA-256 before
+anything is unpacked (a file that does not match is deleted and said so),
+unpacks it sparse into the node's directory and lets the cage put it in
+place; only then does the node count as installed.  It refuses a node that
+is installed already (`--force` replaces its disks; what is on them is
+lost) or running.  `--keep` keeps the downloaded file.
+
+* **TENEX** (BBN-TENEX, SRI-AI): the packs as `arpa install` leaves them,
+  with the default network's host table on them.  They go into the
+  tenex-zoo checkout, so `arpa build` first.  With another table (an
+  overlay of yours with more hosts) `arpa status` says the table is stale:
+  `arpa hosts NODE` loads yours.
+* **MIT-MULTICS**: the disk of an install from the public QuickStart.  Its
+  owner (`Admin`) and `Repair` have **throw-away passwords**, published in
+  `images.json`: `fetch` boots it once by itself (DPS8M must be built: it
+  says so first otherwise) and changes them, and HFED's anonymous one, to
+  yours (`settings.multics.admin_password`/`repair_password`, or random
+  ones in `run/nodes/mit-multics/passwords`, mode 600), then checks from
+  terminal lines that a visitor gets in with `enter Guest` and that the
+  throw-away and the public passwords are refused.  The node counts as
+  installed only after that.  A non-default `admin_user` or a
+  `guest_password` needs `arpa install mit-multics` (fetch says so).
+* **ELF**: its prebuilt image is in the repository (`cages/elf/seed`);
+  `fetch` copies it into place (nothing is downloaded).
+* **LINUX**: nothing: `arpa build` makes linux-ncp.
+* **UTAH-20, MIT-DMS/AI/ML, SU-AI**: no images.  Their disks hold DEC's
+  software, Oscar Vermeulen's ITS systems, his WAITS image with SAILDART's
+  files: not ours to publish (the cages say so: `image_publish`).  `fetch`
+  names the README section that says what to supply.  If their owners
+  agree one day, `"settings": {"its": {"publish_images": true}}` (or
+  `waits`) lets `pack` take them.
+
+The files come from `base_url` in `images.json`
+(`https://github.com/aap/arpanet-zoo/releases/download/{release}/`); to
+take them from elsewhere (a mirror, a directory, a test server) set
+`ARPA_IMAGES_URL` (`{release}` is replaced; a plain path is a directory)
+or `"settings": {"images": {"base_url": "..."}}` in network.local.json.
+`arpa test --images` checks the mechanism offline (manifest, archives,
+sparse unpacking, resumed and failed downloads).
+
+The simulators are not in the release: `arpa build` compiles them (and
+`fetch` needs `build` first only where it must: TENEX's packs go into
+tenex-zoo's checkout, and Multics is booted once).  Without `fetch`,
+`arpa install` makes everything from scratch, as before.
+
+### Making a release (for the owner)
+
+On a machine with every publishable node installed from scratch (`arpa
+install bbn-tenex sri-ai mit-multics`) and halted:
+
+    ./arpa images pack --release images-2026-12-04 --manifest /var/tmp/arpanet-zoo-release
+
+writes one `NODE.tar.xz` per publishable node (tar, xz -6, members sorted,
+owner 0, a fixed time: the same disks give the same file), `images.json`
+and `SHA256SUMS` into the directory, and with `--manifest` the entries
+(size, SHA-256, built from) into the repository's `images.json`.  Nodes
+that may not be published are skipped with the reason (`--private` packs
+them for a machine of your own: that directory then says
+`NOT-FOR-RELEASE.txt`; `arpa images unpack DIR` installs from it).
+MIT-MULTICS is packed from a copy that boots once to get the throw-away
+passwords (about a minute, then two of xz: 3 minutes here); the installed system
+keeps its own.  Then commit `images.json` and make the release from the
+commit (the files are assets, not part of the repository):
+
+    git add images.json && git commit -m 'images.json: release images-2026-12-04'
+    git push
+    gh release create images-2026-12-04 --repo aap/arpanet-zoo --target main \
+        --title 'Disk images 2026-12-04' \
+        --notes 'Ready-to-run disks for arpa images fetch (README, "Prebuilt images"): BBN-TENEX, SRI-AI, MIT-MULTICS.  SHA256SUMS lists the files.' \
+        /var/tmp/arpanet-zoo-release/*
+
+(the directory holds exactly the files, `SHA256SUMS` and its own
+`images.json`; `gh release upload images-2026-12-04 DIR/* --clobber` replaces
+files later; a new set of images is better a new release, with
+`images.json` changed in the same commit, so that older checkouts keep
+fetching what they know.)  Test it before announcing: in a fresh clone,
+`ARPA_RUN=/var/tmp/x ./arpa build && ARPA_RUN=/var/tmp/x ./arpa images
+fetch`.
+
 ## What each cage needs
 
 * **imp** — Open SIMH's H316 (`open-simh`, ref 87eb7d5) with
@@ -733,16 +873,18 @@ itself answers, which the routing tables cannot say.
   so `arpa down` logs out the console and waits for the disks to go quiet.
 
 * **multics** — DPS8M R3.1.0 (`dps8m`, gitlab.com/dps8m/dps8m, fetched and
-  built only when MIT-MULTICS is on; it needs libuv's development files,
-  which `arpa build` checks for first), linux-ncp's ncpd (as for the Linux
-  host), and the public **Multics MR12.8 QuickStart**, which `arpa install
-  mit-multics` fetches (144 MB, SHA-256 checked; or
+  built when MIT-MULTICS is on, as it is by default; it needs libuv's
+  development files, which `arpa build` checks for first: without them it
+  builds the rest and names the package), linux-ncp's ncpd (as for the Linux
+  host), and a disk: `arpa images fetch mit-multics` (the release's, 88 MB;
+  it then boots once by itself to change the image's throw-away passwords
+  to yours, a minute or two), or the public **Multics MR12.8 QuickStart**,
+  which `arpa install mit-multics` fetches (144 MB, SHA-256 checked; or
   `"settings": {"multics": {"quickstart": "/path/QuickStart_MR12.8.zip"}}`)
   and sets up: the QuickStart's own `site_setup.sh`, then visitors as
   anonymous users of project Guest and the public passwords (Repair's
   `repair`) replaced by the owner's (`settings.multics.admin_password`, or
   random ones in `run/nodes/mit-multics/passwords`).  About 7 minutes.
-  Then `arpa use multics` (or add `examples/multics.json` to your profile).
 
 `arpa build` clones from the URLs in `network.json`.  On a machine that has
 local copies, an overlay can point each source at one (`"sources":

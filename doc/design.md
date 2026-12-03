@@ -781,8 +781,10 @@ loading restarts the system.
   userland/README.md: an entry without it is declared dead at an IMP reset).
 * **TOPS-20, ELF**: `arpa install NODE` (the table is part of the install,
   75 s, or of the ELF binary, seconds).
-* Unpacked images (`arpa images unpack`) carry the table of the time they
-  were packed: `arpa hosts` afterwards.
+* Fetched or unpacked images (`arpa images fetch`, `unpack`) carry the
+  table of the time they were packed (the default network's, for a
+  release); they bring it as `installed-hosts.txt`, so `arpa status` says
+  when it differs from this network's: `arpa hosts` afterwards.
 
 ## Known limits
 

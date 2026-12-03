@@ -27,7 +27,9 @@ the helpers as pid and start time and stops exactly those.  Its `install`
 runs the kit's own set-up, then a dialogue on a terminal line of a private
 boot (`PtyConsole` for the console), and checks the result from terminal
 lines; its `build_needs` tells `arpa build` what the machine lacks before
-anything is fetched.
+anything is fetched, and its `image_pack`/`image_install` change the
+passwords on a private boot, so that a published image carries only
+throw-away ones and each fetched copy gets its own.
 
 ## Where a host's cage is found
 
@@ -120,7 +122,13 @@ defaults are in `lib/arpazoo.py` (`CageBase`).
 | `status(node, con)` | `{'state': ..., 'net': 'on'\|'off'\|None, 'evidence': [strings]}` (and, for IMPs, `lines`/`interfaces`) |
 | `oplogs(node)` | `[(label, path)]`: files the system writes its operator's log to; arpa follows them into `run/nodes/ID/LABEL.log` with times (`arpa log`) |
 | `tty(node)` | the TCP port of a terminal line, or None |
-| `images(op, dir)` | `'pack'`/`'unpack'` ready-to-run disks into/from `dir`; a message, or None if it has none |
+| `image_kind`, `image_publish`, `image_why`, `image_instead`, `image_requires` | ready-to-run images (`arpa images`, lib/arpaimages.py): `'disk'` (installed disks to pack), `'seed'` (a prebuilt image in the repository: ELF) or `'none'` (the default; the Linux host); whether a public release may carry them (`settings.CAGE.publish_images` overrides: the switch for ITS and WAITS when their owners agree), why, what to do instead of a fetch (`{id}` is the node), what the image needs |
+| `image_media(node)`, `image_node_files` | where the disks are (default `node.home/media`) and which files of the node's directory go along (default `installed-hosts`, `installed-hosts.txt`) |
+| `image_pack(node, work)` | `([(member, path)], {manifest fields})`: members `media/...` and `node/...`; `work` for copies that must be changed first (Multics: a boot that sets the image's throw-away passwords).  Default: every file of `image_media` and `image_node_files` |
+| `image_needs(node)` | what is missing before an image can be put in place (`arpa build first`), or None: fetch then downloads nothing |
+| `image_install(node, stage, entry)` | put `stage/media`, `stage/node` (unpacked and verified) in place and mark the node installed only when all of it worked; `(ok, message)`.  Default: the media directory replaced, `arpazoo.mark_image(node, entry)` |
+| `image_seed(node)`, `image_origin(node)` | kind `'seed'`: install from the repository; the words for `arpa images list` (default: from `installed-image`) |
+| `not_installed(node)` | why it cannot boot and what to type; `arpa up` and `arpa status` print it (default: `arpa install ID`, with `arpa images fetch ID` when images.json has an image) |
 | `deploy_files()`, `deploy_exclude` | for `arpa deploy MACHINE` (binaries): paths under the runtime directory that a node of this cage needs on another machine as built here, and rsync exclude patterns (anchored at the runtime directory) |
 | `state_files(node)` | the node's own state (its disks, `installed-hosts` in `node.home`): copied by `arpa deploy` when the machine has none yet; moves with the node |
 | `submodule_sources()` | `{name: checkout}` of further git trees the cage's `build()` fetches itself; `arpa deploy --sources` pushes them to the machine and writes `settings.CAGE.submodule-mirrors` there |

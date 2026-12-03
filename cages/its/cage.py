@@ -60,6 +60,13 @@ from arpazoo import CageBase, PtyConsole, imp_view
 class Cage(CageBase):
     sources = ('ka10-simh',)
     tables = ()          # ITS's host table is on its disks (SYSBIN;), not ours: see doc/for-oscar.md
+    # images (arpa images): the packs are Oscar Vermeulen's (his reconstruction's ITS systems), not
+    # ours to publish; with his agreement settings.its.publish_images (or True here) lets pack take them
+    image_kind = 'disk'
+    image_publish = False
+    image_why = 'the packs are Oscar Vermeulen\'s ITS systems (github.com/obsolescence/arpanet), not ours to publish'
+    image_instead = 'arpa install {id} with Oscar Vermeulen\'s ITS packs (settings.its.mini: README, "What each cage needs": its)'
+    image_requires = 'arpa build (pdp10-ka)'
     wru = b'\034'
 
     # -- where the system comes from

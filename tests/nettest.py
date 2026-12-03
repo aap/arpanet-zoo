@@ -9,6 +9,7 @@ run/test/NAME.txt.
   arpa test            all checks
   arpa test NAME...    only these (status, linux-telnet-bbn-tenex, ...: arpa test --list)
 """
+import json
 import os
 import pty
 import re
@@ -455,6 +456,21 @@ class Test:
         s.close()
         self.result(name, not why, why)
 
+    def multics_packed(self, node):
+        """The throw-away passwords of the image MIT-MULTICS was fetched from, or None."""
+        try:
+            info = json.load(open(os.path.join(net_cage_media(self.net, node), 'installed.json')))
+        except (OSError, ValueError):
+            return None
+        if info.get('source') != 'image':
+            return None
+        import arpaimages
+        e = arpaimages.entry_for(arpaimages.load_manifest(), node) or {}
+        if e.get('file') == info.get('image') and e.get('passwords'):
+            return e['passwords']
+        mod = sys.modules.get('cage_multics')
+        return getattr(mod, 'PACKED', None)
+
     def t_multics_closed(self, node):
         """The public passwords and SysAdmin are closed to a visitor:
         Repair/repair (SysAdmin, SysDaemon), HFED's anonymous "fed", a
@@ -468,6 +484,11 @@ class Test:
             tries = [('login Repair', 'repair'), ('login Repair SysAdmin', 'repair'),
                      ('login Repair SysDaemon', 'repair'), ('enterp HFED', 'fed'),
                      ('login Guest SysAdmin', 'guest'), ('enter Guest SysAdmin', None)]
+            # installed from a published image: its throw-away passwords (images.json) are closed too
+            packed = self.multics_packed(node)
+            if packed:
+                tries += [('login Admin', packed['admin']), ('login Repair', packed['repair']),
+                          ('enterp HFED', packed['repair'])]
             for text, pw in tries:
                 if why:
                     break
@@ -1028,6 +1049,10 @@ class Test:
         self.result('dummy-cage', ok, why)
 
 
+def net_cage_media(net, node):
+    return net.cage(node).media(node)
+
+
 def main(net, args):
     out = os.path.join(net.run, 'test')
     os.makedirs(out, exist_ok=True)
@@ -1057,8 +1082,13 @@ def main(net, args):
             checks.append(('its-telnet-%s-%s' % (its[0].id, its[-1].id), lambda: t.t_its_telnet(its[0], its[-1])))
         if h('utah-20'):
             checks.append(('its-telnet-%s-utah-20-old' % its[-1].id, lambda: t.t_its_telnet(its[-1], h('utah-20'), 1)))
-    # MIT-MULTICS (cages/multics: optional) only when it is on and installed
-    mx = [x for x in H.values() if x.get('cage') == 'multics' and net.cage(x).installed(x)]
+    # MIT-MULTICS (cages/multics, on by default) when it is installed and up; else said why not
+    mx = [x for x in H.values() if x.get('cage') == 'multics' and x.here and net.cage(x).installed(x)
+          and (Z.Proc(x).alive() or '--list' in args)]
+    for x in H.values():
+        if x.get('cage') == 'multics' and x not in mx and '--list' not in args:
+            print('(no MIT-MULTICS checks: %s is %s)' % (x.name, 'not installed: ' + net.cage(x).not_installed(x)
+                                                          if not net.cage(x).installed(x) else 'not up'))
     for x in mx:
         checks.append(('linux-telnet-' + x.id, lambda x=x: t.t_linux_telnet(x)))
         checks.append(('multics-two-visitors', lambda x=x: t.t_multics_two(x)))

@@ -1,6 +1,6 @@
 {
  "name": "mit",
- "description": "the MIT segment of the 1972-73 ARPANET: IMP 6 with the ITS systems of github.com/obsolescence/arpanet (mini/host70, host134, host198), joined to arpanet-zoo's backbone by the modem lines to IMP 12 (ILLINOIS) and IMP 31 (CCA)",
+ "description": "the MIT segment of the 1972-73 ARPANET: IMP 6 with MIT-MULTICS (Multics MR12.8 behind a Linux NCP front end) and the ITS systems of github.com/obsolescence/arpanet (mini/host70, host134, host198), joined to arpanet-zoo's backbone by the modem lines to IMP 12 (ILLINOIS) and IMP 31 (CCA)",
  "portoffset": 0,
  "runtime": "run",
  "sources": {
@@ -59,7 +59,7 @@
   "dps8m": {
    "git": "https://gitlab.com/dps8m/dps8m",
    "ref": "a834c552e9046ed485fabbefa3139dc5ea08e64d",
-   "note": "DPS8M R3.1.0, the Multics cage's simulator: fetched only when MIT-MULTICS is on; the cage builds it (it needs libuv's headers)"
+   "note": "DPS8M R3.1.0, the Multics cage's simulator: fetched only when MIT-MULTICS is on (the default); the cage builds it (it needs libuv's headers: without them arpa build builds the rest and names the package)"
   }
  },
  "imps": [
@@ -105,7 +105,6 @@
    "name": "MIT-MULTICS",
    "imp": 6,
    "host": 0,
-   "state": "planned",
    "cage": "multics",
    "type": "MULTICS",
    "server": true,
@@ -113,7 +112,7 @@
    "new": true,
    "os": "Multics MR12.8 (2023) standing in for MIT's GE 645 Multics, behind a Linux NCP front end",
    "hardware": "DPS8M (Honeywell DPS-8/M); linux-ncp's ncpd is the ARPANET host, its front end carries TELNET to Multics's terminal lines",
-   "needs": "DPS8M (libuv's headers to build it) and the public MR12.8 QuickStart, which install fetches (cages/multics/README.md); turn it on with examples/multics.json (profile multics)",
+   "needs": "DPS8M (libuv's development package to build it) and the disk: arpa images fetch mit-multics (the release's image), or arpa install mit-multics (from the public MR12.8 QuickStart); cages/multics/README.md.  examples/no-multics.json turns it off",
    "note": "host 0 (6) as in the 1972-73 map; with IMP 5 down and IMP 6 the lowest IMP up, the IMPs' status reports come here (ncpd answers them with ERRs: harmless)"
   },
   {
