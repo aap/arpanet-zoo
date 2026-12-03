@@ -474,36 +474,43 @@ class Test:
     def t_multics_closed(self, node):
         """The public passwords and SysAdmin are closed to a visitor:
         Repair/repair (SysAdmin, SysDaemon), HFED's anonymous "fed", a
-        visitor's name in SysAdmin."""
+        visitor's name in SysAdmin; and, when MIT-MULTICS came from a
+        published image, the image's throw-away passwords (Admin, Repair,
+        HFED).  Multics hangs a line up after six failed logins: each set
+        of tries gets a connection of its own."""
         name = 'multics-not-sysadmin'
-        s = self.multics_session(node, name)
+        sets = [[('login Repair', 'repair'), ('login Repair SysAdmin', 'repair'),
+                 ('login Repair SysDaemon', 'repair'), ('enterp HFED', 'fed'),
+                 ('login Guest SysAdmin', 'guest'), ('enter Guest SysAdmin', None)]]
+        packed = self.multics_packed(node)
+        if packed:
+            sets.append([('login Admin', packed['admin']), ('login Repair', packed['repair']),
+                         ('enterp HFED', packed['repair'])])
         why = None
-        try:
-            if not s.expect(r'Load = [\d.]+ out of', 120):
-                why = 'no herald'
-            tries = [('login Repair', 'repair'), ('login Repair SysAdmin', 'repair'),
-                     ('login Repair SysDaemon', 'repair'), ('enterp HFED', 'fed'),
-                     ('login Guest SysAdmin', 'guest'), ('enter Guest SysAdmin', None)]
-            # installed from a published image: its throw-away passwords (images.json) are closed too
-            packed = self.multics_packed(node)
-            if packed:
-                tries += [('login Admin', packed['admin']), ('login Repair', packed['repair']),
-                          ('enterp HFED', packed['repair'])]
-            for text, pw in tries:
-                if why:
-                    break
-                s.settle(1)
-                s.send(text + '\r')
-                if pw is not None:
-                    if not s.expect(r'Password:', 30):
-                        why = 'no password prompt after %r' % text
+        for k, tries in enumerate(sets):
+            if why:
+                break
+            s = self.multics_session(node, name + ('' if not k else '-%d' % (k + 1)))
+            try:
+                if not s.expect(r'Load = [\d.]+ out of', 120):
+                    why = 'no herald'
+                for text, pw in tries:
+                    if why:
                         break
-                    s.send(pw + '\r')
-                m = s.expect(r'logged in|Incorrect password|not registered|not .*anonymous|try to login', 60)
-                if not m or 'logged in' in m.group(0):
-                    why = '%r with %r: %s' % (text, pw, 'LOGGED IN' if m else 'no answer')
-        finally:
-            s.close()
+                    s.settle(1)
+                    s.send(text + '\r')
+                    if pw is not None:
+                        if not s.expect(r'Password:', 30):
+                            why = 'no password prompt after %r' % text
+                            break
+                        s.send(pw + '\r')
+                    m = s.expect(r'logged in|Incorrect password|not registered|not .*anonymous|try to login', 60)
+                    if not m or 'logged in' in m.group(0):
+                        why = '%r with %r: %s' % (text, pw, 'LOGGED IN' if m else 'no answer')
+            finally:
+                s.close()
+        if not why and packed:
+            print('  (the image\'s throw-away passwords were tried too: refused)')
         self.result(name, not why, why)
 
     def t_tenex_telnet_multics(self, src, dst):

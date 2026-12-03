@@ -807,8 +807,9 @@ class Cage(CageBase):
     def not_installed(self, node):
         if not os.access(self.dps8(), os.X_OK) or not os.access(self.ncpd(), os.X_OK):
             lack = self.build_needs()
-            return 'DPS8M is not built%s; then arpa images fetch mit-multics (or arpa install mit-multics)' % (
-                ' (%s)' % '; '.join(lack) if lack else ': arpa build')
+            then = 'the disk is there: then arpa up' if os.path.exists(os.path.join(self.media(node), 'installed.json')) \
+                else 'then arpa images fetch %s (or arpa install %s)' % (node.id, node.id)
+            return 'DPS8M is not built%s; %s' % (' (%s)' % '; '.join(lack) if lack else ': arpa build', then)
         import arpaimages
         try:
             e = arpaimages.entry_for(arpaimages.load_manifest(), node)
