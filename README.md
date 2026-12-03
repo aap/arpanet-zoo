@@ -104,13 +104,15 @@ libpng, zlib, SDL2 for the simulators; for MIT-MULTICS libuv's development
 package (Debian/Ubuntu `libuv1-dev`, Fedora and Void `libuv-devel`, Arch
 `libuv`).
 
-The short way, with the ready disks of a release (times on a laptop, 8
-cores, a fast line):
+The short way, with the ready disks of a release (times measured on a
+laptop, with the sources cloned from local mirrors; from GitHub add the
+time of about 1 GB of clones):
 
     git clone https://github.com/aap/arpanet-zoo && cd arpanet-zoo
-    ./arpa build                 # simulators and tools from source: about 10 minutes (DPS8M only with libuv's headers)
-    ./arpa images fetch          # BBN-TENEX, SRI-AI, MIT-MULTICS (88 MB, then a minute or two of its own), ELF from the seed
-    ./arpa up                    # IMPs first, then the hosts; MIT-ITS and UTAH-20 need files of yours: passed over
+    ./arpa build                 # simulators and tools from source: 2 minutes (DPS8M only with libuv's headers)
+    ./arpa images fetch          # BBN-TENEX, SRI-AI (1 MB each), MIT-MULTICS (88 MB, then about a minute of its own), ELF from the seed
+    ./arpa up                    # IMPs first, then the hosts; MIT-DMS/AI/ML and UTAH-20 need files of yours: passed over
+    ./arpa status                # under a minute (40 s here) until BBN-TENEX and MIT-MULTICS say "net on"
     ./arpa telnet bbn-tenex      # from the Linux host over the ARPANET (^] leaves); LOGIN GUEST SECRET 1
     ./arpa telnet mit-multics    # enter Guest; help visitor; logout
 
