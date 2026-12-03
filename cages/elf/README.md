@@ -172,36 +172,122 @@ have a 114 besides the 119 used (`elfsa` 114 has 22 big buffers instead of
 16).  So the image mixes Tovar's 119 copies with ISI's 114 macros: "ISI VOICE
 as rebuilt at SAIL in late 1974", not an ISI binary of spring 1974.
 
-### Why not MACN11 and LNKX11 — and building on TENEX, as it was done
+### Building on TENEX, as it was done (MACN11 and LNKX11)
 
 ELF was cross-assembled with MACN11 on TENEX at ISI (the `<VOICE>` edit
-headers; MACN11 also ran on WAITS at SAIL) and linked with LNKX11
-(`olflin.run`).  **LNKX11 is lost** (not in any
-collection searched; CMU's LINK11 survives only as SAIL source), so a
-linker had to be written: `tools/link11.py` (RT-11/DOS object format, about
-280 lines).  `/U` and `/E` of the original command are not reproduced; what
-they did is not known.
+headers; MACN11 also ran on WAITS at SAIL) and linked with DEC's LNKX11
+(`olflin.run`).  Both tools survive and run on our TENEX, so the whole build
+can be done as it was: `tenex/build-on-tenex.sh`.
 
-**MACN11 is not lost**, and it runs: `tenex/macn11-check.sh` takes
-`pdp11/macn11.mac.426` of the TENEX collection (MACN11 V4.26T, Raveling and
-Koda at ISI, Sept 1976), assembles it with MACRO 53A on BBN TENEX 1.34
-(tenex-zoo's System C, halted, its packs used), loads it with LOADER, starts
-it, and lets it assemble the 18 ELF objects and the original `elftc.o11`
-(with its `.sbhed` and `<15,12>`).  All 19: `Errors detected: 0`.  The
-packed objects (one PDP-11 word right-adjusted in each PDP-10 halfword)
-come back by DUMPER tape and link with `link11.py` to an image **identical
-word for word** to build.sh's, with our `elftc` and with the original alike.
-So macro11 produces MACN11's code for this source, and the two dialect edits
-change nothing.  (About 35 s of simulated work; RUN of a SAVEd
-`MACN11.SAV` stops at its first PMAP with "Unassigned JFN", START right
-after LOADER works.  The 1974 `omacn11.mac.1` was not tried.)
+**Where the tools come from.**  MACN11 V4.26T (Raveling and Koda, ISI, Sept
+1976) is `pdp11/macn11.mac.426` of the TENEX collection (tenex-zoo's
+`ext/tenex`).  LNKX11 is in **github.com/PDP-10/11-tools**, a TOPS-20
+`<11-TOOLS>` directory of 1981-82 published by **Lars Brinkhoff** in
+December 2026 (`network.json` source `11-tools`, commit 8e42c92; fetched
+only by `arpa build 11-tools`): `lnkx11.mac` (the linker proper, "LINK-11
+V005A", V022 of 28 Apr 1972, DEC), `lnkxex.mac` (its executive: the command
+scanner, the TOPS-10 file I/O and the UUOs the linker calls, `.CSI`,
+`.READ`, `.WBIN` ...; both are needed), `lnkx11.doc` (1973),
+`lnkx11.shr` (the program's sharable high segment as TOPS-10 saved it,
+Oct 1972), `lnkx11.rel`/`lnkxex.rel`/`lnkx11.exe` (a TOPS-20 build of 1982).
+Text files there are plain octets with CR LF; binary ones are 36-bit words,
+5 bytes each (cat36's "ascii" format).  The same directory has DEC's
+MACY11 (MACRO-11 for the PDP-10, the ancestor of MACN11).
 
-An all-TENEX build would still need a linker.  MACN11 writes absolute
-loader output itself (`.ENABL ABS`, `.BIN`), so a single assembly of all
-modules could do without one: across the 18 listings only one relocatable
-label (`LP`) is defined twice and no absolute symbol has two values; it
-would take one `voimac`, the modules without their inner `.END`, `.=4000`
-and `.EVEN` between them.  Not tried.
+**build-on-tenex.sh** (System C installed and halted; about a minute of
+simulation, two minutes in all):
+
+    sh tenex/build-on-tenex.sh -t ~/11-tools [-y] [-w WORKDIR] [-z TENEX-ZOO]
+
+puts MACN11's source, LNKX11's two sources, `tenex/jobdat.mac`, the 18
+modules (build.sh's, with the seed's host table) and ELF's own
+`olflin.run[tmp,tvr]119` on a DUMPER tape; on System C, under RUNFIL, MACRO
+53A assembles MACN11, LNKX11 and LNKXEX, LOADER 57 loads them, `SSAVE`
+saves `MACN11.SAV` and `LNKX11.SAV`; MACN11 assembles the 18 objects as
+`olfasm.run` does; then `olflin.run`, **verbatim**, is the next RUNFIL
+input: its first line `LNKX11.SAV` makes the EXEC run the saved linker
+(a TOPS-10 program, under PA1050), its next three lines are the command.
+`<ELF>` comes back by DUMPER tape; the script compares and exits 0 when the
+image is the seed's.  Results (December 2026):
+
+| What | Result |
+|---|---|
+| MACRO 53A on `lnkx11.mac`, `lnkxex.mac` | no errors; the REL files are **identical word for word** to 11-tools' 1982 `lnkx11.rel` and `lnkxex.rel` |
+| LOADER 57 | needs `jobdat.mac`: LNKXEX takes `JOBUUO`, `JOB41`, `JOBERR` from the TOPS-10 job data area (TENEX's loader does not define them: "CANNOT FIND FILE FORLIB") and calls `JOBON##`/`JOBOFF##`, a site's hooks defined nowhere in 11-tools; the stub makes them `POPJ` |
+| `LNKX11.SAV`'s high segment against the 1972 `lnkx11.shr` | 2357 of 2362 words match, every address in them consistent; the only differences are the save program's vestigial job data words and the two `PUSHJ JOBON/JOBOFF`, which the 1972 build does not have (added to `lnkxex.mac` before its file date, 3 Dec 1974) |
+| MACN11 | all 18 objects, `Errors detected: 0` |
+| LNKX11 with `olflin.run` | TRANSFER ADDRESS 007764, LOW LIMIT 004000, HIGH LIMIT 137334, no undefined references |
+| `OLF.LDA` against `seed/elf.lda` | **identical word for word**, start address included (after one fix to our linker, below) |
+| `OLF.MAP` against `seed/elf.map` | the same 18 modules at the same addresses and sizes, the same 100 globals with the same values and defining modules (`tools/lnkxmap.py`) |
+| the TENEX image on simh | boots: `ISI VOICE ELF SYSTEM`, `#`, `?`, `S *` (`IMP IS DOWN.`) |
+
+**The one difference, and who was right.**  The first comparison differed
+in one word, 134176 (`UPDAT+16` in `elfrk`: the offset of
+`MOV #-1,@DSPLY`, with `DSPLY = 177570`, the console display register, an
+absolute address reached PC-relative from relocatable code): LNKX11 wrote
+043370 = 177570 - 134200, link11.py 177220.  The object carries this as
+RLD type 3, *internal displaced relocation*, which the RT-11/DOS object
+format defines as constant - (location + 2), without the section base; that
+is what LNKX11 does (`PRLD30`).  link11.py added the base as well (as for
+type 1), so the old seed's `MOV` would have written -1 into NETIOC instead
+of the lights, on an RK05 hard error only.  link11.py is fixed and the
+seed rebuilt; it is the only type-3 entry in ELF.
+
+**What else differs between the two builds** (only form, not content):
+LNKX11 writes, first, a 10-word block at the low limit (3401, low limit,
+size 133334, transfer address, ODT transfer 0, 0, the first module's name
+in RAD50, 2, 0: DOS LINK-11's load module header) that VOIDIS's text then
+overwrites; then one block per TXT record of the objects, relocated, in
+module order (439 blocks, some of 1 byte), each followed by six NULs; then
+the transfer block.  link11.py writes 91 blocks of up to 256 bytes in
+address order, no padding.  Both load the same 6968 words.  LNKX11's
+`.LDA` is "packed" (one PDP-11 word right-adjusted in each PDP-10
+halfword, as MACN11's objects) unless `/I` asks for bytes.
+
+**LNKX11's command** (`lnkx11.doc`, and the source, `PRESW` and
+`LINK84`): `LDA,MAP<OBJ,OBJ,...` (`<`, `_` or `=`; default extensions
+`.LDA`, `.MAP`, `.OBJ`).  A command may go on over several lines: at the
+end of a line the linker reads the next (the line end counts as a comma),
+until a field with `/E`.  Switches may stand alone in a field:
+
+| Switch | Meaning |
+|---|---|
+| `/E` | **end of the command** (the last field); this is why `olflin.run` has three lines and `/B:4000/U/E` on the last |
+| `/U` | **list the undefined globals on the terminal** (`PUNDEF`) after the file it is on has been read in pass 1 (the map lists them anyway) |
+| `/B:n` | bottom: link upward from address n (octal, even) |
+| `/T:n` | top: without `/B` the program is placed to end at the top, default 137460 (140000, 24K words, less 320 bytes for the absolute loader) |
+| `/TR`, `/TR:n`, `/TR:sym` | transfer address: from this file's `.END`, a number, or a global |
+| `/OD` | ODT: link the debugger (its transfer address kept separately) |
+| `/CC` | the file holds several concatenated modules |
+| `/L` | accepted, ignored (a library is recognized by its first block, type 7) |
+| `/I`, `/P` | binary files of this side are unpacked (bytes) / packed (the default) |
+
+Blank (unnamed) sections are local to their module and laid out in command
+order, each rounded up to an even size; named sections are shared, with
+the largest size (overlaid like COMMON).  ELF has only blank sections, and
+link11.py concatenates them the same way.
+
+**MACN11.SAV.**  The earlier RUN failure of a saved MACN11 ("Unassigned
+JFN" in its first PMAP at 172) came from the EXEC's `SAVE 0 777`: `SAVE`
+takes *addresses*, so that saved locations 0-777, page 0 only.  `SSAVE 0
+777` (pages, with an empty line to confirm) saves the whole program, and
+`RUN MACN11.SAV` works; the script saves both tools that way.  To leave
+them on the TENEX userland it would be enough to put `MACN11.SAV` and
+`LNKX11.SAV` (and the sources) into `<SUBSYS>` in tenex-zoo's userland
+build; nothing in TENEX needs changing.
+
+**MACY11** (`-y`): DEC's MACY11 27(657) builds the same way (with
+`tenex/jobda2.mac` as well: `JOBREL`, `.JBREL`, `JOBHRL`, `JOBFF`) and
+assembles the 18 edited modules with 0 errors; linked by LNKX11 the image
+is **byte for byte** that of MACN11.  On the original `elftc.o11` it gives
+9 errors: `.sbhed` (MACN11's subheading directive) and eight
+`.ASCII <15,12>...` (MACN11's lists of byte values in angle brackets),
+exactly the two dialect points `elf-src.diff` edits.  So ELF needs MACN11
+only for these, and the edits change no bit.
+
+`tenex/macn11-check.sh` (the earlier check: MACN11 on TENEX, our linker on
+the host) is still there; it also assembles the original `elftc.o11` with
+MACN11 (identical image).  The 1974 `omacn11.mac.1` was not tried.
 
 ## The hardware simulated
 
@@ -316,7 +402,8 @@ So ELF-I VOICE took no connections at all: it was a user host.
 
 ## Not known
 
-- The exact meaning of LNKX11's `/U` and `/E` in `olflin.run`.
+- What `JOBON`/`JOBOFF`, called by the 1974 LNKXEX and MACY11, did at their
+  site (accounting? a run indicator?); the stubs make them no-ops.
 - Whether ISI's own binary of spring 1974 used the 114 copies throughout
   (`elfsa` 114 was never assembled with `voimac`).
 - The real interrupt priority of the ISI interface (simh: BR4).
@@ -337,7 +424,10 @@ So ELF-I VOICE took no connections at all: it was a user host.
     tools/elfsym.py     addresses <-> names
     tools/ldadiff.py    two LDA images word by word
     tools/iilog.py      decodes an II debug trace
-    tenex/              MACN11 on TENEX: macn11-check.sh, macn11.do
+    tenex/              on TENEX: build-on-tenex.sh (+ .do, jobdat.mac,
+                        jobda2.mac, pdp10cmp.py): the whole build with MACN11
+                        and LNKX11; macn11-check.sh (+ macn11.do)
+    tools/lnkxmap.py    LNKX11's load map against link11.py's
     ../../patches/pdp11-ii.patch   the II device for Open SIMH
 
 Findings 27 of the TENEX project (`findings/27-elf-bringup.md`) has the

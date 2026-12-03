@@ -45,6 +45,10 @@
       "git": "https://github.com/pdp11/elf-operating-system", "ref": "c541130",
       "note": "the ELF sources (SAIL files)"
     },
+    "11-tools": {
+      "git": "https://github.com/PDP-10/11-tools", "ref": "8e42c92",
+      "note": "PDP-11 cross tools of a TOPS-20 <11-TOOLS> directory (Lars Brinkhoff): DEC's LNKX11 and MACY11, for cages/elf/tenex/build-on-tenex.sh; no cage needs it, fetched only by `arpa build 11-tools`"
+    },
     "pdp10-its-disassembler": {
       "git": "https://github.com/larsbrinkhoff/pdp10-its-disassembler", "ref": "c745bb5",
       "make": ["dart", "cat36"],
