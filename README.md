@@ -786,7 +786,7 @@ commit (the files are assets, not part of the repository):
 
     git add images.json && git commit -m 'images.json: release images-2026-12-04'
     git push
-    gh release create images-2026-12-04 --repo aap/arpanet-zoo --target main \
+    gh release create images-2026-12-04 --repo aap/arpanet-zoo --target master \
         --title 'Disk images 2026-12-04' \
         --notes 'Ready-to-run disks for arpa images fetch (README, "Prebuilt images"): BBN-TENEX, SRI-AI, MIT-MULTICS.  SHA256SUMS lists the files.' \
         /var/tmp/arpanet-zoo-release/*
