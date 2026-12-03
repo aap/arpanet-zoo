@@ -3,5 +3,66 @@
  "note": "Ready-to-run disk images (arpa images fetch; README, \"Prebuilt images\").  Files: base_url with {release} replaced, + file; ARPA_IMAGES_URL or settings.images.base_url overrides base_url.",
  "release": "images-2026-12-04",
  "base_url": "https://github.com/aap/arpanet-zoo/releases/download/{release}/",
- "images": []
+ "images": [
+  {
+   "node": "BBN-TENEX",
+   "cage": "tenex",
+   "system": "system-c",
+   "file": "bbn-tenex.tar.xz",
+   "size": 1233504,
+   "sha256": "d6fc4db3f1bc4fdfac3de80d7d208d98eadcf402770bd3f1a898cf0a81a1ebf9",
+   "unpacked": 271644643,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "547da42d344d",
+    "date": "2026-12-04",
+    "tenex-zoo": "b2f12020eda5 + patches/tenex-zoo.diff",
+    "monitor": "seed/system-c",
+    "host_table_sha256": "a1284e9120176bb8"
+   },
+   "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)"
+  },
+  {
+   "node": "MIT-MULTICS",
+   "cage": "multics",
+   "file": "mit-multics.tar.xz",
+   "size": 88061172,
+   "sha256": "2f97c8254914003a4255ffe4c17dc823a9b78c0767939133ae5faa18be8b2a9d",
+   "unpacked": 599362804,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "547da42d344d",
+    "date": "2026-12-04",
+    "quickstart_sha256": "0c67af417950ca529249ce16568e8cc97cd8b4d7fde34081bd25af03cf64fac2",
+    "quickstart": "https://s3.amazonaws.com/eswenson-multics/public/releases/MR12.8/QuickStart_MR12.8.zip",
+    "dps8m": "DPS8/M simulator R3.1.0-HEAD",
+    "installed_at": "2026-12-04 00:33:17",
+    "system_name": "MIT Project MAC Multics"
+   },
+   "requires": "arpa build (DPS8M, which needs libuv's development package, and linux-ncp); fetch then boots it once by itself to give it passwords of its own (a minute or two)",
+   "passwords": {
+    "admin": "ZooImgA1",
+    "repair": "ZooImgR1",
+    "note": "throw-away: arpa images fetch replaces them before the node counts as installed"
+   }
+  },
+  {
+   "node": "SRI-AI",
+   "cage": "tenex",
+   "system": "sri-ai",
+   "file": "sri-ai.tar.xz",
+   "size": 1087568,
+   "sha256": "16b70f65b7c6ae535224a5152096fc1b75568e38b83db65792bc72f48fa16508",
+   "unpacked": 196457198,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "547da42d344d",
+    "date": "2026-12-04",
+    "tenex-zoo": "b2f12020eda5 + patches/tenex-zoo.diff",
+    "monitor": "seed/sri-ai",
+    "host_table_sha256": "a1284e9120176bb8"
+   },
+   "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)"
+  }
+ ]
 }

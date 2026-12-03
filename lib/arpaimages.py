@@ -370,10 +370,11 @@ def pack(net, outdir, names=None, private=False, release=None, manifest=False, s
         say('%-12s packing %d files (%s of data) into %s' % (
             n.name, len(members), _mb(sum(Z.fsize(p) for _, p in members)), out))
         write_archive(members, out)
+        unpacked = sum(Z.fsize(p) for _, p in members)
         shutil.rmtree(work, ignore_errors=True)
         e = {'node': n.name, 'cage': c.spec, 'system': n.get('system') or None, 'file': f,
              'size': Z.fsize(out), 'sha256': sha256_file(out),
-             'unpacked': sum(Z.fsize(p) for _, p in members),
+             'unpacked': unpacked,
              'publish': bool(pol['publish']),
              'built_from': dict({'arpanet-zoo': commit, 'date': time.strftime('%Y-%m-%d')}, **meta.pop('built_from', {})),
              'requires': pol.get('requires', '')}
