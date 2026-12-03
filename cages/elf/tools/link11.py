@@ -148,7 +148,9 @@ def main():
                     def dsp(val): return val - (at + 2)
                     if cmd == 1: c = w16(r, i); i += 2; put(c + cbase)
                     elif cmd == 2: s = sym(r, i); i += 4; put(G(s))
-                    elif cmd == 3: c = w16(r, i); i += 2; put(dsp(c + cbase))
+                    # internal displaced: an ABSOLUTE address seen from relocatable code
+                    # (MOV #-1,@DSPLY with DSPLY=177570, in elfrk): constant - (loc+2), no base
+                    elif cmd == 3: c = w16(r, i); i += 2; put(dsp(c))
                     elif cmd == 4: s = sym(r, i); i += 4; put(dsp(G(s)))
                     elif cmd == 5: s = sym(r, i); c = w16(r, i+4); i += 6; put(G(s) + c)
                     elif cmd == 6: s = sym(r, i); c = w16(r, i+4); i += 6; put(dsp(G(s) + c))
