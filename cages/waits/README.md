@@ -21,7 +21,7 @@ PiDP-10 project, for the `[NET,SYS]` files to SAILDART.
 
     ./arpa use su-ai              # or add examples/su-ai.json to a profile of yours
     ./arpa build                  # pdp10-ka with patches 0005-0007 (and dart, cat36 for an install)
-    ./arpa images fetch su-ai     # the ready packs (about 50 MB), nothing else needed
+    ./arpa images fetch su-ai     # the ready packs (40 MB), nothing else needed
     ./arpa up imp2 imp16 imp11 su-ai ...
     ./arpa telnet su-ai           # from the Linux host: LOGIN NET,GUE, a name, then e.g. SYSTAT, KJOB
     ./arpa down su-ai

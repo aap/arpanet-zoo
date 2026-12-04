@@ -99,35 +99,50 @@ around [tenex-zoo](https://github.com/aap/tenex-zoo).
 
 ## Quick start
 
-Needs Linux, Python 3, git, a C compiler and make, tmux, telnet; libpcre2,
-libpng, zlib, SDL2 for the simulators; for MIT-MULTICS libuv's development
-package (Debian/Ubuntu `libuv1-dev`, Fedora and Void `libuv-devel`, Arch
-`libuv`).
+Needs Linux, Python 3.7 or newer, git, a C compiler and make, tmux (not
+screen: arpa runs every node in a window of its own tmux server); telnet
+for `arpa tty`; libpcre2, libpng, zlib, SDL2 for the simulators (optional);
+for MIT-MULTICS libuv's development package (Debian/Ubuntu `libuv1-dev`,
+Fedora and Void `libuv-devel`, Arch `libuv`).  `arpa build` checks these
+first and names the packages for Debian/Ubuntu, Fedora and Void.
 
-The short way, with the ready disks of a release (times measured on a
-laptop, with the sources cloned from local mirrors; from GitHub add the
-time of about 1 GB of clones):
+The short way, with the ready disks of a release: the whole network (times
+measured on a laptop, with the sources cloned from local mirrors and the
+release served from the same machine; from GitHub add the time of about
+1 GB of clones and 300 MB of images):
 
     git clone https://github.com/aap/arpanet-zoo && cd arpanet-zoo
     ./arpa build                 # simulators and tools from source: 2 minutes (DPS8M only with libuv's headers)
-    ./arpa images fetch          # BBN-TENEX, SRI-AI (1 MB each), MIT-MULTICS (88 MB, then about a minute of its own), ELF from the seed
-    ./arpa up                    # IMPs first, then the hosts; MIT-DMS/AI/ML and UTAH-20 need files of yours: passed over
-    ./arpa status                # under a minute (40 s here) until BBN-TENEX and MIT-MULTICS say "net on"
+    ./arpa images fetch          # every host's disks, 300 MB: 1.5 minutes (MIT-MULTICS then boots once by itself)
+    ./arpa up                    # IMPs first, then the hosts
+    ./arpa status                # about half a minute until the hosts say "net on"
     ./arpa telnet bbn-tenex      # from the Linux host over the ARPANET (^] leaves); LOGIN GUEST SECRET 1
+    ./arpa telnet utah-20        # LOGIN GUEST SECRET; LOGOUT
+    ./arpa telnet mit-ai         # ITS: :LOGIN name, :USERS, :LOGOUT
     ./arpa telnet mit-multics    # enter Guest; help visitor; logout
+
+and, optionally, Stanford's WAITS with the two IMPs on its way:
+
+    ./arpa use su-ai && ./arpa images fetch && ./arpa up
+    ./arpa telnet su-ai          # LOGIN NET,GUE, a name; KJOB
 
 `arpa images fetch` puts every disk image of the release that this
 configuration can use in place, checked by size and SHA-256 (section
 "Prebuilt images"); the systems are then exactly as `arpa install` would
-leave them.  The long way installs each from scratch:
+leave them.  The images are of public systems: TENEX from tenex-zoo's
+seeds, DEC's TOPS-20AN V4, the ITS and WAITS systems of Oscar Vermeulen's
+ARPANET reconstruction (github.com/obsolescence/arpanet; WAITS with
+`[NET,SYS]` from SAILDART), the public Multics QuickStart.  The long way
+installs each from scratch, from files you supply where the repository
+cannot carry them:
 
     ./arpa build                 # clone and build: simulators, tenex-zoo, linux-ncp, macro11, ELF sources, DPS8M (run/ext)
     ./arpa install bbn-tenex     # about a minute each: fresh disks with this network's host table
     ./arpa install sri-ai
     ./arpa install elf           # assembles ELF with the host table (seconds)
     ./arpa install mit-multics   # fetches the Multics QuickStart and sets it up (about 7 minutes)
-    ./arpa install utah-20       # needs DEC's tapes: see "What each cage needs"
-    ./arpa install mit-dms mit-ai mit-ml   # needs Oscar's ITS packs: see "What each cage needs"
+    ./arpa install utah-20       # DEC's tapes (yours): see "What each cage needs"; 80 s
+    ./arpa install mit-dms mit-ai mit-ml   # Oscar's ITS packs (yours): see "What each cage needs"; 2 minutes each
 
 and then, either way:
 
@@ -711,11 +726,16 @@ QuickStart's hash) and what it needs.  `arpa images list` shows them
 against this configuration:
 
     NODE         KIND     IMAGE                        STATE
-    BBN-TENEX    disk     bbn-tenex.tar.xz 0.6 MB      available: arpa images fetch bbn-tenex
-    UTAH-20      private  -                            not installed; no image: the installed RP06 holds DEC's TOPS-20 ...
-    ELF          seed     -                            installed (its prebuilt image is in the repository (cages/elf/seed) ...)
-    LINUX        -        -                            nothing to install: this machine itself: arpa build makes linux-ncp ...
-    MIT-MULTICS  disk     mit-multics.tar.xz 88.4 MB   available: arpa images fetch mit-multics
+    BBN-TENEX    disk     bbn-tenex.tar.xz 1.2 MB      available: arpa images fetch bbn-tenex
+    SRI-AI       disk     sri-ai.tar.xz 1.1 MB         available: arpa images fetch sri-ai
+    UTAH-20      disk     utah-20.tar.xz 2.8 MB        available: arpa images fetch utah-20
+    ELF          seed     -                            not installed: arpa images fetch elf (its prebuilt image is in the repository ...)
+    LINUX        -        -                            nothing to install: this machine itself: arpa build makes linux-ncp, there are no disks
+    MIT-MULTICS  disk     mit-multics.tar.xz 88.1 MB   available: arpa images fetch mit-multics
+    MIT-DMS      disk     mit-dms.tar.xz 52.3 MB       available: arpa images fetch mit-dms
+    MIT-AI       disk     mit-ai.tar.xz 52.5 MB        available: arpa images fetch mit-ai
+    MIT-ML       disk     mit-ml.tar.xz 52.7 MB        available: arpa images fetch mit-ml
+    SU-AI                 su-ai.tar.xz 40.0 MB         not an active node of profile single (arpa use su-ai)
 
 `arpa images fetch` (no node: every active node of the current profile
 that has an image and is not installed) downloads each file into
@@ -788,36 +808,53 @@ tenex-zoo's checkout, and Multics is booted once).  Without `fetch`,
 ### Making a release (for the owner)
 
 On a machine with every publishable node installed from scratch (`arpa
-install bbn-tenex sri-ai mit-multics`) and halted:
+install bbn-tenex sri-ai mit-multics utah-20 mit-dms mit-ai mit-ml su-ai`,
+SU-AI in profile `su-ai`), each booted once to see it gets on the net, and
+halted:
 
-    ./arpa images pack --release images-2026-12-04 --manifest /var/tmp/arpanet-zoo-release
+    ./arpa images pack --manifest /var/tmp/arpanet-zoo-release2 [NODE...]
 
 writes one `NODE.tar.xz` per publishable node (tar, xz -6, members sorted,
 owner 0, a fixed time: the same disks give the same file), `images.json`
 and `SHA256SUMS` into the directory, and with `--manifest` the entries
-(size, SHA-256, built from) into the repository's `images.json`.  Nodes
-that may not be published are skipped with the reason (`--private` packs
-them for a machine of your own: that directory then says
-`NOT-FOR-RELEASE.txt`; `arpa images unpack DIR` installs from it).
-MIT-MULTICS is packed from a copy that boots once to get the throw-away
-passwords (about a minute, then two of xz: 3 minutes here); the installed system
-keeps its own.  Then commit `images.json` and make the release from the
-commit (the files are assets, not part of the repository):
+(size, SHA-256, built from) into the repository's `images.json`; with
+nodes named, only those are packed and the entries of the others (in the
+directory's and the repository's `images.json`) are kept.  `--release TAG`
+names another release than `images.json`'s.  Nodes that may not be
+published are skipped with the reason (`--private` packs them for a
+machine of your own: that directory then says `NOT-FOR-RELEASE.txt`;
+`arpa images unpack DIR` installs from it).  MIT-MULTICS is packed from a
+copy that boots once to get the throw-away passwords (about a minute,
+then two of xz: 3 minutes here); the installed system keeps its own.  The
+ITS packs take about two minutes of xz each, SU-AI one; TOPS-20 and TENEX
+seconds.  What a pack leaves out: logs of the install dialogue, the
+installing machine's paths (ITS and WAITS `installed.json` name only where
+the system came from).
 
-    git add images.json && git commit -m 'images.json: release images-2026-12-04'
-    git push
-    gh release create images-2026-12-04 --repo aap/arpanet-zoo --target master \
-        --title 'Disk images 2026-12-04' \
-        --notes 'Ready-to-run disks for arpa images fetch (README, "Prebuilt images"): BBN-TENEX, SRI-AI, MIT-MULTICS.  SHA256SUMS lists the files.' \
-        /var/tmp/arpanet-zoo-release/*
+The release `images-2026-12-04` was made in two rounds: BBN-TENEX, SRI-AI
+and MIT-MULTICS first, then UTAH-20, MIT-DMS, MIT-AI, MIT-ML and SU-AI
+added to the same tag (the first three files unchanged, so checkouts with
+the first `images.json` go on fetching what they know).  Upload first,
+then push the commit with the new `images.json` (a checkout that knows a
+file the release does not have yet gets a 404):
 
-(the directory holds exactly the files, `SHA256SUMS` and its own
-`images.json`; `gh release upload images-2026-12-04 DIR/* --clobber` replaces
-files later; a new set of images is better a new release, with
+    gh release upload images-2026-12-04 --repo aap/arpanet-zoo --clobber \
+        /var/tmp/arpanet-zoo-release2/utah-20.tar.xz /var/tmp/arpanet-zoo-release2/mit-dms.tar.xz \
+        /var/tmp/arpanet-zoo-release2/mit-ai.tar.xz /var/tmp/arpanet-zoo-release2/mit-ml.tar.xz \
+        /var/tmp/arpanet-zoo-release2/su-ai.tar.xz \
+        /var/tmp/arpanet-zoo-release2/images.json /var/tmp/arpanet-zoo-release2/SHA256SUMS
+    gh release edit images-2026-12-04 --repo aap/arpanet-zoo \
+        --notes 'Ready-to-run disks for arpa images fetch (README, "Prebuilt images"): BBN-TENEX, SRI-AI, MIT-MULTICS, UTAH-20 (DEC TOPS-20AN V4), MIT-DMS, MIT-AI, MIT-ML (ITS from Oscar Vermeulen'"'"'s ARPANET reconstruction, github.com/obsolescence/arpanet), SU-AI (WAITS from the same, with [NET,SYS] from SAILDART).  SHA256SUMS lists the files.'
+    git push            # (master, with the commit that changed images.json)
+
+A new release from scratch is made the same way with `gh release create
+TAG --repo aap/arpanet-zoo --target master --title ... --notes ... DIR/*`
+after `--release TAG` (a new set of images is better a new release, with
 `images.json` changed in the same commit, so that older checkouts keep
-fetching what they know.)  Test it before announcing: in a fresh clone,
+fetching what they know).  Test it before announcing: in a fresh clone,
 `ARPA_RUN=/var/tmp/x ./arpa build && ARPA_RUN=/var/tmp/x ./arpa images
-fetch`.
+fetch` (or, before the upload, with `ARPA_IMAGES_URL` at a local
+`python3 -m http.server` in the release directory).
 
 ## What each cage needs
 
