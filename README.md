@@ -745,12 +745,32 @@ lost) or running.  `--keep` keeps the downloaded file.
 * **ELF**: its prebuilt image is in the repository (`cages/elf/seed`);
   `fetch` copies it into place (nothing is downloaded).
 * **LINUX**: nothing: `arpa build` makes linux-ncp.
-* **UTAH-20, MIT-DMS/AI/ML, SU-AI**: no images.  Their disks hold DEC's
-  software, Oscar Vermeulen's ITS systems, his WAITS image with SAILDART's
-  files: not ours to publish (the cages say so: `image_publish`).  `fetch`
-  names the README section that says what to supply.  If their owners
-  agree one day, `"settings": {"its": {"publish_images": true}}` (or
-  `waits`) lets `pack` take them.
+* **UTAH-20**: the RP06 as `arpa install utah-20` leaves it: DEC's
+  TOPS-20AN V4 from the installation tape BB-5254D-BM (DEC's software, as
+  bitsavers has it), with DEC's front-end loader `boot.exb` beside it, so
+  that it boots without the tapes.  Its accounts have the install's
+  well-known passwords: `OPERATOR` (password `OPERATOR`) and `GUEST`
+  (`SECRET`), the same on every copy (`images.json` says so).  With another
+  table than the default network's `arpa status` says the host table is
+  stale: `arpa hosts utah-20` types yours into `<SYSTEM>HSTNAM.TXT` and
+  restarts it (under a minute).
+* **MIT-DMS, MIT-AI, MIT-ML**: the four RP03 packs of each, as `arpa
+  install` leaves them: the ITS systems of **Oscar Vermeulen's ARPANET
+  reconstruction** (github.com/obsolescence/arpanet, `mini/host70`,
+  `host134`, `host198`), with SYS;TS TELNET patched for NCP ("From an
+  ITS").  ITS has no passwords; its host table is on the packs (theirs).
+* **SU-AI**: the three 3330 packs and the monitor, as `arpa install su-ai`
+  leaves them: the WAITS image of Oscar Vermeulen's reconstruction
+  (`waits.zip`, `mini/host11.sh`) with WAITS's network programs
+  `[NET,SYS]` from **SAILDART** (saildart.org) restored onto them.  SU-AI is
+  `planned` by default: `arpa use su-ai`, then `arpa images fetch` takes it
+  too; `arpa images fetch su-ai` in another profile fetches it all the
+  same and says which profile turns it on.
+
+Supplying your own files still works for each: `arpa install NODE` with
+the settings of "What each cage needs" makes the disks from scratch
+(`settings.CAGE.publish_images: false` keeps a cage's disks out of a pack
+of yours).
 
 The files come from `base_url` in `images.json`
 (`https://github.com/aap/arpanet-zoo/releases/download/{release}/`); to
@@ -817,18 +837,19 @@ fetch`.
   plus the four KL10 commits as `patches/000[1-4]`, which also gives
   `pdp10-ki` and `pdp10-kl`).  The packs live in the checkout
   (`system-c/media`, `sri-ai/media`).
-* **tops-20** — `pdp10-kl` (same tree) and **DEC's files, which you must
-  supply** (licence: they are not in this repository and must not be):
-  TOPS-20AN V4 installation tape `BB-5254D-BM.tap` and the front-end loaders
-  `mtboot.exb` and `boot.exb` (`cages/tops-20/files/tapes-README.md` has
-  sizes and MD5s; Richard Cornwell's TOPS-20 V4 kit has them).  Tell arpa
-  where they are in `network.local.json`:
+* **tops-20** — `pdp10-kl` (same tree) and the RP06: `arpa images fetch
+  utah-20` (the release's, nothing else needed), or an install of your own
+  from **DEC's files, which you supply** (they are not in this
+  repository): the TOPS-20AN V4 installation tape `BB-5254D-BM.tap` and
+  the front-end loaders `mtboot.exb` and `boot.exb`
+  (`cages/tops-20/files/tapes-README.md` has sizes and MD5s; Richard
+  Cornwell's TOPS-20 V4 kit and bitsavers have them).  Tell arpa where
+  they are in `network.local.json`:
 
       "settings": {"tops-20": {"tape": "/path/BB-5254D-BM.tap",
                                "mtboot": "/path/mtboot.exb", "boot": "/path/boot.exb"}}
 
-  The installed RP06 (`run/nodes/utah-20/media/ps.rp06`) holds DEC's
-  software too: keep it out of public places.
+  and `arpa install utah-20` (80 s).
 * **elf** — `pdp11` from the same Open SIMH tree with `patches/pdp11-ii.patch`
   (the ISI/ANTS IMP interface), Rhialto's `macro11`, the ELF sources
   (github.com/pdp11/elf-operating-system); `cages/elf/build.sh` builds it
@@ -840,11 +861,13 @@ fetch`.
 * **linux** — linux-ncp (`f76665b` + `patches/linux-ncp.patch`, the TENEX
   work's changes, + `linux-ncp-ready.patch` + `linux-ncp-stale.patch`).
 * **its** — `pdp10-ka` (the same ka10-simh tree: `set cpu its`, the MIT IMP
-  interface in NCP mode) and **the ITS systems of Oscar Vermeulen's
-  ARPANET reconstruction**, which you supply: a clone of
-  github.com/obsolescence/arpanet, its `mini/host70`, `host134`, `host198`
-  (each a `mini-run`, `dskdmp.rim` and four RP03 packs, 330 MB).  Tell arpa
-  where `mini/` is, in network.local.json:
+  interface in NCP mode) and the packs: `arpa images fetch mit-dms mit-ai
+  mit-ml` (the release's: the ITS systems of **Oscar Vermeulen's ARPANET
+  reconstruction**, installed and patched as below), or your own install
+  from his files: a clone of github.com/obsolescence/arpanet, its
+  `mini/host70`, `host134`, `host198` (each a `mini-run`, `dskdmp.rim` and
+  four RP03 packs, 330 MB).  Tell arpa where `mini/` is, in
+  network.local.json:
 
       "settings": {"its": {"mini": "/path/to/arpanet/mini"}}
 
@@ -858,19 +881,22 @@ fetch`.
   "From an ITS".
 
 * **waits** — `pdp10-ka` (the same tree, with `patches/0005-0007`: the
-  WAITS IMP interface) and Lars Brinkhoff's pdp10-its-disassembler (`dart`,
-  `cat36`: source `pdp10-its-disassembler`), and **one set of files you
-  supply**: the WAITS image of Oscar's reconstruction (`mini/host11.sh`
-  names the archive; the packs `SYS000-002.ckd` and `SYSTEM.DMP.K17`).
-  WAITS's network servers, which the packs lack, are in the repository
-  (`cages/waits/saildart`, from SAILDART; sizes, hashes and the URL rule:
-  `cages/waits/files-README.md`).  In network.local.json:
+  WAITS IMP interface) and the packs: `arpa use su-ai` (or add
+  `examples/su-ai.json` to your profile), `arpa build`, `arpa images fetch
+  su-ai` (the release's: the WAITS image of Oscar's reconstruction with
+  `[NET,SYS]` from SAILDART restored).  Or your own install: Lars
+  Brinkhoff's pdp10-its-disassembler (`dart`, `cat36`: source
+  `pdp10-its-disassembler`, built by `arpa build`) and the WAITS image of
+  Oscar's reconstruction (`mini/host11.sh` names the archive; the packs
+  `SYS000-002.ckd` and `SYSTEM.DMP.K17`); WAITS's network servers, which
+  the packs lack, are in the repository (`cages/waits/saildart`, from
+  SAILDART; sizes, hashes and the URL rule: `cages/waits/files-README.md`).
+  In network.local.json:
 
       "settings": {"waits": {"dir": "/path/to/waits"}}
 
-  then `arpa use su-ai` (or add `examples/su-ai.json` to your profile),
-  `arpa build`, `arpa install su-ai` (copies the packs, restores `[NET,SYS]`
-  with WAITS's DART, two minutes).  WAITS cannot idle in the simulator and
+  then `arpa install su-ai` (copies the packs, restores `[NET,SYS]` with
+  WAITS's DART, two minutes).  WAITS cannot idle in the simulator and
   always runs throttled (about 3% of a core); it has no shutdown command,
   so `arpa down` logs out the console and waits for the disks to go quiet.
 

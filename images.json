@@ -23,6 +23,57 @@
    "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)"
   },
   {
+   "node": "MIT-AI",
+   "cage": "its",
+   "system": "mit-ai",
+   "file": "mit-ai.tar.xz",
+   "size": 52533496,
+   "sha256": "d905b0d9ee5b63aaccb59fee23ad2ceb961fd77d0314d00b56434fe9f4fe0438",
+   "unpacked": 330145831,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "5b6fca8d40cf",
+    "date": "2026-12-04",
+    "origin": "Oscar Vermeulen's ARPANET reconstruction, github.com/obsolescence/arpanet, mini/host134",
+    "telnet": "SYS;TS TELNET patched (NCP input no longer waits for 800 bytes)"
+   },
+   "requires": "arpa build (pdp10-ka)"
+  },
+  {
+   "node": "MIT-DMS",
+   "cage": "its",
+   "system": "mit-dms",
+   "file": "mit-dms.tar.xz",
+   "size": 52330808,
+   "sha256": "26db64bb6238978204d310d69620678cc3c902bd5d8a47057c18505961e57284",
+   "unpacked": 330145837,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "5b6fca8d40cf",
+    "date": "2026-12-04",
+    "origin": "Oscar Vermeulen's ARPANET reconstruction, github.com/obsolescence/arpanet, mini/host70",
+    "telnet": "SYS;TS TELNET patched (NCP input no longer waits for 800 bytes)"
+   },
+   "requires": "arpa build (pdp10-ka)"
+  },
+  {
+   "node": "MIT-ML",
+   "cage": "its",
+   "system": "mit-ml",
+   "file": "mit-ml.tar.xz",
+   "size": 52723944,
+   "sha256": "2c1824873741628df3df36b262b140a35ef76538ce18315ae870918a84efb80c",
+   "unpacked": 330145831,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "5b6fca8d40cf",
+    "date": "2026-12-04",
+    "origin": "Oscar Vermeulen's ARPANET reconstruction, github.com/obsolescence/arpanet, mini/host198",
+    "telnet": "SYS;TS TELNET patched (NCP input no longer waits for 800 bytes)"
+   },
+   "requires": "arpa build (pdp10-ka)"
+  },
+  {
    "node": "MIT-MULTICS",
    "cage": "multics",
    "file": "mit-multics.tar.xz",
@@ -63,6 +114,44 @@
     "host_table_sha256": "a1284e9120176bb8"
    },
    "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)"
+  },
+  {
+   "node": "SU-AI",
+   "cage": "waits",
+   "file": "su-ai.tar.xz",
+   "size": 39987232,
+   "sha256": "525511bacdcce6879a50b788c6d4b38d1126b78b56cf636c033b47cb5e431e2f",
+   "unpacked": 619422374,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "5b6fca8d40cf",
+    "date": "2026-12-04",
+    "origin": "the WAITS image (waits.zip) of Oscar Vermeulen's ARPANET reconstruction, github.com/obsolescence/arpanet (mini/host11.sh); [NET,SYS] from SAILDART (cages/waits/saildart.tsv)",
+    "netsys": "LOGGER.DMP LISTNR.DMP FTPS.DMP MISTNR.DMP NAMES LOGGER LISTNR FTPS CMDS.TXT ARPA"
+   },
+   "requires": "arpa build (pdp10-ka, dart)"
+  },
+  {
+   "node": "UTAH-20",
+   "cage": "tops-20",
+   "file": "utah-20.tar.xz",
+   "size": 2836352,
+   "sha256": "ef7e33944ca62d70f09aa11e9b20226e9c7ee0be3c7cfcdeb283e277e425023b",
+   "unpacked": 188435665,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "5b6fca8d40cf",
+    "date": "2026-12-04",
+    "tape": "BB-5254D-BM (TOPS-20AN V4, md5 29e8957099e78758474ebd5219d4a650)",
+    "boot": "boot.exb md5 b5362bf71c0671cc998a7dfc0a4eb408",
+    "host_table_sha256": "1aaa10e38f8a4881"
+   },
+   "requires": "arpa build (pdp10-kl)",
+   "passwords": {
+    "OPERATOR": "OPERATOR",
+    "GUEST": "SECRET",
+    "note": "the defaults of the install (cages/tops-20/files/README.md)"
+   }
   }
  ]
 }

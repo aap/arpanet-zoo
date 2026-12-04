@@ -1,4 +1,7 @@
-# The files SU-AI needs
+# The files SU-AI needs (for an install of your own)
+
+`arpa images fetch su-ai` gives the installed packs ready, made from
+exactly these files: you need what follows only to install SU-AI yourself.
 
 The WAITS cage runs Stanford's system from two sets of files.  The system
 image you get yourself and keep outside the repository (section 1); the
