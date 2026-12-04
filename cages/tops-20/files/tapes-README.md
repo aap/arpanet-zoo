@@ -1,5 +1,10 @@
 # DEC's files for UTAH-20 (not in this repository)
 
+You need these only to install UTAH-20 from scratch: `arpa images fetch
+utah-20` puts the ready RP06 of a release in place (DEC's TOPS-20AN V4,
+installed from this tape, with BOOT's `boot.exb` beside it), and a boot
+needs nothing else.
+
 `run.sh install` reads DEC's TOPS-20AN Release 4 installation tape; the
 boot loaders come from the front end.  Put these files here (or point
 TAPES at a directory that holds them):

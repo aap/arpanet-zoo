@@ -12,9 +12,9 @@ MIT and BBN, carry nine hosts of six kinds:
 | UTAH-20 | IMP 4 host 3 = 196 = 304 octal | TOPS-20AN Release 4 (1980) | KL10 model B, RP06, AN20 |
 | ELF | IMP 49 host 1 = 113 = 161 octal | ELF-I, ISI VOICE (1974) | PDP-11/45 with an ISI IMP interface |
 | LINUX | IMP 49 host 2 = 177 = 261 octal | this computer: linux-ncp | — |
-| MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (its packs, yours to supply) | KA10, ITS options, MIT IMP interface |
+| MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (his packs, in the release with credit) | KA10, ITS options, MIT IMP interface |
 | MIT-MULTICS | IMP 6 host 0 = 6 = 6 octal | Multics MR12.8 (2023), the public QuickStart, standing in for MIT's 1972 Multics; behind a Linux NCP front end (Multics speaks no NCP here) | DPS8M (a Honeywell DPS-8/M), linux-ncp's ncpd |
-| SU-AI (SAIL), optional | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (yours to supply; `planned` until you turn it on: profile `su-ai`) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
+| SU-AI (SAIL), optional | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (in the release with credit to both; `planned` until you turn it on: profile `su-ai`) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
 
 The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
 Oscar's project): SRI (2) - LBL (34) - UTAH (4) - ILLINOIS (12) - MIT (6) -
@@ -23,8 +23,8 @@ carry traffic.  IMP 49, System C's IMP of 1975 (not on that map), hangs on
 BBN's IMP 5.  From the Linux host to UTAH-20 a message crosses 49-5-31-6-12-4.
 MIT can also be somebody else's segment (Oscar runs it: doc/for-oscar.md);
 then our net is cut in two without it.  SU-AI, Stanford's WAITS, is
-optional (its image and network programs are yours to supply,
-`cages/waits/files-README.md`): `examples/su-ai.json` (profile `su-ai`)
+optional (it needs two more IMPs; its disks are in the release, or
+`cages/waits/files-README.md` for your own): `examples/su-ai.json` (profile `su-ai`)
 turns on IMP 11 (STANFORD) and IMP 16 (AMES) between it and SRI, as on the
 1972-73 map.  From the Linux host and from TENEX you can TELNET to it and
 log in as `NET,GUE`; its own user TELNET towards TENEX does not show the
@@ -219,11 +219,11 @@ whatever state the console is in.
     peers/                  (gitignored) other people's segment exports, imported by "foreign"
     cages/imp               IMP program on the H316 (configs generated)
     cages/tenex             tenex-zoo's System C, SRI-AI (and SUMEX)
-    cages/tops-20           TOPS-20AN V4 on the KL10 (scripts; DEC's files from you)
+    cages/tops-20           TOPS-20AN V4 on the KL10 (scripts; the release's RP06, or DEC's tapes from you)
     cages/elf               ELF-I: build from the SAIL sources, run on the PDP-11
     cages/linux             linux-ncp's ncpd and mail server
-    cages/its               ITS from Oscar Vermeulen's ARPANET reconstruction (its packs from you)
-    cages/waits             WAITS (SU-AI): Oscar's image + SAILDART's [NET,SYS] (both from you)
+    cages/its               ITS from Oscar Vermeulen's ARPANET reconstruction (the release's packs, or his from you)
+    cages/waits             WAITS (SU-AI): Oscar's image + SAILDART's [NET,SYS] (the release's packs, or the files from you)
     cages/multics           Multics MR12.8 (MIT-MULTICS) on DPS8M behind ncpd and a TELNET front end
     patches/                to the simulators, tenex-zoo, linux-ncp (below)
     tests/nettest.py        arpa test; tests/dummy-cage + dummy-overlay.json: the cage interface's test

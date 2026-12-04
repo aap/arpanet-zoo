@@ -143,6 +143,9 @@ class Cage(CageBase):
                 ok = False
         return ok and os.access(self.dps8(), os.X_OK) and os.access(self.ncpd(), os.X_OK)
 
+    run_tools = (('curl', 'arpa install mit-multics (fetching the QuickStart; not needed for arpa images fetch)'),
+                 ('unzip', 'arpa install mit-multics (unpacking the QuickStart; not needed for arpa images fetch)'))
+
     def build_needs(self):
         """What DPS8M's build needs and this machine lacks (packages named);
         nothing once it is built."""
@@ -330,6 +333,11 @@ class Cage(CageBase):
         lf.write('QuickStart %s (sha256 %s)\n' % (z, QUICKSTART_SHA256))
         lf.flush()
         t0 = time.time()
+        if not shutil.which('unzip'):
+            from arpazoo import packages_line
+            print('%s: unzip is needed to unpack the QuickStart (%s); or arpa images fetch %s' % (
+                node, packages_line(['unzip']), node.id))
+            return False
         try:
             r = subprocess.run(['unzip', '-q', '-o', z, '-d', tmp], stdout=lf, stderr=subprocess.STDOUT)
             if r.returncode:

@@ -3,7 +3,9 @@
 the WAITS IMP interface `set imp waits ncp`, patches 0005-0007), with its own
 NCP (IMPSER) and its own servers (LOGGER, LISTNR, FTPS) from SAILDART.
 
-Two things come from the user, never from the repository (files-README.md):
+The installed packs are published, with credit, as a release image (arpa
+images fetch su-ai: nothing else needed).  To install from scratch instead,
+two things come from the user (files-README.md):
 
     "settings": {"waits": {"dir": "/path/with/the/WAITS/image",
                            "saildart": "/path/with/the/SAILDART/files"}}
@@ -117,14 +119,14 @@ def sail_page_text(path):
 class Cage(CageBase):
     sources = ('ka10-simh', 'pdp10-its-disassembler')
     tables = ()
-    # images (arpa images): Oscar Vermeulen's WAITS image plus SAILDART's files, not ours to publish;
-    # with their owners' agreement settings.waits.publish_images (or True here) lets pack take them
+    # images (arpa images): the packs and monitor of an install (the WAITS image of Oscar Vermeulen's
+    # reconstruction with [NET,SYS] from SAILDART restored), published with credit to both
     image_kind = 'disk'
-    image_publish = False
-    image_why = ('the packs are the WAITS image of Oscar Vermeulen\'s reconstruction with SAILDART\'s [NET,SYS], '
-                 'not ours to publish')
-    image_instead = ('arpa install su-ai with the image and SAILDART\'s files (cages/waits/files-README.md; README, '
-                     '"What each cage needs": waits)')
+    image_publish = True
+    image_why = ('WAITS 6.17/K: the image of Oscar Vermeulen\'s ARPANET reconstruction (github.com/obsolescence/'
+                 'arpanet) with [NET,SYS] from SAILDART (saildart.org), as arpa install leaves it')
+    image_instead = ('arpa install su-ai from the WAITS image and SAILDART\'s files (cages/waits/files-README.md; '
+                     'README, "What each cage needs": waits)')
     image_requires = 'arpa build (pdp10-ka, dart)'
     hosts_note = ('WAITS\'s host names (NAMES[NET,SYS], 7 Jun 1974) are assembled into LOGGER, LISTNR and the '
                   'user programs T, FTP and MAIL: arpa has no table to load.  Of our hosts it knows SRI-AI (66), '
@@ -180,7 +182,8 @@ class Cage(CageBase):
         if not d or not os.path.isdir(d):
             return False, ['%s: no WAITS image: say where it is, in network.local.json:\n'
                            '    "settings": {"waits": {"dir": "/path/to/waits", "saildart": "/path/to/saildart"}}\n'
-                           '(cages/waits/files-README.md)%s' % (node, '; %s does not exist' % d if d else '')]
+                           '(cages/waits/files-README.md)%s;\nor take the ready packs: arpa images fetch %s' % (
+                               node, '; %s does not exist' % d if d else '', node.id)]
         for f, (size, want) in IMAGE.items():
             p = os.path.join(d, f)
             if not os.path.exists(p):
@@ -314,6 +317,41 @@ class Cage(CageBase):
         os.rename(tmp, m)
         print('%s: WAITS installed in %s' % (node, m))
         return True
+
+    # -- images: the packs and the monitor of an install, its DIR [NET,SYS]
+    # and installed.json without this machine's paths
+    def image_pack(self, node, work):
+        from arpaimages import ImageError
+        m = self.media(node)
+        if not self.installed(node):
+            raise ImageError('not installed')
+        info = json.load(open(os.path.join(m, 'installed.json')))
+        if sha256(os.path.join(m, MONITOR)) != IMAGE[MONITOR][1]:
+            raise ImageError('%s is not the monitor of waits.zip (files-README.md)' % MONITOR)
+        out = {'source': 'image (arpa images pack)',
+               'origin': ('the WAITS image (waits.zip) of Oscar Vermeulen\'s ARPANET reconstruction, '
+                          'github.com/obsolescence/arpanet (mini/host11.sh); [NET,SYS] from SAILDART '
+                          '(cages/waits/saildart.tsv)'),
+               'netsys': info.get('netsys'), 'time': info.get('time')}
+        j = os.path.join(work, 'installed.json')
+        json.dump(out, open(j, 'w'), indent=1)
+        members = [('media/' + f, os.path.join(m, f)) for f in PACKS + (MONITOR,)] + [('media/installed.json', j)]
+        d = os.path.join(m, 'netsys-dir.txt')
+        if os.path.exists(d):
+            members.append(('media/netsys-dir.txt', d))
+        return members, {'built_from': {'origin': out['origin'], 'netsys': ' '.join(info.get('netsys') or [])}}
+
+    def image_needs(self, node):
+        if not os.access(self.sim(), os.X_OK):
+            return 'pdp10-ka is not built: arpa build first'
+        return None
+
+    def image_install(self, node, stage, entry):
+        sm = os.path.join(stage, 'media')
+        for f in PACKS + (MONITOR, 'installed.json'):
+            if not os.path.exists(os.path.join(sm, f)):
+                return False, 'the image has no media/%s' % f
+        return CageBase.image_install(self, node, stage, entry)
 
     def do_file(self, node, media, net=True, tape=None):
         """The do-file: NET=False without the IMP (install), TAPE on mtc0."""

@@ -13,7 +13,10 @@ IMP 2 (SRI), Utah's neighbour on the real net.
     nettest.sh          IMPs 49, 2, 4, System C and UTAH-20 at once: FTP, mail
                         and TELNET both ways, PASS/FAIL lines
 
-DEC's files are not in this repository: see `tapes/README.md`.  The
+DEC's files are not in this repository: see `tapes/README.md`.  Under
+arpanet-zoo, `arpa images fetch utah-20` gives the RP06 of such an install
+ready (with `boot.exb` in `media/`: `run.sh` boots from it when `tapes/`
+has none), so the tapes are needed only for an install of your own.  The
 simulator is `pdp10-kl` of our branch of the PDP-10 simulators, which has
 the AN20 (`PDP10/kl10_an.c`) and three KL10 fixes TOPS-20 Release 4 needs.
 
@@ -28,7 +31,9 @@ three savesets without tape marks between them: each RESTORE goes on with
 the next) into `<SYSTEM>` and `<SUBSYS>`.  Then: FTPSER.EXE made readable
 (it comes as 777700, and the FTP listener FTSCTL could not start it),
 AN-MONSML.EXE copied to MONITR.EXE, OPERATOR (password OPERATOR) and GUEST
-(password SECRET), `<SYSTEM>4-CONFIG.CMD` (`TIMEZONE 7`, `HOST 304`) and
+(password SECRET: both the well-known defaults, the same on every install
+and in the release image; change them with `^ECREATE` if your terminal
+lines are reachable from outside), `<SYSTEM>4-CONFIG.CMD` (`TIMEZONE 7`, `HOST 304`) and
 `<SYSTEM>HSTNAM.TXT` (from `../userland/hosts.txt`, made by `mkfiles.sh`),
 and a shutdown.
 

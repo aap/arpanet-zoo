@@ -1072,7 +1072,7 @@ def main(net, args):
     for n in ('bbn-tenex', 'sri-ai', 'utah-20'):
         if h(n):
             checks.append(('linux-telnet-' + n, lambda n=n: t.t_linux_telnet(h(n))))
-    # SU-AI (cages/waits) only when its image is installed: the files are the user's own
+    # SU-AI (cages/waits) only when it is installed (arpa images fetch su-ai, or arpa install from the files)
     for x in [x for x in H.values() if x.get('cage') == 'waits' and net.cage(x).installed(x)]:
         checks.append(('linux-telnet-' + x.id, lambda x=x: t.t_linux_telnet(x)))
         if h('bbn-tenex'):
@@ -1080,8 +1080,9 @@ def main(net, args):
     if h('bbn-tenex') and h('utah-20'):
         checks.append(('telnet-bbn-tenex-utah-20', lambda: t.t_tenex_telnet_t20(h('bbn-tenex'), h('utah-20'))))
         checks.append(('telnet-utah-20-bbn-tenex', lambda: t.t_t20_telnet_tenex(h('utah-20'), h('bbn-tenex'))))
+    for x in its:
+        checks.append(('linux-telnet-' + x.id, lambda x=x: t.t_linux_telnet(x)))
     if its:
-        checks.append(('linux-telnet-' + its[0].id, lambda: t.t_linux_telnet(its[0])))
         if h('bbn-tenex'):
             checks.append(('telnet-bbn-tenex-' + its[-1].id, lambda: t.t_tenex_telnet_its(h('bbn-tenex'), its[-1])))
             checks.append(('its-telnet-%s-bbn-tenex' % its[0].id, lambda: t.t_its_telnet(its[0], h('bbn-tenex'))))

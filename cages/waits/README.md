@@ -7,29 +7,40 @@ The Stanford Artificial Intelligence Laboratory's PDP-10 system, WAITS, as
 LISTNR and FTPS of August 1974.  IMP 11 hangs on IMP 2 (SRI) through IMP 16
 (AMES), as in the 1972-73 map.
 
-SU-AI is `planned` in `network.json`: the system is not ours to hand out.
-You supply one set of files (`files-README.md`): the WAITS system image of
-Oscar Vermeulen's ARPANET reconstruction (github.com/obsolescence/arpanet,
-`mini/host11.sh` names the archive): three 3330 packs and the monitor.
-
-WAITS's network programs, `[NET,SYS]`, which the packs lack, come with this
-repository: `saildart/`, ten small files from SAILDART (`saildart/README.md`
-says where they are from).  `arpa install` puts them on the disk.
+SU-AI is `planned` in `network.json` (it needs IMPs 16 and 11, which carry
+nothing else): profile `su-ai` turns it on.  Its disks come ready from the
+release (`arpa images fetch su-ai`): the WAITS system image of Oscar
+Vermeulen's ARPANET reconstruction (github.com/obsolescence/arpanet,
+`mini/host11.sh` names the archive: three 3330 packs and the monitor) with
+WAITS's network programs, `[NET,SYS]`, from SAILDART (Bruce Baumgart's
+archive of the SAIL disk) restored onto them, as `arpa install su-ai`
+leaves them.  Credit for the system image goes to Oscar Vermeulen and the
+PiDP-10 project, for the `[NET,SYS]` files to SAILDART.
 
 ## Getting SU-AI running
 
-In `network.local.json`:
-
-    "settings": {"waits": {"dir": "/path/to/arpanet/mini/host11"}}
-
-and
-
     ./arpa use su-ai              # or add examples/su-ai.json to a profile of yours
-    ./arpa build                  # pdp10-ka with patches 0005-0007, dart and cat36
-    ./arpa install su-ai          # copies the packs, restores [NET,SYS] from a DART tape (2 minutes)
+    ./arpa build                  # pdp10-ka with patches 0005-0007 (and dart, cat36 for an install)
+    ./arpa images fetch su-ai     # the ready packs (about 50 MB), nothing else needed
     ./arpa up imp2 imp16 imp11 su-ai ...
     ./arpa telnet su-ai           # from the Linux host: LOGIN NET,GUE, a name, then e.g. SYSTAT, KJOB
     ./arpa down su-ai
+
+(`arpa images fetch su-ai` in a profile where SU-AI is not on fetches it
+all the same and says `arpa use su-ai`.)
+
+### Installing from the files yourself
+
+Instead of the fetch: the files of `files-README.md`.  The packs you get
+yourself; WAITS's network programs, which the packs lack, come with this
+repository: `saildart/`, ten small files from SAILDART (`saildart/README.md`
+says where they are from).  `arpa install` puts them on the disk.  In
+`network.local.json`:
+
+    "settings": {"waits": {"dir": "/path/to/arpanet/mini/host11"}}
+
+and `./arpa install su-ai` (copies the packs, restores [NET,SYS] from a
+DART tape: 2 minutes).
 
 `install` boots the fresh packs once by themselves (no IMP), logs in as
 `NET,SYS` on the CTY (which creates the directory), runs `R DART`,

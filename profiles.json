@@ -19,7 +19,7 @@
       "overlays": ["examples/west-on-soma.json"]
     },
     "su-ai": {
-      "description": "everything on this machine, plus SU-AI (WAITS, host 11) on IMP 11 via IMP 16: needs the WAITS image and SAILDART's [NET,SYS] files (cages/waits/files-README.md)",
+      "description": "everything on this machine, plus SU-AI (WAITS, host 11) on IMP 11 via IMP 16: arpa images fetch su-ai gives its packs (or arpa install su-ai from the WAITS image and SAILDART's files: cages/waits/files-README.md)",
       "overlays": ["examples/su-ai.json"]
     },
     "segment-mit": {

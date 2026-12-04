@@ -16,11 +16,11 @@ What a cage can publish is the cage's business (`image_policy`):
     kind     'disk'  installed disks that can be packed
              'seed'  a prebuilt image is in the repository already (ELF)
              'none'  nothing to install (the Linux host: arpa build makes it)
-    publish  True: pack puts it into a release; False: third-party or DEC
-             material (ITS, WAITS, TOPS-20): pack skips it unless --private
-             (a directory of your own, never a release), fetch says what
-             to do instead.  settings.CAGE.publish_images overrides the
-             cage's default, for the day an owner agrees.
+    publish  True: pack puts it into a release (every cage of ours now:
+             TENEX, Multics, TOPS-20, ITS, WAITS); False: pack skips it
+             unless --private (a directory of your own, never a release),
+             fetch says what to do instead.  settings.CAGE.publish_images
+             overrides the cage's default.
 
 The archive format: tar (ustar, sorted, owner 0, fixed time, mode 644)
 compressed with xz preset 6, one per node; member names start with
@@ -114,6 +114,37 @@ def policy(net, node):
         p = dict(p, publish=bool(o), why=p.get('why', '') + ('; published by settings.%s.publish_images' % c.spec
                                                               if o else ''))
     return p
+
+
+def profiles_with(node):
+    """Names of the profiles in which NODE is active (for a node that is
+    not active in the current one: arpa use NAME turns it on)."""
+    try:
+        profiles, _ = Z.load_profiles()
+    except SystemExit:
+        return []
+    out = []
+    for name, pr in profiles.items():
+        on = None
+        for f in pr.get('overlays', []):
+            try:
+                d = json.load(open(f))
+            except (OSError, ValueError):
+                continue
+            for h in d.get('hosts', []):
+                if str(h.get('name', '')).upper() == node.name.upper() and h.get('state'):
+                    on = h['state'] == 'active'
+        if on:
+            out.append(name)
+    return out
+
+
+def inactive_note(net, node):
+    """What to say about NODE when it is not active in this profile."""
+    ps = profiles_with(node)
+    return '%s is %s in profile %s: %s' % (
+        node.name, node.cfgstate or 'not active', net.profile or '-',
+        'arpa use %s turns it on' % ' or '.join(ps) if ps else 'an overlay with "state": "active" turns it on')
 
 
 def cache_dir(net):
@@ -538,6 +569,8 @@ def fetch(net, names=None, force=False, keep=False, explicit=None, say=print, ma
             os.unlink(dest)
         did += 1
         say('%-12s installed from %s in %d s: %s' % (n.name, e['file'], time.time() - t0, msg))
+        if not n.active:
+            say('%-12s note: %s' % (n.name, inactive_note(net, n)))
     if not nodes:
         say('no such nodes here')
     elif not did and not bad and not names:
@@ -584,6 +617,14 @@ def listing(net):
         out.append((n, 'disk', img, st))
     for e in man.get('images', []):
         if e['node'].upper() not in seen:
-            out.append((None, e['node'], '%s %s' % (e['file'], _mb(e['size'])), 'not an active node of profile %s'
-                        % (net.profile or '-')))
+            st = 'not an active node of profile %s' % (net.profile or '-')
+            try:
+                n = net.find(e['node'])
+            except SystemExit:
+                n = None
+            if n is not None and not n.foreign:
+                ps = profiles_with(n)
+                if ps:
+                    st += ' (arpa use %s)' % ' or '.join(ps)
+            out.append((None, e['node'], '%s %s' % (e['file'], _mb(e['size'])), st))
     return out, man

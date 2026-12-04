@@ -9,7 +9,9 @@
 #                    BBN-TENEX), console in LOG; ends with a shutdown (nettest.sh)
 # "net" as a further argument connects the AN20 to IMP 4 (../net/imp.sh 4).
 # DEC's files are not part of this repository: TAPES=dir (default ./tapes)
-# must hold BB-5254D-BM.tap, mtboot.exb and boot.exb (tapes/README.md).
+# must hold BB-5254D-BM.tap, mtboot.exb and boot.exb for the install
+# (tapes/README.md); a boot needs only boot.exb, from TAPES or, on a
+# system unpacked from a release image (arpa images fetch), media/boot.exb.
 # PORTOFFSET=n moves the TCP and UDP ports.  Terminal lines: telnet
 # localhost 12349+n.  SIM=file runs another build of the KL10 simulator.
 # arpanet-zoo gives TTYPORT=port, ANLINK=local:host:remote (the AN20's UDP
@@ -21,13 +23,21 @@ NET=; MODE=
 for a in "$@"; do case "$a" in net) NET=1;; *) MODE=$a;; esac; done
 SIM=${SIM:-../ext/ka10-simh/BIN/pdp10-kl}
 [ -x "$SIM" ] || { echo "KL10 simulator not built: run ../setup.sh"; exit 1; }
-TAPES=$(cd "${TAPES:-tapes}" 2>/dev/null && pwd) || { echo "no TAPES directory (tapes/README.md)"; exit 1; }
-for f in BB-5254D-BM.tap mtboot.exb boot.exb; do
-    [ -s "$TAPES/$f" ] || { echo "missing $TAPES/$f (tapes/README.md)"; exit 1; }
-done
+TAPES=$(cd "${TAPES:-tapes}" 2>/dev/null && pwd) || TAPES=
+if [ "$MODE" = install ]; then
+    [ -n "$TAPES" ] || { echo "no TAPES directory (tapes/README.md)"; exit 1; }
+    for f in BB-5254D-BM.tap mtboot.exb boot.exb; do
+        [ -s "$TAPES/$f" ] || { echo "missing $TAPES/$f (tapes/README.md)"; exit 1; }
+    done
+fi
+# BOOT (loads <SYSTEM>MONITR.EXE from the RP06): DEC's file, from TAPES or the image's copy
+if [ -n "$TAPES" ] && [ -s "$TAPES/boot.exb" ]; then BOOTEXB=$TAPES/boot.exb
+elif [ -s media/boot.exb ]; then BOOTEXB=$PWD/media/boot.exb
+elif [ "$MODE" != install ]; then echo "no boot.exb in ${TAPES:-tapes} or media (tapes/README.md)"; exit 1
+fi
 O=${PORTOFFSET:-0}
 TTYPORT=${TTYPORT:-$((12349+O))}
-export TAPES TTYPORT
+export TAPES TTYPORT BOOTEXB
 mkdir -p media
 # UTAH-20 is host 3 on IMP 4: the IMP's host interface 4 listens on
 # 26051+n and sends to 26052+n (../net/imp.sh).

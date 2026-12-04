@@ -131,7 +131,7 @@
    "new": true,
    "os": "ITS (Dynamic Modeling, from Oscar Vermeulen's ARPANET reconstruction)",
    "hardware": "KA10, 1 MW, four RP03 (pdp10-ka, set cpu its)",
-   "needs": "the ITS packs of github.com/obsolescence/arpanet mini/host70 (settings.its.mini)"
+   "needs": "the packs: arpa images fetch mit-dms (the release's image, from Oscar Vermeulen's reconstruction), or arpa install mit-dms from the ITS packs of github.com/obsolescence/arpanet mini/host70 (settings.its.mini)"
   },
   {
    "name": "MIT-AI",
@@ -148,7 +148,7 @@
    "new": true,
    "os": "ITS (AI Lab, from Oscar Vermeulen's ARPANET reconstruction)",
    "hardware": "KA10, 1 MW, four RP03 (pdp10-ka, set cpu its)",
-   "needs": "the ITS packs of github.com/obsolescence/arpanet mini/host134 (settings.its.mini)"
+   "needs": "the packs: arpa images fetch mit-ai (the release's image, from Oscar Vermeulen's reconstruction), or arpa install mit-ai from the ITS packs of github.com/obsolescence/arpanet mini/host134 (settings.its.mini)"
   },
   {
    "name": "MIT-ML",
@@ -165,7 +165,7 @@
    "new": true,
    "os": "ITS (Mathlab, from Oscar Vermeulen's ARPANET reconstruction)",
    "hardware": "KA10, 1 MW, four RP03 (pdp10-ka, set cpu its)",
-   "needs": "the ITS packs of github.com/obsolescence/arpanet mini/host198 (settings.its.mini)"
+   "needs": "the packs: arpa images fetch mit-ml (the release's image, from Oscar Vermeulen's reconstruction), or arpa install mit-ml from the ITS packs of github.com/obsolescence/arpanet mini/host198 (settings.its.mini)"
   }
  ],
  "foreign": {

@@ -63,6 +63,7 @@ shifts every port, ARPA_RUN moves the runtime directory.  README.md has more.
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -338,6 +339,13 @@ def c_gen(net, args):
 
 def c_build(net, args):
     names = args or None
+    # what every use of arpa needs, before anything is fetched or built
+    lack = Z.basic_needs()
+    if lack:
+        print('arpa build: this machine lacks what arpa needs:')
+        for m in lack:
+            print('  * ' + m)
+        sys.exit(1)
     if names is None:
         # what the active nodes' cages need
         need, cages = [], []
@@ -377,6 +385,14 @@ def c_build(net, args):
             print('cage %s: build FAILED' % c.spec)
             ok = False
     Z.gen(net)
+    # programs only some commands call: named once, not an error
+    notes = []
+    for p, why in [('telnet', 'arpa tty (a host\'s terminal lines)')] + \
+            [x for c in cages if c not in blocked for x in c.run_tools]:
+        if not shutil.which(p) and not any(n[0] == p for n in notes):
+            notes.append((p, why))
+    for p, why in notes:
+        print('note: no %s, which %s needs (%s)' % (p, why, Z.packages_line([p])))
     if blocked:
         hosts = [n.name for n in net.hosts if n.active and n.here and net.cage(n) in blocked]
         print('NOT BUILT: cage %s (%s): %s.  Everything else is built; install that, then arpa build again.  '
@@ -442,6 +458,8 @@ def c_up(net, args):
     for n in nodes:
         if not n.active:
             Z.die('%s is %s: change its state in an overlay first' % (n, n.cfgstate))
+    if any(n.here for n in nodes):
+        Z.need_tmux()
     Z.gen(net, quiet=True)
     bad = 0
     # IMPs first (on every machine), then the hosts
@@ -583,6 +601,7 @@ def c_console(net, args):
         Z.die('%s has no window (arpa up %s)' % (n, n.id))
     print('%s: control-B d detaches; the simulator stays.' % n)
     net.tmux.cmd('select-window', '-t', net.tmux.target(n.id))
+    Z.need_tmux()
     os.execvp('tmux', ['tmux', '-S', net.tmux.sock, 'attach', '-t', net.tmux.target(n.id)])
 
 
@@ -594,6 +613,8 @@ def c_tty(net, args):
     p = net.cage(n).tty(n)
     if not p:
         Z.die('%s has no terminal lines (arpa console %s)' % (n, n.id))
+    if not shutil.which('telnet'):
+        Z.die('no telnet program here: %s' % Z.packages_line(['telnet']))
     os.execvp('telnet', ['telnet', net.addr(net.here, n.machine), str(p)])
 
 

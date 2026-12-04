@@ -16,7 +16,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
-import arpaimages as I  # noqa: E402
+import arpaimages as I  # noqa: E402  (imports arpazoo)
 
 RESULTS = []
 
@@ -231,6 +231,71 @@ def run(t):
     r = dl('file://' + os.path.join(srv, 'short.tar.xz'), 'f2', tries=2)
     result('download-short-file', isinstance(r, I.ImageError) and 'incomplete' in str(r) and
            os.path.getsize(os.path.join(cache, 'f2.part')) == size - 100, repr(r))
+
+    # 6. the description's side, with a runtime of its own
+    cages(t)
+
+
+def cages(t):
+    """The cages' image hooks against the real description (profile su-ai):
+    every node with a publishable disk has an entry in images.json; SU-AI,
+    planned by default, names the profile that turns it on; an ITS image
+    carries no path of the packing machine; a TOPS-20 image is refused
+    without DEC's real boot.exb."""
+    import arpazoo as Z
+    run = os.path.join(t, 'run')
+    os.environ['ARPA_RUN'] = run
+    profiles, _ = Z.load_profiles()
+    net = Z.Net(Z.profile_files('su-ai', profiles))
+    man = I.load_manifest()
+    missing = []
+    for n in net.hosts:
+        if n.foreign or not n.active:
+            continue
+        pol = I.policy(net, n)
+        if pol['kind'] == 'disk' and pol['publish'] and I.entry_for(man, n) is None:
+            missing.append(n.name)
+    result('manifest-covers-every-disk-node', not missing, 'no image for %s' % ', '.join(missing))
+    plain = Z.Net([os.path.join(Z.REPO, 'network.json')])
+    su = plain.find('su-ai')
+    note = I.inactive_note(plain, su)
+    result('inactive-node-names-its-profile', not su.active and 'arpa use su-ai' in note, note)
+
+    # ITS: installed.json in the image without this machine's paths
+    n = net.find('mit-ai')
+    c = net.cage(n)
+    sim = c.sim()
+    os.makedirs(os.path.dirname(sim), exist_ok=True)
+    open(sim, 'w').write('#!/bin/sh\n')
+    os.chmod(sim, 0o755)
+    m = c.media(n)
+    os.makedirs(m)
+    for f in c.PACK_FILES:
+        open(os.path.join(m, f), 'w').write(f)
+    secret = '/home/somebody/private/arpanet/mini/host134'
+    json.dump({'source': secret, 'packs': secret + '/134', 'time': '2026-12-04 00:00:00',
+               'telnet': 'SYS;TS TELNET patched (NCP input no longer waits for 800 bytes) (95 s; dialogue in %s/x.log)'
+               % run}, open(os.path.join(m, 'installed.json'), 'w'))
+    work = os.path.join(t, 'work')
+    os.makedirs(work)
+    members, meta = c.image_pack(n, work)
+    blob = open(dict(members)['media/installed.json']).read() + json.dumps(meta)
+    result('its-image-no-local-paths', '/home/somebody' not in blob and run not in blob and
+           'host134' in blob and 'patched' in blob, blob)
+
+    # TOPS-20: not packed without DEC's own boot.exb
+    n = net.find('utah-20')
+    c = net.cage(n)
+    os.makedirs(os.path.join(n.dir, 'media'))
+    os.makedirs(os.path.join(n.dir, 'tapes'))
+    for f in ('media/ps.rp06', 'media/installed', 'installed-hosts.txt', 'tapes/boot.exb'):
+        open(os.path.join(n.dir, f), 'w').write('x')
+    try:
+        c.image_pack(n, work)
+        r = 'packed'
+    except I.ImageError as e:
+        r = str(e)
+    result('tops20-image-needs-decs-boot', 'MD5' in r, r)
 
 
 if __name__ == '__main__':

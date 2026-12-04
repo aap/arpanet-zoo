@@ -34,7 +34,10 @@ DSKDMP dialogue prints: `IMPUS=206` for MIT-AI, 134 = 206 octal).  The
 description must give the same address; `arpa status` says when it does
 not.  Moving an ITS host to another address needs a rebuilt ITS.
 
-Settings (in an overlay, never in the repository: the packs are Oscar's):
+The installed packs are also published, with credit, as release images
+(arpa images fetch mit-ai: the packs of an `arpa install` with the TELNET
+patch, nothing else needed).  To install from Oscar's packs yourself
+instead (settings in an overlay; his files are not in the repository):
 
     "settings": {"its": {"mini": "/path/to/arpanet/mini"}}
 
@@ -60,13 +63,15 @@ from arpazoo import CageBase, PtyConsole, imp_view
 class Cage(CageBase):
     sources = ('ka10-simh',)
     tables = ()          # ITS's host table is on its disks (SYSBIN;), not ours: see doc/for-oscar.md
-    # images (arpa images): the packs are Oscar Vermeulen's (his reconstruction's ITS systems), not
-    # ours to publish; with his agreement settings.its.publish_images (or True here) lets pack take them
+    # images (arpa images): the packs of an install (Oscar Vermeulen's ITS systems, with the TELNET
+    # patch), published with credit to his reconstruction; or arpa install from his packs
     image_kind = 'disk'
-    image_publish = False
-    image_why = 'the packs are Oscar Vermeulen\'s ITS systems (github.com/obsolescence/arpanet), not ours to publish'
-    image_instead = 'arpa install {id} with Oscar Vermeulen\'s ITS packs (settings.its.mini: README, "What each cage needs": its)'
+    image_publish = True
+    image_why = ('ITS 1652 from Oscar Vermeulen\'s ARPANET reconstruction (github.com/obsolescence/arpanet), '
+                 'as arpa install leaves it')
+    image_instead = 'arpa install {id} from Oscar Vermeulen\'s ITS packs (settings.its.mini: README, "What each cage needs": its)'
     image_requires = 'arpa build (pdp10-ka)'
+    PACK_FILES = ('rp03.0', 'rp03.1', 'rp03.2', 'rp03.3', 'dskdmp.rim', 'mini-run')
     wru = b'\034'
 
     # -- where the system comes from
@@ -125,9 +130,10 @@ class Cage(CageBase):
         if not src or not os.path.isdir(src):
             print('%s: no ITS system to install: tell arpa where Oscar\'s mini/ is, in an overlay:\n'
                   '    "settings": {"its": {"mini": "/path/to/arpanet/mini"}}\n'
-                  '(or {"its": {"%s": {"dir": "/path/to/host%02d"}}})%s' % (
+                  '(or {"its": {"%s": {"dir": "/path/to/host%02d"}}})%s;\n'
+                  'or take the ready packs: arpa images fetch %s' % (
                       node, node.get('system') or node.id, node.number,
-                      '; %s does not exist' % src if src else ''))
+                      '; %s does not exist' % src if src else '', node.id))
             return False
         try:
             pk = self.packs_dir(src)
@@ -167,6 +173,39 @@ class Cage(CageBase):
         os.rename(tmp, m)
         print('%s: packs from %s copied to %s (%.0f s)' % (node, pk, m, time.time() - t0))
         return True
+
+    # -- images: the packs, dskdmp.rim and mini-run of an install, and its
+    # installed.json without this machine's paths
+    def image_pack(self, node, work):
+        from arpaimages import ImageError
+        m = self.media(node)
+        if not self.installed(node):
+            raise ImageError('not installed')
+        info = json.load(open(os.path.join(m, 'installed.json')))
+        src = info.get('source', '')
+        if not info.get('telnet'):
+            raise ImageError('installed without the TELNET patch (settings.its.patch_telnet): not for a release')
+        out = {'source': 'image (arpa images pack)',
+               'origin': 'Oscar Vermeulen\'s ARPANET reconstruction, github.com/obsolescence/arpanet, mini/%s' %
+                         os.path.basename(src.rstrip('/')),
+               'telnet': re.sub(r' \(\d+ s; dialogue in .*\)$', '', info['telnet']),
+               'time': info.get('time')}
+        j = os.path.join(work, 'installed.json')
+        json.dump(out, open(j, 'w'), indent=1)
+        members = [('media/' + f, os.path.join(m, f)) for f in self.PACK_FILES] + [('media/installed.json', j)]
+        return members, {'built_from': {'origin': out['origin'], 'telnet': out['telnet']}}
+
+    def image_needs(self, node):
+        if not os.access(self.sim(), os.X_OK):
+            return 'pdp10-ka is not built: arpa build first'
+        return None
+
+    def image_install(self, node, stage, entry):
+        sm = os.path.join(stage, 'media')
+        for f in self.PACK_FILES + ('installed.json',):
+            if not os.path.exists(os.path.join(sm, f)):
+                return False, 'the image has no media/%s' % f
+        return CageBase.image_install(self, node, stage, entry)
 
     # -- the user TELNET's NCP input (doc/cages.md, ITS)
     # SYSNET;TELNET 753 (and 751, 752) reads the net with a SIOT for a whole
@@ -263,8 +302,9 @@ class Cage(CageBase):
         e = self.env(node)
         m = media or self.media(node)
         src = open(os.path.join(m, 'mini-run'), encoding='latin-1').read().splitlines()
+        info = json.load(open(os.path.join(m, 'installed.json')))
         out = ['; %s: generated by arpa (cages/its) from %s/mini-run, do not edit' % (
-            node.name, json.load(open(os.path.join(m, 'installed.json'))).get('source', '?'))]
+            node.name, info.get('origin') or info.get('source', '?'))]
         for l in src:
             s = l.strip()
             low = s.lower()

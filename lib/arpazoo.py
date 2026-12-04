@@ -58,6 +58,65 @@ def now():
     return datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
 
+# ---------------------------------------------------------------------------
+# What this machine must have (arpa build checks it first; arpa up and the
+# others say the same when tmux is missing).  Program: (what, Debian/Ubuntu,
+# Fedora, Void package).
+PACKAGES = {
+    'tmux':   ('tmux (every node runs in a window of arpa\'s own tmux server)', 'tmux', 'tmux', 'tmux'),
+    'git':    ('git (arpa build clones the simulators and tools)', 'git', 'git', 'git'),
+    'make':   ('make', 'make', 'make', 'make'),
+    'cc':     ('a C compiler, as cc (the simulators, linux-ncp, macro11)', 'gcc', 'gcc', 'gcc'),
+    'telnet': ('telnet (arpa tty: a host\'s terminal lines)', 'telnet', 'telnet', 'inetutils-telnet'),
+    'curl':   ('curl', 'curl', 'curl', 'curl'),
+    'unzip':  ('unzip', 'unzip', 'unzip', 'unzip'),
+    'rsync':  ('rsync', 'rsync', 'rsync', 'rsync'),
+    'ssh':    ('ssh', 'openssh-client', 'openssh-clients', 'openssh'),
+}
+BASICS = ('tmux', 'git', 'make', 'cc')
+PY_MIN = (3, 7)
+
+
+def packages_line(progs):
+    """'install them: Debian/Ubuntu apt install ...; Fedora dnf install ...; Void xbps-install ...'"""
+    ps = [PACKAGES[p] for p in progs]
+    def uniq(i):
+        out = []
+        for p in ps:
+            if p[i] not in out:
+                out.append(p[i])
+        return ' '.join(out)
+    return 'Debian/Ubuntu: sudo apt install %s; Fedora: sudo dnf install %s; Void: sudo xbps-install %s' % (
+        uniq(1), uniq(2), uniq(3))
+
+
+def missing_programs(progs):
+    return [p for p in progs if not shutil.which(p)]
+
+
+def basic_needs():
+    """What every use of arpa needs and this machine lacks: [message], or []."""
+    out = []
+    if sys.version_info < PY_MIN:
+        out.append('Python %d.%d or newer (this is %s)' % (PY_MIN + (sys.version.split()[0],)))
+    try:
+        import lzma          # noqa: F401  (arpa images: the release files are tar.xz)
+    except ImportError:
+        out.append('Python\'s lzma module (arpa images unpacks .tar.xz; a python3 built without liblzma lacks it: '
+                   'Debian/Ubuntu python3 normally has it; Void python3 has it)')
+    miss = missing_programs(BASICS)
+    if miss:
+        out.append('%s.  %s' % ('; '.join(PACKAGES[p][0] for p in miss), packages_line(miss)))
+    return out
+
+
+def need_tmux():
+    """Die with the message of arpa build's check when there is no tmux."""
+    if not shutil.which('tmux'):
+        die('tmux is not installed: arpa runs every node in a window of its own tmux server (screen will not do).  '
+            'Install it: %s' % packages_line(['tmux']))
+
+
 def sha(path):
     try:
         with open(path, 'rb') as f:
@@ -834,6 +893,7 @@ class Tmux:
         self.sock = sock
 
     def cmd(self, *args, check=False, capture=True):
+        need_tmux()
         r = subprocess.run(['tmux', '-S', self.sock] + list(args), capture_output=capture, text=True)
         if check and r.returncode:
             die('tmux %s: %s' % (' '.join(args), r.stderr.strip()))
@@ -1196,6 +1256,10 @@ class CageBase:
         packages, or [] (asked before the cage's sources are fetched)."""
         return []
 
+    # programs some commands of this cage call, not needed by build:
+    # ((program, what for), ...); arpa build names the missing ones
+    run_tools = ()
+
     def installed(self, node):
         return True
 
@@ -1229,7 +1293,7 @@ class CageBase:
     image_kind = 'none'       # 'disk': installed disks to pack; 'seed': prebuilt in the repository; 'none'
     image_publish = False     # may a release carry them?  (settings.CAGE.publish_images overrides)
     image_why = 'this cage has no images'
-    image_instead = ''        # what to do instead of a fetch, when there is no image
+    image_instead = ''        # how to install from scratch (instead of a fetch); default arpa install ID
     image_requires = ''       # for the manifest: what the image needs to run
 
     def image_policy(self, node):
@@ -1292,14 +1356,14 @@ class CageBase:
 
     def not_installed(self, node):
         """Why the node cannot boot and what to type (arpa up, arpa status)."""
-        hint = 'arpa install %s' % node.id
-        if self.image_kind == 'disk' and not self.image_publish and self.image_instead:
-            return self.image_instead.replace('{id}', node.id)
+        hint = (self.image_instead or 'arpa install {id}').replace('{id}', node.id)
         try:
             import arpaimages
             if self.image_kind == 'disk' and arpaimages.policy(self.net, node)['publish'] and \
                     arpaimages.entry_for(arpaimages.load_manifest(), node):
-                hint = 'arpa images fetch %s (ready disks), or %s (from scratch)' % (node.id, hint)
+                why = self.image_needs(node)
+                hint = 'arpa images fetch %s (ready disks%s), or %s (from scratch)' % (
+                    node.id, '; ' + why if why else '', hint)
         except Exception:
             pass
         return hint
