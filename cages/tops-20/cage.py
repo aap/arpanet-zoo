@@ -217,7 +217,7 @@ class Cage(CageBase):
         for p in (os.path.join(node.dir, 'tapes', 'boot.exb'), self.net.setting('tops-20', 'boot'),
                   os.path.join(node.dir, 'media', 'boot.exb')):
             if p and os.path.isfile(p):
-                return p
+                return os.path.realpath(p)      # (tapes/ holds links to the user's files)
         return None
 
     def image_pack(self, node, work):
