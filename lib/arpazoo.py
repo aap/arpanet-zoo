@@ -321,6 +321,29 @@ def merge(base, over, fname):
     return base
 
 
+def _own_names():
+    """This computer's names and addresses, lower case, without loopback."""
+    import socket
+    names = set()
+    try:
+        h = socket.gethostname().lower()
+        names.update((h, h.split('.')[0], h.split('.')[0] + '.local'))
+    except OSError:
+        return names
+    for fam, probe in ((socket.AF_INET, '192.0.2.1'), (socket.AF_INET6, '2001:db8::1')):
+        try:                                   # the address a route out would use; sends nothing
+            with socket.socket(fam, socket.SOCK_DGRAM) as k:
+                k.connect((probe, 9))
+                names.add(k.getsockname()[0].lower())
+        except OSError:
+            pass
+    try:
+        names.update(a[4][0].lower() for a in socket.getaddrinfo(socket.gethostname(), None))
+    except OSError:
+        pass
+    return {n for n in names if n and n not in ('localhost', '::1') and not n.startswith('127.')}
+
+
 class Machine:
     """A computer that runs nodes of this network (doc/design.md, Machines).
     The control machine is where `arpa` and `arpa web` are used; the others
@@ -480,6 +503,7 @@ class Net:
         if here not in self.machines:
             die('ARPA_MACHINE=%s: no such machine in "machines"' % here)
         self.here = self.machines[here]
+        self.wrong_side = None if os.environ.get('ARPA_MACHINE') else self._wrong_side()
         self.offset = self.here.offset
         run = os.environ.get('ARPA_RUN') or (self.here.runtime if not self.here.control and self.here.runtime
                                               else d.get('runtime', 'run'))
@@ -872,6 +896,32 @@ class Net:
         c.spec = spec
         self._cages[spec] = c
         return c
+
+    def _wrong_side(self):
+        """The machine of "machines" this computer is, when it is not the
+        control: arpa is then being run by hand on a machine the description
+        says the control drives, and would look for the control's nodes here
+        and reach "the other machine", itself, over ssh.  None when all is
+        well or nothing can be told (loopback names never count)."""
+        others = [m for m in self.machines.values() if not m.control]
+        if not others:
+            return None
+        own = _own_names()
+        def ids(m):
+            return {x.lower() for x in (m.ssh.split('@')[-1], m.address or '', m.name) if x}
+        if ids(self.control) & own:
+            return None
+        for m in others:
+            if ids(m) & own:
+                return m
+        return None
+
+    def wrong_side_text(self):
+        m = self.wrong_side
+        return ('this computer is machine "%s" of this network, and the control is "%s": arpa and the web '
+                'page belong on the control, which drives this machine over ssh.  Run here, arpa takes '
+                "this computer for the control: it looks for the control's nodes here and shows them down."
+                % (m.name, self.control.name))
 
     def setting(self, cage, key, default=None):
         return self.settings.get(cage, {}).get(key, default)

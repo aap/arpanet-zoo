@@ -1361,7 +1361,14 @@ def main():
         except SystemExit:
             net = None
         return CMDS[a[0]](net, a[1:])
-    CMDS[a[0]](Z.Net(), a[1:])
+    net = Z.Net()
+    if net.wrong_side:
+        if a[0] == 'web':
+            Z.die(net.wrong_side_text() + '  Start the page on %s, or, if this guess about which computer '
+                  'this is is wrong, set ARPA_MACHINE=%s.' % (net.control.name, net.control.name))
+        if a[0] not in ('list', 'graph', 'gen', 'profiles', 'use', 'machines', 'build', 'images', 'export'):
+            sys.stderr.write('arpa: NOTE: ' + net.wrong_side_text() + '\n')
+    CMDS[a[0]](net, a[1:])
 
 
 if __name__ == '__main__':
