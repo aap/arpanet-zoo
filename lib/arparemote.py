@@ -36,6 +36,16 @@ class Unreachable(Exception):
     pass
 
 
+def control_tz():
+    """The control machine's time zone (TZ, else the name /etc/localtime
+    links to): the remote machines stamp their logs in it, so that arpa log
+    and the web page merge them in order."""
+    if os.environ.get('TZ'):
+        return os.environ['TZ']
+    p = os.path.realpath('/etc/localtime')
+    return p.split('/zoneinfo/', 1)[1] if '/zoneinfo/' in p else None
+
+
 # the last thing known of each remote machine: {name: {'ok', 'time', 'error', 'took'}}
 SEEN = {}
 SEEN_LOCK = threading.Lock()
@@ -103,6 +113,9 @@ class Remote:
         r['view_in'] = vin
         if os.environ.get('ARPA_PORTOFFSET') not in (None, ''):
             r['portoffset'] = os.environ['ARPA_PORTOFFSET']
+        tz = control_tz()
+        if tz:
+            r['tz'] = tz
         return base64.b64encode(json.dumps(r).encode()).decode()
 
     def agent_cmd(self, argv):
@@ -407,4 +420,7 @@ def agent(arg):
         env['ARPA_AGENT_ACTION'] = os.path.join(run, 'agent.log')
     if r.get('portoffset') is not None:
         env['ARPA_PORTOFFSET'] = str(r['portoffset'])
+    tz = r.get('tz')
+    if tz and (tz.startswith(':') or os.path.exists(os.path.join('/usr/share/zoneinfo', tz))):
+        env['TZ'] = tz          # (the control's: the time stamps of the logs here)
     os.execve(sys.executable, [sys.executable, Z.ARPA] + r['argv'], env)

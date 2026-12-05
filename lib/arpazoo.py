@@ -27,6 +27,10 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARPA = os.path.join(REPO, 'arpa')
+# the console stamper and the log followers (one per node, as long as it runs):
+# only this module, not all of arpa (on a Raspberry Pi 14 MB a node -> 8 MB)
+HELPER = ['python3', '-c', 'import sys; sys.path.insert(0, %r); import arpazoo; arpazoo.helper(sys.argv[1:])'
+          % os.path.dirname(os.path.abspath(__file__))]
 
 # ---------------------------------------------------------------------------
 # Ports.  Every TCP and UDP port is   class base + 100*k + n + offset
@@ -2458,7 +2462,10 @@ def start_node(net, n, mode=None):
     script = 'while [ ! -e %s ]; do sleep 0.1; done; rm -f %s; export %s; %s' % (
         shlex.quote(go), shlex.quote(go), envs, cmd)
     pid = net.tmux.new_window(n.id, wd, 'exec sh -c %s' % shlex.quote(script))
-    net.tmux.pipe(n.id, 'exec python3 %s _stamp %s' % (shlex.quote(ARPA), shlex.quote(os.path.join(n.dir, 'console'))))
+    # (TZ: on another machine the control's, from the agent: one clock for the merged logs)
+    tz = 'env TZ=%s ' % shlex.quote(os.environ['TZ']) if os.environ.get('TZ') else ''
+    net.tmux.pipe(n.id, 'exec %s%s _stamp %s' % (tz, ' '.join(shlex.quote(x) for x in HELPER),
+                                                 shlex.quote(os.path.join(n.dir, 'console'))))
     time.sleep(0.3)
     Proc(n).write(pid, wd)
     open(go, 'w').close()
@@ -2479,7 +2486,7 @@ def start_node(net, n, mode=None):
 def start_follower(net, n, label, path):
     pf = os.path.join(n.dir, 'follow-%s.pid' % label)
     stop_follower(pf)
-    p = subprocess.Popen([sys.executable, ARPA, '_follow', path, os.path.join(n.dir, label)],
+    p = subprocess.Popen([sys.executable] + HELPER[1:] + ['_follow', path, os.path.join(n.dir, label)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True, cwd=n.dir)
     with open(pf, 'w') as f:
@@ -2705,6 +2712,15 @@ def stamp_stream(read, base, follow_file=None):
                 log.write('%s\t%s\n' % (now(), t))
     if pending.strip():
         log.write('%s\t%s\n' % (now(), clean_line(pending)))
+
+
+def helper(a):
+    """arpa _stamp BASE / arpa _follow PATH BASE, without the rest of arpa (HELPER)."""
+    if a[0] == '_stamp':
+        return cmd_stamp(a[1])
+    if a[0] == '_follow':
+        return cmd_follow(a[1], a[2])
+    die('helper: %r' % a[:1])
 
 
 def cmd_stamp(base):
