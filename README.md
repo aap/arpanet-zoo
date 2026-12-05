@@ -479,12 +479,22 @@ password.  Then, on the control machine:
     arpa machines                 # reachable? deployed? which programs are there
     arpa deploy soma              # this checkout, the simulators built here, SRI-AI's disks
     arpa deploy soma --sources    # or: the sources, built there with its own compiler
+                                  # (needed for another processor: a Raspberry Pi)
     arpa probe soma               # (nodes down) UDP both ways on the ports that cross
+    arpa probe soma lime          # ... and between two other machines
     arpa up all                   # IMPs everywhere first, then the hosts
     arpa status                   # one table, WHERE says the machine
     arpa console sri-ai           # ssh -t to soma's tmux
     arpa web                      # the page shows and runs both machines' nodes
+    arpa down @soma               # the nodes of one machine (also up, status, log)
     arpa down all
+
+A disk image for a node of another machine is fetched on the control
+(`arpa images fetch sri-ai`, where the image files and the full checkouts
+are) and copied there by `arpa deploy soma` (`--disks` when it has disks
+already).  The machines stamp their logs in the control's time zone.  An
+mDNS name that resolves to an IPv6 address first may not connect: give that
+machine `"ssh_options": ["-o", "AddressFamily=inet"]`.
 
 **Moving a node to another machine**: halt it (`arpa down NODE`), give it
 `"machine": "M"` in your overlay, `arpa deploy M` (copies its disks there

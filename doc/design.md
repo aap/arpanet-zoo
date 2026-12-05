@@ -840,6 +840,19 @@ loading restarts the system.
   While a machine is away its nodes are `unreachable` and the lines to it
   `unreachable`; actions that were running there go on (the agent ignores
   the hang-up) and are logged in `RUNTIME/agent.log` there.
+* **Wi-Fi power saving** on a machine (soma, Dec 2026: `iw dev wlp4s0 get
+  power_save` on) delays datagrams *to* it by 0.4-8 s while it sends
+  nothing itself: ssh connections time out, rsync breaks on the
+  ServerAlive limit.  Turn it off (`iw dev IF set power_save off`, or
+  NetworkManager `wifi.powersave = 2`); as a stopgap a ping from that machine
+  to the control keeps its radio awake.  Once its IMPs run they send
+  enough.
+* **The cost of an IMP** with the idle patch is mostly system calls (about
+  240 wake-ups a second): 0.7 % of a core on an i7-1185G7, 8 % on an
+  i5-6200U whose kernel mitigates with IBRS (a syscall 1.3 us instead of
+  0.17), 7-11 % on a Raspberry Pi Zero 2 W.  The Pi (414 MB) carried 20
+  IMPs and ELF; memory is its limit (an IMP is 3 MB of h316 and 8 MB of
+  console stamper), 16 is comfortable.
 * A machine needs one IPv4 address that every other machine can reach and
   that its datagrams come from; NAT between machines is not handled,
   except on lines through bridges ("Joining lines through NAT").
