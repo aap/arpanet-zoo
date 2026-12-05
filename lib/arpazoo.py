@@ -2586,6 +2586,23 @@ def git(args, cwd=None, check=True, quiet=True):
     return r
 
 
+ELF_MACHINE = {'x86_64': 62, 'aarch64': 183, 'armv7l': 40, 'armv6l': 40, 'i686': 3, 'riscv64': 243, 'ppc64le': 21}
+
+
+def runs_here(path):
+    """PATH is there and, if it is an ELF program, one for this processor
+    (not one copied from another kind of machine)."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(20)
+    except OSError:
+        return False
+    want = ELF_MACHINE.get(os.uname().machine)
+    if head[:4] != b'\x7fELF' or want is None or len(head) < 20:
+        return True
+    return int.from_bytes(head[18:20], 'little' if head[5] == 1 else 'big') == want
+
+
 def recipe_id(src):
     h = hashlib.sha256(json.dumps({k: v for k, v in src.items() if k not in ('_file', 'note', 'mirror')},
                                   sort_keys=True).encode())
@@ -2604,7 +2621,8 @@ def fetch_source(net, name, verbose=False):
     d = os.path.join(net.ext, name)
     rid = recipe_id(src)
     stamp = os.path.join(d, '.arpa-recipe')
-    if os.path.exists(stamp) and open(stamp).read().strip() == rid and os.path.isdir(os.path.join(d, '.git')):
+    if os.path.exists(stamp) and open(stamp).read().strip() == rid and os.path.isdir(os.path.join(d, '.git')) \
+            and all(runs_here(os.path.join(d, 'BIN', t)) for t in src.get('make', [])):
         return d
     os.makedirs(net.ext, exist_ok=True)
     url = src.get('mirror') or src['git']

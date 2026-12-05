@@ -993,10 +993,16 @@ def c_deploy(net, args):
         Z.die('%s is this machine' % m)
     r = R.Remote(net, m)
     dry = ['--dry-run'] if o['--dry-run'] else []
-    x = r.shell('mkdir -p %s %s/net && cd %s && pwd' % (r.repo(), shlex.quote(r.runtime), r.repo()), timeout=20)
+    x = r.shell('mkdir -p %s %s/net && cd %s && pwd && uname -sm' % (r.repo(), shlex.quote(r.runtime), r.repo()),
+                timeout=20)
     if x.returncode:
         Z.die('%s: %s' % (m, (x.stderr or x.stdout).strip()))
-    rrepo = x.stdout.strip()
+    rrepo, there = (x.stdout.strip().splitlines() + ['', ''])[:2]
+    here = '%s %s' % (os.uname().sysname, os.uname().machine)
+    if not o['--sources'] and there.strip() != here:
+        # the programs built here would not run there (and would replace those built there)
+        Z.die('%s is %s, this machine %s: the programs built here do not run there.  '
+              'arpa deploy %s --sources (built there with its own compiler)' % (m, there.strip(), here, m))
     t0 = time.time()
     # 1. the checkout: tracked files and new ones, not the ignored
     files = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard'], cwd=Z.REPO, capture_output=True,
