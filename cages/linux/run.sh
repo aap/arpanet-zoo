@@ -15,7 +15,8 @@ i=0; while [ ! -S ncp.sock ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
 echo "ncpd (pid $N): IMP $ARPA_IMP at UDP $ARPA_IMPPORT, here $ARPA_HOSTPORT; log $PWD/ncpd.log"
 "$LINUXNCP/apps/ncp-mailsrv" -d "$PWD/mail" &
 M=$!
-trap 'kill $M $N 2>/dev/null; wait $M $N; echo "ncpd and mail server stopped"; exit 0' INT TERM HUP
+# (the mail server can sit in a call to an ncpd that is already gone: after 3 s it is killed)
+trap 'kill $M $N 2>/dev/null; (sleep 3; kill -9 $M $N 2>/dev/null) & wait $M $N; echo "ncpd and mail server stopped"; exit 0' INT TERM HUP
 wait $M
 kill $N 2>/dev/null; wait $N
 echo "mail server ended; ncpd stopped"
