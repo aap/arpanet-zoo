@@ -105,6 +105,37 @@ and then switches; the others go on.  The page offers the same: the refusal
 comes back as 409 with the nodes, and HALT AND SWITCH repeats the request
 with `down`.
 
+## Historical networks: inherit, live, dark, foreign IMPs
+
+`networks/arpanet-1973.json` and `arpanet-1975.json` (doc/historical.md)
+are whole networks of a date, 42 and 60 IMPs, most of which nobody runs.
+Four small additions to the format, documented there in full:
+
+* `"inherit": {"from": FILE, "keys": [...]}`: those top-level keys of FILE
+  are merged first (the historical files take `sources`, `settings`,
+  `portoffset`, `runtime` from network.json: one set of pinned simulators,
+  one runtime).
+* `"state": "historical"` for IMPs and hosts: **dark**, history only.
+  Never started, in every host table (like a host that is down), left out
+  of `arpa list`, `status` and `graph` unless `--all` (a one-line count
+  instead), always in `--json`.  A dark IMP or host gives way to a segment
+  that claims it, like a placeholder.
+* `"live": {"imps": [...], "machines": {M: [...]}}`: the IMPs that run;
+  every other IMP that is not another segment's is dark, and so is every
+  host on a dark IMP.  An overlay's `live` replaces the file's.
+* `"imps": [...]` in a `"foreign"` segment: those IMPs and every host on
+  them are that segment's placeholders.  Lines between two of them are
+  theirs (shown, not configured).
+
+Derived for the page and `arpa list --json` (only in a historical
+description, so that network.json's generated files do not change): host
+`tier` (`runnable`: a cage; `described`: planned without one;
+`historical`), the description's `history`, `live` and `islands` (the live
+IMPs grouped by the lines between them, and the dark IMPs that would join
+the groups); copied through when present: IMP `type`, `place`, `geo`,
+`extra`, `uncertain`, `map_name`; host `authenticity`, `uncertain`,
+`history`; line `satellite`, `extra`.
+
 ## IMP 3050 in a larger net
 
 * **HOST34** (location 1005) splits the IMP's seven interfaces: 0 = 5 modem

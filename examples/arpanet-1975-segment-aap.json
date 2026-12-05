@@ -1,0 +1,13 @@
+{
+  "note": "The worked example of doc/historical.md (Segments), aap's side: the west of October 1975 (SRI 2, LLL 21, LBL 34, UTAH 4 with SRI-AI and UTAH-20) on vishnu, the transit IMPs ILLINOIS 12 and WPAFB 47 on soma; MIT (6, 44) is Oscar's, BBN (31, 5, 49) Lars's; everything else dark.  The joining lines are the map's own: 47-6 to Oscar (6-31 between Oscar and Lars).  Machines as in west-on-soma.json (change them in network.local.json).",
+  "name": "aap",
+  "machines": {
+    "vishnu": {"control": true, "address": "192.168.0.3"},
+    "soma": {"ssh": "soma.local", "address": "192.168.0.14", "runtime": "/var/tmp/arpanet-zoo", "repo": "~/arpanet-zoo", "portoffset": 500}
+  },
+  "live": {"imps": [2, 21, 34, 4, 12, 47], "machines": {"soma": [12, 47]}},
+  "foreign": {"oscar": {"file": "../peers/oscar.json", "imps": [6, 44]},
+              "lars": {"file": "../peers/lars.json", "imps": [31, 5, 49]}},
+  "hosts": [{"name": "LINUX-AAP", "imp": 4, "host": 1, "cage": "linux", "authenticity": "extra",
+             "note": "aap's way in: a free port of UTAH"}]
+}

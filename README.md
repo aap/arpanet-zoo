@@ -246,6 +246,8 @@ whatever state the console is in.
     tests/link.py           arpa test --link: line bridges and rendezvous server on loopback
     tests/view.py           arpa test --view: the shared view's import rules, offline
     tests/images.py         arpa test --images: manifest, archives, sparse unpacking, downloads, offline
+    tests/historical.py     arpa test --historical: the historical networks (limits, ports, islands, segments), offline
+    networks/               the ARPANET of 1973 and of 1975, complete (doc/historical.md); tools/historical.py made them
     tests/natlink.py        the same through real NAT (netfilter in a user namespace, no root)
     tools/rendezvous.py     the rendezvous server: one file, copied alone to a public machine
     links.local.json        (gitignored) the secrets of joining lines through bridges (arpa link)
@@ -278,6 +280,8 @@ in the runtime directory (`run/profile`).
 | `two-machines` | IMP 2 and SRI-AI on soma (examples/two-machines.json) |
 | `west-on-soma` | the western IMPs 2, 34, 4, 12 and SRI-AI on soma (examples/west-on-soma.json) |
 | `segment-mit` | standalone: the MIT segment alone, as Oscar runs it (examples/segment-mit.json) |
+| `arpanet-1973`, `arpanet-1975` | standalone: the whole ARPANET of September 1973 (42 IMPs, 77 hosts) or October 1975 (60 IMPs, 86 hosts), our systems on their historical addresses, SRI-UTAH-MIT-BBN live and the rest dark (networks/*.json, doc/historical.md) |
+| `arpanet-19xx-all`, `arpanet-19xx-every-imp` | the same with every IMP live that has a system of ours (13 / 15 IMPs), or with all IMPs live (for splitting into segments) |
 
 Old names (an `"alias"` in profiles.json): `multics` is `single` and
 `segment-mit-multics` is `segment-mit` now that MIT-MULTICS is on by
@@ -296,6 +300,21 @@ header.  `ARPA_NETWORK=a.json:b.json` still overrides everything (and
 `arpa list` says which files it used).  A profile's files are network.json
 (for a `"standalone"` one: its first overlay), then network.local.json if it
 exists, then its overlays.
+
+## The historical networks: 1973 and 1975
+
+`network.json` mixes dates.  `arpa use arpanet-1973` or `arpa use
+arpanet-1975` is instead the whole network of September 1973 or October
+1975 (doc/historical.md): every IMP and line of that date's logical map,
+every host of the sources at its address, our systems where history had
+them (BBN-TENEX, SRI-AI, MIT's hosts, SU-AI, ELF as ISI-SPEECH11; UTAH-20
+and LINUX as extras), each saying whether it is the real system of that
+date, a later one or an extra (`authenticity`).  Only the IMPs in `"live"`
+run (by default the smallest set that joins SRI, UTAH, MIT and BBN: 9 IMPs
+in 1973, 11 in 1975); the others are *dark*: shown with `--all`, their lines
+down.  An overlay with `"live"` and `"foreign": {NAME: {"file", "imps"}}`
+cuts the network into segments for several people; `arpa graph` says which
+live IMPs are islands and which dark IMPs would join them.
 
 ## network.json
 

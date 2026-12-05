@@ -640,12 +640,12 @@ def import_learned(net, imps, hosts, lines_cfg):
     # claims: ours and the manual segments' are fixed; the learned ones must not clash with them or each other
     fixed = {}
     for e in imps:
-        if e.get('state') == 'foreign' and 'their_state' not in e:
-            continue            # a placeholder
+        if e.get('state') == 'foreign' and 'their_state' not in e or e.get('state') == 'historical':
+            continue            # a placeholder, or dark (nobody runs it: any segment may take it)
         who = e.get('segment') if e.get('state') == 'foreign' else None
         fixed[('imp', e['number'])] = who
     for e in hosts:
-        if e.get('state') == 'foreign' and 'their_state' not in e:
+        if e.get('state') == 'foreign' and 'their_state' not in e or e.get('state') == 'historical':
             continue
         who = e.get('segment') if e.get('state') == 'foreign' else None
         for n in [e['name']] + list(e.get('nicknames') or []) + list(e.get('aliases') or []):
@@ -733,7 +733,8 @@ def add_learned(net, it, imps, hosts, now):
         imps.append({'number': e['number'], 'name': e['name'], 'site': e.get('site'), 'state': 'foreign',
                      'segment': name, 'their_state': e['state'], 'learned': learned, '_file': path, '_files': [path]})
     for e in d['hosts']:
-        for x in [x for x in hosts if x['name'].upper() == e['name']]:
+        for x in [x for x in hosts if x['name'].upper() == e['name'] or x.get('state') == 'historical'
+                  and (x.get('imp'), x.get('host')) == (e['imp'], e['host'])]:
             hosts.remove(x)
         c = {k: e.get(k) for k in ('nicknames', 'type', 'os', 'hardware') if e.get(k) is not None}
         c.update({'name': e['name'], 'imp': e['imp'], 'host': e['host'], 'state': 'foreign', 'segment': name,

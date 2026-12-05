@@ -1,0 +1,7 @@
+{
+  "note": "The worked example of doc/historical.md (Segments), the third side: BBN (CCA 31, BBN 5, RCC 49 with BBN-TENEX and the network's LINUX host); the west is aap's, MIT Oscar's, the rest dark.  Joined by the map's line 6-31 (to Oscar).",
+  "name": "lars",
+  "live": {"imps": [31, 5, 49]},
+  "foreign": {"aap": {"file": "../peers/aap.json", "imps": [2, 21, 34, 4, 12, 47]},
+              "oscar": {"file": "../peers/oscar.json", "imps": [6, 44]}}
+}

@@ -44,7 +44,7 @@ PORTS = {
     'link':        16000,   # UDP, that bridge's outward socket (unless "via" gives "listen"/"port")
 }
 
-STATES = ('planned', 'offline', 'down', 'starting', 'up', 'halted', 'stopping', 'unknown', 'unreachable')
+STATES = ('planned', 'historical', 'offline', 'down', 'starting', 'up', 'halted', 'stopping', 'unknown', 'unreachable')
 # what can be seen of a foreign segment's nodes from here (doc/design.md)
 FOREIGN_STATES = ('seen', 'reachable', 'silent', 'no route', 'unknown')
 
@@ -321,6 +321,97 @@ def merge(base, over, fname):
     return base
 
 
+def inherit(d, data, fname):
+    """"inherit": {"from": FILE, "keys": [KEY...]} in a description file:
+    those top-level keys of FILE (relative to the file that says it) are
+    merged first, as if FILE were an overlay that had only them.  The
+    historical networks (networks/*.json) take "sources", "settings",
+    "portoffset" and "runtime" from network.json this way, so that the
+    pinned simulators and the runtime stay one."""
+    inh = data.get('inherit')
+    if not inh:
+        return
+    if not isinstance(inh, dict) or not inh.get('from') or not isinstance(inh.get('keys'), list):
+        die('%s: "inherit" is {"from": FILE, "keys": [KEY...]}' % fname)
+    src = os.path.realpath(os.path.join(os.path.dirname(fname), os.path.expanduser(inh['from'])))
+    try:
+        with open(src) as fh:
+            base = json.load(fh)
+    except (OSError, ValueError) as e:
+        die('%s: "inherit" from %s: %s' % (fname, src, e))
+    merge(d, {k: base[k] for k in inh['keys'] if k in base and k not in ('imps', 'hosts', 'lines')}, src)
+
+
+def plan_live(d, imps, hosts):
+    """Who runs what in a description (doc/historical.md, "Segments"):
+
+    * "foreign": {NAME: {"file": ..., "imps": [N...]}}: the IMPs N are
+      segment NAME's: placeholders (as {"number": N, "state": "foreign",
+      "segment": NAME}), and so is every host on them, until NAME's export
+      replaces them;
+    * "live": {"imps": [N...], "machines": {MACHINE: [N...]}}: the IMPs N
+      run here (active; on MACHINE if named there, with their hosts), every
+      other IMP that is not foreign is dark ("historical": nobody runs it, its
+      lines are down);
+    * a host on a dark IMP is dark too (state "historical"), whatever it is.
+
+    Returns {IMP number: segment} of the "foreign" lists.  Every host keeps
+    its state of the files in "_state0" (its tier: Node.tier)."""
+    for h in hosts:
+        h.setdefault('_state0', h.get('state', 'active'))
+    fimps = {}
+    for name, sc in (d.get('foreign') or {}).items():
+        if not isinstance(sc, dict):
+            continue
+        for n in sc.get('imps') or []:
+            if not isinstance(n, int):
+                die('foreign segment %s: "imps" are IMP numbers' % name)
+            if n in fimps and fimps[n] != name:
+                die('IMP %d is in the "imps" of segments %s and %s' % (n, fimps[n], name))
+            fimps[n] = name
+    live = d.get('live')
+    numbers = {e['number'] for e in imps}
+    for n in fimps:
+        if n not in numbers:
+            imps.append({'number': n, 'state': 'foreign', 'segment': fimps[n]})
+    where = {}
+    if live is not None:
+        if not isinstance(live, dict) or not isinstance(live.get('imps'), list):
+            die('"live" is {"imps": [IMP numbers], "machines": {MACHINE: [IMP numbers]}}')
+        for n in live['imps']:
+            if n not in numbers:
+                die('"live": no IMP %r in the description' % (n,))
+            if n in fimps:
+                die('"live": IMP %d is also segment %s\'s ("foreign")' % (n, fimps[n]))
+        for m, ns in (live.get('machines') or {}).items():
+            for n in ns:
+                if n not in live['imps']:
+                    die('"live": machine %s runs IMP %d, which is not in "imps"' % (m, n))
+                where[n] = m
+    for e in imps:
+        n = e['number']
+        if n in fimps:
+            if e.get('state') != 'foreign':
+                e['state'], e['segment'] = 'foreign', fimps[n]
+        elif live is not None and e.get('state') != 'foreign':
+            e['state'] = 'active' if n in live['imps'] else 'historical'
+            if n in where:
+                e['machine'] = where[n]
+    state = {e['number']: e for e in imps}
+    for h in hosts:
+        i = state.get(h.get('imp'))
+        if i is None or h.get('state') == 'offline':
+            continue
+        if i['number'] in fimps:
+            if h.get('state') != 'foreign':
+                h['state'], h['segment'] = 'foreign', fimps[i['number']]
+        elif i.get('state') == 'historical' and h.get('state', 'active') in ('active', 'planned'):
+            h['state'] = 'historical'
+        elif i['number'] in where and not h.get('machine'):
+            h['machine'] = where[i['number']]
+    return fimps
+
+
 def _own_names():
     """This computer's names and addresses, lower case, without loopback."""
     import socket
@@ -376,6 +467,11 @@ class Node:
     def __init__(self, net, cfg, kind):
         self.net, self.cfg, self.kind = net, cfg, kind
         self.cfgstate = cfg.get('state', 'active')
+        # what the host is to this description, whatever its state now (doc/historical.md): runnable
+        # (a cage), described (no cage yet), historical (context only, nothing to run)
+        self.tier = cfg.get('tier') or ('runnable' if cfg.get('cage') else
+                                        'historical' if cfg.get('_state0', self.cfgstate) == 'historical'
+                                        else 'described') if kind == 'host' else None
         self.local = any(f != net.files[0] for f in cfg.get('_files', [net.files[0]]))
         self.foreign = cfg.get('segment') if self.cfgstate == 'foreign' else None
         if self.cfgstate == 'foreign' and not self.foreign:
@@ -475,12 +571,16 @@ class Net:
         for f in self.files:
             try:
                 with open(f) as fh:
-                    merge(d, json.load(fh), os.path.abspath(f))
+                    data = json.load(fh)
             except FileNotFoundError:
                 die('no such network file: ' + f)
             except json.JSONDecodeError as e:
                 die('%s: %s' % (f, e))
+            inherit(d, data, os.path.abspath(f))
+            merge(d, data, os.path.abspath(f))
         self.d = d
+        # a historical network (networks/*.json, doc/historical.md): dark nodes, tiers, islands
+        self.historical = 'live' in d or 'history' in d
         self.name = d.get('name', 'arpanet')
         off = os.environ.get('ARPA_PORTOFFSET')
         self.base_offset = int(off) if off not in (None, '') else int(d.get('portoffset', 0))
@@ -515,6 +615,7 @@ class Net:
         self.segments = {}
         imps = list(d.get('imps', []))
         hosts = list(d.get('hosts', []))
+        self.fimps = plan_live(d, imps, hosts)
         import arpalink
         import arpaview
         self.links = arpalink.load_links()
@@ -537,6 +638,13 @@ class Net:
                     die('line %s: no IMP %d (a foreign IMP needs its segment imported, or a placeholder '
                         '{"number": %d, "state": "foreign"})' % (c['imps'], n, n))
             fa, fb = self.impnum[a].foreign, self.impnum[b].foreign
+            if fa and fb and ('live' in d or a in self.fimps and b in self.fimps):
+                # both IMPs are another segment's (named in "foreign": {"imps"}, or imported into a
+                # historical description): their line, on our map only
+                self.lines.append({'a': a, 'b': b, 'ka': None, 'kb': None, 'cfg': c, 'state': 'foreign',
+                                   'border': False, 'foreign': fa if fa == fb else fa + '/' + fb, 'far': None,
+                                   'local': True})
+                continue
             if fa and fb:
                 die('line %s: both IMPs are foreign: that line is in their description, not ours' % c['imps'])
             for n in (a, b):
@@ -612,7 +720,9 @@ class Net:
                 n = e['number']
                 mine = ours(imps, lambda x: x['number'], n)
                 if mine is not None:
-                    if mine.get('state') != 'foreign' or mine.get('segment', name) != name:
+                    # (an IMP of ours that is historical, dark, gives way like a placeholder)
+                    if mine.get('state') not in ('foreign', 'historical') or \
+                            (mine.get('state') == 'foreign' and mine.get('segment', name) != name):
                         die('IMP %d is ours (%s, %s) and also in segment %s (%s): two segments cannot both '
                             'have it' % (n, os.path.basename(mine.get('_file', '?')), mine.get('state', 'active'),
                                          name, path))
@@ -624,10 +734,14 @@ class Net:
                 nm = e['name'].upper()
                 mine = ours(hosts, lambda x: x['name'].upper(), nm)
                 if mine is not None:
-                    if mine.get('state') != 'foreign' or mine.get('segment', name) != name:
+                    if mine.get('state') not in ('foreign', 'historical') or \
+                            (mine.get('state') == 'foreign' and mine.get('segment', name) != name):
                         die('host %s is ours (%s) and also in segment %s (%s)' % (
                             nm, os.path.basename(mine.get('_file', '?')), name, path))
                     hosts.remove(mine)
+                for h in [h for h in hosts if h.get('state') == 'historical' and (h['imp'], h['host']) ==
+                          (e['imp'], e['host'])]:
+                    hosts.remove(h)     # a historical host where their host is: theirs wins
                 for h in hosts:
                     if h.get('state', 'active') not in ('offline', 'foreign') and \
                             (h['imp'], h['host']) == (e['imp'], e['host']):
@@ -786,7 +900,8 @@ class Net:
                         w.append('line %d-%d: our link id %s, theirs %s: both ends must use the same' % (
                             ln['a'], ln['b'], vid, bd['via'].get('id')))
                 continue
-            if ln['border'] and ln['state'] == 'active' and ln['far'] is None:
+            if ln['border'] and ln['state'] == 'active' and ln['far'] is None and \
+                    self.impnum[ln['b'] if self.impnum[ln['a']].foreign else ln['a']].active:
                 f = ln['a'] if self.impnum[ln['a']].foreign else ln['b']
                 w.append('line %d-%d: segment %s has not declared its end (their export has no border '
                          'line %d-%d yet): the line stays off' % (ln['a'], ln['b'], self.impnum[f].foreign,
@@ -860,7 +975,8 @@ class Net:
         """The hosts every system's table gets: ours (active or planned) and
         the foreign ones, in one order that does not depend on which segment
         or machine made the table (by host number)."""
-        hs = [h for h in self.hosts if h.cfgstate in ('active', 'planned', 'foreign') and h.get('table', True)]
+        hs = [h for h in self.hosts if h.cfgstate in ('active', 'planned', 'foreign', 'historical')
+              and h.get('table', True)]
         return sorted(hs, key=lambda h: (h.number, h.name))
 
     # -- cages
@@ -1763,6 +1879,9 @@ def resolved(net):
                      'ports': {'console': i.port('imp-console')} if i.active else {}})
         if i.get('learned'):
             imps[-1]['learned'] = learned_public(i.get('learned'), False)
+        for k in HIST_IMP_KEYS:         # (only when the description has them: doc/historical.md)
+            if i.get(k) is not None:
+                imps[-1][k] = i.get(k)
     for h in net.hosts:
         hosts.append({'name': h.name, 'id': h.id, 'nicknames': h.get('nicknames', []),
                       'aliases': h.get('aliases', []),
@@ -1777,6 +1896,11 @@ def resolved(net):
                       if h.cfgstate not in ('offline', 'foreign') else {}})
         if h.get('learned'):
             hosts[-1]['learned'] = learned_public(h.get('learned'), False)
+        if net.historical:
+            hosts[-1]['tier'] = h.tier
+        for k in HIST_HOST_KEYS:
+            if h.get(k) is not None:
+                hosts[-1][k] = h.get(k)
     for ln in net.lines:
         a, b = net.impnum[ln['a']], net.impnum[ln['b']]
         ports = [None if ln['ka'] is None else net.port('modem', ln['a'], ln['ka'], a.mach),
@@ -1785,7 +1909,8 @@ def resolved(net):
             ports[0 if a.foreign else 1] = ln['far'][1]
         if ln['foreign']:
             cfg = 'foreign'
-        elif ln['border'] and ln['state'] == 'active' and ln['far'] is None and not ln.get('via'):
+        elif ln['border'] and ln['state'] == 'active' and ln['far'] is None and not ln.get('via') and \
+                (b if a.foreign else a).active:
             cfg = 'unjoined'
         else:
             cfg = ln['state'] if net.line_active(ln) or ln['state'] != 'active' else 'inactive'
@@ -1796,6 +1921,9 @@ def resolved(net):
                       'far': list(ln['far']) if ln['far'] else None,
                       'via': ln.get('via'),
                       'local': ln['local'], 'note': ln['cfg'].get('note')})
+        for k in ('satellite', 'extra', 'uncertain'):
+            if ln['cfg'].get(k) is not None:
+                lines[-1][k] = ln['cfg'].get(k)
     machines = [{'name': m.name, 'control': m.control, 'ssh': m.ssh if not m.control else None,
                  'address': m.address, 'portoffset': m.offset, 'here': m is net.here,
                  'runtime': m.runtime or net.run if not m.control else net.run,
@@ -1817,7 +1945,112 @@ def resolved(net):
          'imps': imps, 'hosts': hosts, 'lines': lines}
     if net.view.get('sources') or net.view.get('conflicts'):
         r['view'] = view_summary(net, False)
+    if net.historical:
+        r['history'] = net.d.get('history')
+        r['live'] = net.d.get('live')
+        r['islands'] = islands(net)
     return r
+
+
+HIST_IMP_KEYS = ('type', 'place', 'geo', 'extra', 'uncertain', 'map_name')
+HIST_HOST_KEYS = ('authenticity', 'uncertain', 'history')
+
+
+def islands(net):
+    """The live IMPs (ours that run, and other segments') in connected
+    groups, by the lines of the description (a joining line counts once
+    declared); and for each group but the largest, the shortest way to
+    another group through dark IMPs (those to light).  doc/historical.md.
+
+    {"islands": [{"imps": [...], "ours": [...], "foreign": [...], "hosts": [names of active hosts]}],
+     "joins": [{"from": island index, "to": island index, "light": [IMPs], "path": [IMPs]}]}"""
+    live = {i.number for i in net.imps if i.active or i.foreign}
+    adj = {i.number: set() for i in net.imps}
+    ladj = {n: set() for n in live}
+    for ln in net.lines:
+        a, b = ln['a'], ln['b']
+        if ln['state'] not in ('active', 'foreign'):
+            continue
+        adj[a].add(b)
+        adj[b].add(a)
+        if a in live and b in live:
+            ladj[a].add(b)
+            ladj[b].add(a)
+    comp, groups = {}, []
+    for n in sorted(live):
+        if n in comp:
+            continue
+        stack, g = [n], []
+        comp[n] = len(groups)
+        while stack:
+            x = stack.pop()
+            g.append(x)
+            for y in ladj[x]:
+                if y not in comp:
+                    comp[y] = len(groups)
+                    stack.append(y)
+        groups.append(sorted(g))
+    out = []
+    for g in groups:
+        out.append({'imps': g, 'ours': [n for n in g if net.impnum[n].active],
+                    'foreign': [n for n in g if net.impnum[n].foreign],
+                    'hosts': [h.name for h in net.hosts if h.imp in g and
+                              (h.active or h.foreign and h.get('their_state') == 'active')]})
+    joins = []
+    if len(groups) > 1:
+        # grow from the largest group: each time the nearest other group, through dark IMPs only
+        big = max(range(len(groups)), key=lambda k: (len(groups[k]), -k))
+        have = {big}
+        while len(have) < len(groups):
+            start = [n for k in sorted(have) for n in groups[k]]
+            prev = {n: None for n in start}
+            q, found = list(start), None
+            while q and found is None:
+                nq = []
+                for x in q:
+                    for y in sorted(adj[x]):
+                        if y in prev:
+                            continue
+                        prev[y] = x
+                        if y in live and comp[y] not in have:
+                            found = y
+                            break
+                        if y not in live:
+                            nq.append(y)
+                    if found is not None:
+                        break
+                q = nq
+            if found is None:
+                for k in range(len(groups)):
+                    if k not in have:
+                        joins.append({'from': k, 'to': None, 'light': None, 'path': None})
+                break
+            path = [found]
+            while prev[path[-1]] is not None:
+                path.append(prev[path[-1]])
+            joins.append({'from': comp[found], 'to': comp[path[-1]], 'light': [n for n in path if n not in live],
+                          'path': path})
+            have.add(comp[found])
+    return {'islands': out, 'joins': joins}
+
+
+def islands_text(net, isl):
+    o = []
+    n = len(isl['islands'])
+    o.append('%d island%s of live IMPs (ours running, other segments\'):' % (n, '' if n == 1 else 's'))
+    for k, g in enumerate(isl['islands']):
+        o.append('  %d: IMP %s%s' % (k + 1, ' '.join(str(x) + ('*' if x in g['foreign'] else '') for x in g['imps']),
+                                     (' with ' + ', '.join(g['hosts'])) if g['hosts'] else ''))
+    for j in isl['joins']:
+        if j['to'] is None:
+            o.append('  island %d cannot be joined to any other by the lines of the map' % (j['from'] + 1))
+        else:
+            o.append('  island %d joins island %d if IMP %s run%s (path %s)' % (
+                j['from'] + 1, j['to'] + 1, ', '.join(map(str, j['light'])), 's' if len(j['light']) == 1 else '',
+                '-'.join(map(str, j['path']))))
+    if any(g['foreign'] for g in isl['islands']):
+        o.append('  (* another segment\'s IMP)')
+    return '\n'.join(o)
 
 
 def learned_public(lr, live=True):
@@ -1883,7 +2116,7 @@ def imp_view(net, h):
 
 def node_status(net, n):
     r = {'id': n.id, 'name': n.name, 'kind': n.kind, 'config': n.cfgstate,
-         'state': n.cfgstate if n.cfgstate in ('planned', 'offline') else 'down',
+         'state': n.cfgstate if n.cfgstate in ('planned', 'offline', 'historical') else 'down',
          'net': None, 'pid': None, 'evidence': [], 'since': None}
     if n.kind == 'host':
         r['address'] = {'imp': n.imp, 'host': n.index, 'number': n.number, 'octal': n.octal}
@@ -1955,7 +2188,9 @@ def network_status(net, nodes=None):
     for n in nodes:
         if n.foreign:
             continue
-        if n.here or not n.active:
+        if not n.active:
+            one(n)              # (nothing to look at: no thread for the many of a historical network)
+        elif n.here:
             threads.append(threading.Thread(target=one, args=(n,)))
         else:
             remote.setdefault(n.machine, []).append(n)
@@ -2040,11 +2275,15 @@ def network_status(net, nodes=None):
                 e['path'] = 'relayed' if 'relay' in paths else ('direct' if paths == {'direct'} else None)
                 fams = {x.get('family') for x in e['bridges'].values() if x.get('path') == 'direct'}
                 e['family'] = fams.pop() if e['path'] == 'direct' and len(fams) == 1 else None
-        elif ln['border'] and ln['state'] == 'active' and ln['far'] is None:
+        elif ln['border'] and ln['state'] == 'active' and ln['far'] is None and \
+                any(i.active for i in (a, b) if not i.foreign):
             e['state'] = 'unjoined'
             e['evidence'].append('segment %s has not declared its end of this line' % e['segment'])
         elif ln['state'] == 'active':
             e['state'] = 'inactive'
+            dk = [i.number for i in (a, b) if i.cfgstate == 'historical']
+            if dk:
+                e['evidence'].append('dark: IMP %s (nobody runs it)' % ' and '.join(map(str, dk)))
         lines.append(e)
     # foreign nodes: what our IMPs see of them (their lines to them, their routing tables)
     import arpaview

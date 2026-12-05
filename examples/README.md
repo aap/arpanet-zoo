@@ -43,5 +43,14 @@ says what to type.
   (soma's segment was IMP 2 and SRI-AI, joined by lines 2-49 and 2-4):
   records, not profiles.
 
+* `arpanet-1973-all.json`, `arpanet-1975-all.json`,
+  `arpanet-1973-every-imp.json`, `arpanet-1975-every-imp.json` (profiles of
+  the same names, with `networks/arpanet-19xx.json`): every IMP live that
+  has a system of ours and the transit IMPs between them, or all of them.
+* `arpanet-1975-segment-aap.json`, `-oscar.json`, `-lars.json`: the worked
+  example of doc/historical.md, the network of 1975 cut into three
+  segments (the west with two machines, MIT, BBN), each one's overlay on
+  `networks/arpanet-1975.json`; `arpa test --historical` builds all three.
+
 The exports themselves are not here: each side makes its own with
 `arpa export` and gives it to the other.

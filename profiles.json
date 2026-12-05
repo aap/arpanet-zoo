@@ -27,6 +27,36 @@
       "standalone": true,
       "overlays": ["examples/segment-mit.json"]
     },
+    "arpanet-1973": {
+      "description": "the ARPANET of September 1973, complete (42 IMPs, 77 hosts; doc/historical.md): SRI-UTAH-MIT-BBN live with our systems on their historical addresses, everything else dark",
+      "standalone": true,
+      "overlays": ["networks/arpanet-1973.json"]
+    },
+    "arpanet-1975": {
+      "description": "the ARPANET of October 1975, complete (60 IMPs, 86 hosts; doc/historical.md): SRI-UTAH-MIT-BBN live with our systems on their historical addresses, everything else dark",
+      "standalone": true,
+      "overlays": ["networks/arpanet-1975.json"]
+    },
+    "arpanet-1973-all": {
+      "description": "arpanet-1973 with every IMP live that has a system of ours, and the transit IMPs between them (13 IMPs)",
+      "standalone": true,
+      "overlays": ["networks/arpanet-1973.json", "examples/arpanet-1973-all.json"]
+    },
+    "arpanet-1973-every-imp": {
+      "description": "arpanet-1973 with all its 42 IMPs live (too many for one machine: for splitting into segments)",
+      "standalone": true,
+      "overlays": ["networks/arpanet-1973.json", "examples/arpanet-1973-every-imp.json"]
+    },
+    "arpanet-1975-all": {
+      "description": "arpanet-1975 with every IMP live that has a system of ours, and the transit IMPs between them (15 IMPs)",
+      "standalone": true,
+      "overlays": ["networks/arpanet-1975.json", "examples/arpanet-1975-all.json"]
+    },
+    "arpanet-1975-every-imp": {
+      "description": "arpanet-1975 with all its 60 IMPs live (too many for one machine: for splitting into segments)",
+      "standalone": true,
+      "overlays": ["networks/arpanet-1975.json", "examples/arpanet-1975-every-imp.json"]
+    },
     "multics": {
       "alias": "single",
       "description": "MIT-MULTICS is on in network.json now (Dec 2026): profile multics became the default, single"

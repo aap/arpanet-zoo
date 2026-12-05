@@ -146,7 +146,7 @@ function consoleOf(id) {
 const WORDS = {
   up: 'UP', starting: 'BOOTING', halted: 'HALTED', down: 'DOWN', planned: 'PLANNED',
   offline: 'OFFLINE', unknown: 'UNKNOWN', stopping: 'HALTING', unreachable: 'UNREACHABLE',
-  foreign: 'FOREIGN', seen: 'SEEN', silent: 'SILENT',
+  foreign: 'FOREIGN', seen: 'SEEN', silent: 'SILENT', historical: 'DARK',
 };
 // on the map: our active nodes and the foreign ones (somebody else's segment)
 const onMap = (n) => n.config === 'active' || n.config === 'foreign';
@@ -217,7 +217,7 @@ function ago(iso) {
 const CW = { 14: 8.4, 11.5: 6.9, 11: 6.6, 10: 6.0, 13: 7.8 };   // char widths of the mono font
 // the fill classes of states that style.css defines: anything else (a state
 // word added later) is drawn as UNKNOWN is, never in SVG's default black
-const FCLS = new Set(['up', 'starting', 'warn', 'halted', 'stopping', 'unknown', 'down', 'planned', 'offline',
+const FCLS = new Set(['up', 'starting', 'warn', 'halted', 'stopping', 'unknown', 'down', 'planned', 'offline', 'historical',
   'inactive', 'accent', 'unreachable', 'seen', 'foreign', 'silent', 'unjoined']);
 const fcls = (st) => 'f-' + (st === 'half' ? 'warn' : FCLS.has(st) ? st : 'unknown');
 const miTitle = (imp, k, peer) => `<title>mi${k}: modem interface ${k} of IMP ${imp}${peer !== undefined ? ', its line to IMP ' + peer : ''}</title>`;

@@ -1,0 +1,9 @@
+{
+  "note": "The worked example of doc/historical.md (Segments), Oscar's side: MIT (6 with MIT-DMS, MIT-AI, MIT-ML; 44 with MIT-MULTICS); the west is aap's, BBN Lars's, the rest dark.  Joined by the map's lines 47-6 (to aap) and 6-31 (to Lars).",
+  "name": "oscar",
+  "live": {"imps": [6, 44]},
+  "foreign": {"aap": {"file": "../peers/aap.json", "imps": [2, 21, 34, 4, 12, 47]},
+              "lars": {"file": "../peers/lars.json", "imps": [31, 5, 49]}},
+  "hosts": [{"name": "LINUX-OSCAR", "imp": 44, "host": 1, "cage": "linux", "authenticity": "extra",
+             "note": "Oscar's way in: a free port of MIT-44"}]
+}

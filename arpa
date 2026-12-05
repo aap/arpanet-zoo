@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """arpa: run a simulated ARPANET described by network.json.
 
-  arpa list [--json]               the nodes, their addresses and ports
-  arpa status [--json] [NODE...]   state of every node and line, from evidence
-  arpa graph [--dot]               the topology with states
+  arpa list [--json] [--all]       the nodes, their addresses and ports (--all: the dark ones too)
+  arpa status [--json] [--all] [NODE...]   state of every node and line, from evidence
+  arpa graph [--dot] [--all]       the topology with states
   arpa gen                         write IMP configs, host tables, node environments (run/gen)
   arpa build [SOURCE|CAGE...]      fetch and build simulators and tools (run/ext)
   arpa install NODE...             install a system afresh (its disks; uses the host table)
@@ -26,6 +26,7 @@
   arpa test --multi [--url URL] [CHECK...]    several machines, foreign segments (tests/multi.py)
   arpa test --link                 line bridges and rendezvous server on loopback (tests/link.py)
   arpa test --view                 the shared view's import rules, offline (tests/view.py)
+  arpa test --historical           the historical networks: limits, ports, islands, segments, offline (tests/historical.py)
   arpa test --images               the image mechanism: manifest, archives, downloads, offline (tests/images.py)
   arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md); --stop ends it
   arpa profiles [--json]           the named configurations (profiles.json), which one is current
@@ -135,12 +136,33 @@ def short(ev, n=70):
     return s if len(s) <= n else s[:n - 3] + '...'
 
 
+def dark(net, n):
+    """A node nobody runs (state historical: doc/historical.md): left out of
+    list, status and graph unless --all."""
+    return n.cfgstate == 'historical'
+
+
+def dark_line(net, ln):
+    """In a historical network: a line none of whose ends is ours and running."""
+    return net.historical and not ln['foreign'] and not any(net.impnum[x].active for x in (ln['a'], ln['b']))
+
+
+def dark_summary(net, what='list'):
+    di = [i for i in net.imps if dark(net, i)]
+    dh = [h for h in net.hosts if dark(net, h)]
+    dl = [ln for ln in net.lines if dark_line(net, ln)]
+    if di or dh:
+        print('dark (historical, nobody runs them here): %d IMPs, %d hosts, %d lines: arpa %s --all' % (
+            len(di), len(dh), len(dl), what))
+
+
 def c_list(net, args):
-    o, _ = opts(args, '--json')
+    o, _ = opts(args, '--json', '--all')
     r = Z.resolved(net)
     if o['--json']:
         print(json.dumps(r, indent=1))
         return
+    every = o['--all']
     print('%s: port offset %d, runtime %s' % (net.name, net.offset, net.run))
     print('description: %s (%s)' % (', '.join(os.path.relpath(f, Z.REPO) if f.startswith(Z.REPO) else f
                                               for f in net.files),
@@ -174,10 +196,14 @@ def c_list(net, args):
     print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % ('NODE', 'ADDRESS', 'CONFIG', 'CAGE', 'PORTS',
                                               'WHERE' if multi or net.segments else '', 'WHAT'))
     for i in net.imps:
+        if dark(net, i) and not every:
+            continue
         print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % (i.name, i.number, i.cfgstate + ('*' if i.local and not i.foreign else ''),
               'imp' if not i.foreign else '-',
               'con %d' % i.port('imp-console') if i.active else '', where(i), i.get('site') or ''))
     for h in net.hosts:
+        if dark(net, h) and not every:
+            continue
         c = net.cage(h) if h.active else None
         tty = c.tty(h) if c else None
         print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % (h.name, '%d/%d' % (h.imp, h.index),
@@ -199,7 +225,12 @@ def c_list(net, args):
         if ln['foreign']:
             print('line IMP %d <-> IMP %d   of segment %s' % (ln['a'], ln['b'], ln['foreign']))
             continue
+        if dark_line(net, ln) and not every:
+            continue
         st = ln['state']
+        dk = [x for x in (ln['a'], ln['b']) if net.impnum[x].cfgstate == 'historical']
+        if st == 'active' and dk:
+            st = 'dark (IMP %s: nobody runs it)' % ' and '.join(map(str, dk))
         if ln.get('via'):
             import arpalink
             v = ln['via']
@@ -220,10 +251,12 @@ def c_list(net, args):
               port(b, ln['kb']), st, '*' if ln['local'] else ''))
     if any(n.local and not n.foreign for n in net.imps + net.hosts):
         print('\n* from a local overlay (%s)' % ', '.join(os.path.basename(f) for f in net.files[1:]))
+    if not every:
+        dark_summary(net)
 
 
 def c_status(net, args):
-    o, rest = opts(args, '--json')
+    o, rest = opts(args, '--json', '--all')
     nodes = net.select(rest, include_inactive=True) if rest else None
     st = Z.network_status(net, nodes)
     if o['--json']:
@@ -234,6 +267,8 @@ def c_status(net, args):
     print('%-12s %-6s %-11s %-4s %-7s %s%s' % ('NODE', 'ADDR', 'STATE', 'NET', 'PID', 'WHERE     ' if multi else '',
                                             'EVIDENCE'))
     for s in st['imps'] + st['hosts']:
+        if s.get('config') == 'historical' and not o['--all'] and not nodes:
+            continue
         a = s['address']['octal'] if 'address' in s else ''
         where = ('[%s]' % s['segment'] if s.get('segment') else s.get('machine') or '') if multi else None
         # (a real node whose cage says it cannot boot yet: potentially available)
@@ -245,7 +280,9 @@ def c_status(net, args):
         if not x['reachable']:
             print('machine %s UNREACHABLE: %s' % (m, x['error']))
     if not nodes:
-        for ln in st['lines']:
+        for ln, nl in zip(st['lines'], net.lines):
+            if dark_line(net, nl) and not o['--all']:
+                continue
             ev = [x for x in ln['evidence'] if not x.startswith('bridge IMP')]
             print('line %-7s %-9s %s' % ('%d-%d' % tuple(ln['imps']), ln['state'], short(ev, 80)))
             for imp, b in sorted((ln.get('bridges') or {}).items()):
@@ -256,6 +293,8 @@ def c_status(net, args):
                      'out_port': v.get('listen'), 'relay': v.get('relay')}), arpalink.bridge_line_text(b)))
             if ln.get('via') and not ln.get('bridges') and ln['state'] not in ('unjoined', 'inactive', 'planned'):
                 print('     bridge %s: not running' % (ln['via'].get('id')))
+    if not nodes and not o['--all']:
+        dark_summary(net, 'status')
     import arpaview
     v = st.get('view')
     if v and not nodes:
@@ -279,7 +318,8 @@ def c_status(net, args):
 
 
 def c_graph(net, args):
-    o, _ = opts(args, '--dot', '--static')
+    o, _ = opts(args, '--dot', '--static', '--all')
+    every = o['--all']
     st = None if o['--static'] else Z.network_status(net)
     S = {}
     if st:
@@ -298,9 +338,13 @@ def c_graph(net, args):
         print('graph "%s" {' % net.name)
         print('  node [fontname="Helvetica"];')
         for i in net.imps:
+            if dark(net, i) and not every:
+                continue
             style = ',style=dashed' if not i.active else ''
             print('  imp%d [shape=box,label="IMP %d\\n%s\\n%s"%s];' % (i.number, i.number, i.get('site', ''), state(i), style))
         for h in net.hosts:
+            if dark(net, h) and not every:
+                continue
             if h.cfgstate == 'offline':
                 print('  "%s" [shape=ellipse,style=dotted,label="%s\\n%s (offline)"];' % (h.id, h.name, h.octal))
                 continue
@@ -309,6 +353,8 @@ def c_graph(net, args):
             if h.imp in net.impnum:
                 print('  imp%d -- "%s" [label="h%d"%s];' % (h.imp, h.id, h.index, style.replace('style', 'style')))
         for ln in net.lines:
+            if not every and any(dark(net, net.impnum[x]) for x in (ln['a'], ln['b'])):
+                continue
             s = lst.get(id(ln), ln['state'])
             style = 'solid,penwidth=2' if s == 'up' else ('dashed' if s in ('planned', 'inactive') else 'dotted')
             print('  imp%d -- imp%d [style="%s",label="%s"];' % (ln['a'], ln['b'], style, s))
@@ -317,12 +363,22 @@ def c_graph(net, args):
     print('%s   (=== line up, --- line down, ... planned; port offset %d)' % (net.name, net.offset))
     print()
     for i in net.imps:
+        if dark(net, i) and not every:
+            continue
         print('IMP %-3d %-6s %s' % (i.number, i.get('site', ''), state(i)))
         hs = net.hosts_on(i)
+        if not every:
+            nd = len([h for h in hs if dark(net, h)])
+            hs = [h for h in hs if not dark(net, h)]
         for k, peer, pk, ln in net.lines_of(i):
             s = lst.get(id(ln), ln['state'])
-            bar = {'up': '=======', 'half': '==-==-=', 'planned': '.......', 'inactive': '.......'}.get(s, '-------')
-            print('  |  mi%d %s IMP %d   (%s)' % (k, bar, peer, s))
+            if net.impnum[peer].cfgstate == 'historical' and s in ('inactive', 'active', 'down'):
+                s = 'dark'
+            bar = {'up': '=======', 'half': '==-==-=', 'planned': '.......', 'inactive': '.......',
+                   'dark': '       '}.get(s, '-------')
+            print('  |  %s %s IMP %d   (%s)' % ('mi%d' % k if k is not None else '   ', bar, peer, s))
+        if not every and nd:
+            print('  (and %d dark host%s: arpa graph --all)' % (nd, '' if nd == 1 else 's'))
         for idx, h in enumerate(hs):
             last = idx == len(hs) - 1
             print('  %s h%d %-12s %4s  %-10s %s' % ('`--' if last else '+--', h.index, h.name, h.octal,
@@ -331,6 +387,12 @@ def c_graph(net, args):
     off = [h for h in net.hosts if h.cfgstate == 'offline' or h.imp not in net.impnum]
     for h in off:
         print('(%s, %d = %s octal, %s: %s)' % (h.name, h.number, h.octal, h.cfgstate, h.get('note', '')))
+    if not every:
+        dark_summary(net, 'graph')
+    isl = Z.islands(net)
+    if len(isl['islands']) > 1 or isl['joins']:
+        print()
+        print(Z.islands_text(net, isl))
 
 
 def c_gen(net, args):
@@ -746,6 +808,9 @@ def c_test(net, args):
     if '--images' in args:
         # the image mechanism (manifest, archives, downloads), offline
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'images.py')]))
+    if '--historical' in args:
+        # the historical networks (networks/*.json) and their overlays, offline (doc/historical.md)
+        sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'historical.py')]))
     if '--view' in args:
         # the shared view's import rules, offline (no simulator, no bridge)
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'view.py')]))

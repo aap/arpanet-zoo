@@ -164,7 +164,7 @@ button.small { min-height: 22px; padding: 1px 7px; font-size: 11px; }
 .st-halted, .st-stopping { color: var(--orange); }
 .st-unknown, .st-failed { color: var(--red); }
 .st-down { color: var(--muted); }
-.st-planned, .st-offline { color: var(--dim); }
+.st-planned, .st-offline, .st-historical { color: var(--dim); }
 .state { font-size: 12px; white-space: nowrap; }
 .state::before {
   content: "";
@@ -174,7 +174,7 @@ button.small { min-height: 22px; padding: 1px 7px; font-size: 11px; }
   margin-right: 6px;
   vertical-align: 1px;
 }
-.state.st-down::before, .state.st-planned::before, .state.st-offline::before { background: none; border: 1px solid currentColor; }
+.state.st-down::before, .state.st-planned::before, .state.st-offline::before, .state.st-historical::before { background: none; border: 1px solid currentColor; }
 
 /* the graph */
 .graph-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
@@ -192,7 +192,7 @@ button.small { min-height: 22px; padding: 1px 7px; font-size: 11px; }
 #graph .g-node { cursor: pointer; }
 #graph .box { fill: #121a15; stroke: #56674d; stroke-width: 1; }
 #graph .box.planned { fill: none; stroke: #5d6a60; stroke-dasharray: 3 5; }
-#graph .box.offline { fill: #0f1312; stroke: #3c4741; }
+#graph .box.offline, #graph .box.historical { fill: #0f1312; stroke: #3c4741; }
 #graph .box.down { stroke: #45524a; }
 #graph .box.busy { stroke: var(--amber); stroke-dasharray: 6 4; }
 #graph .box.sel { fill: #142724; stroke: var(--accent); stroke-width: 1.6; }
@@ -211,7 +211,7 @@ button.small { min-height: 22px; padding: 1px 7px; font-size: 11px; }
 #graph .f-halted, #graph .f-stopping { fill: var(--orange); }
 #graph .f-unknown { fill: var(--red); }
 #graph .f-down { fill: var(--muted); }
-#graph .f-planned, #graph .f-offline, #graph .f-inactive { fill: var(--dim); }
+#graph .f-planned, #graph .f-offline, #graph .f-inactive, #graph .f-historical { fill: var(--dim); }
 #graph .f-accent { fill: var(--accent); }
 #graph .wire { fill: none; stroke: #5f7356; stroke-width: 1.3; }
 #graph .wire.ready { stroke: #789167; stroke-width: 1.5; }
@@ -230,7 +230,7 @@ button.small { min-height: 22px; padding: 1px 7px; font-size: 11px; }
 #graph .imp-sq.s-halted, #graph .imp-sq.s-stopping { fill: #2a1d16; stroke: var(--orange); }
 #graph .imp-sq.s-down { fill: #121a15; stroke: #708070; }
 #graph .imp-sq.s-unknown { fill: #2a1616; stroke: var(--red); }
-#graph .imp-sq.s-planned, #graph .imp-sq.s-offline { fill: none; stroke: #69766b; stroke-dasharray: 3 3; }
+#graph .imp-sq.s-planned, #graph .imp-sq.s-offline, #graph .imp-sq.s-historical { fill: none; stroke: #69766b; stroke-dasharray: 3 3; }
 #graph .imp-sel { fill: none; stroke: var(--accent); stroke-width: 2; }
 #graph .lbl-bg { fill: var(--panel); }
 #graph .group { fill: none; stroke: #3c4741; stroke-dasharray: 3 5; }
@@ -368,7 +368,7 @@ table.hosts tbody tr:hover { background: #141d19; }
 table.hosts tr.sel { background: #172b28; }
 table.hosts tr.sel td:first-child { color: var(--accent); box-shadow: inset 2px 0 var(--accent); }
 table.hosts tr.planned td { color: var(--dim); border-bottom-style: dashed; }
-table.hosts tr.offline td { color: var(--dim); }
+table.hosts tr.offline td, table.hosts tr.historical td { color: var(--dim); }
 table.hosts td .state { font-size: 11px; }
 table.hosts tr.improw td { color: var(--muted); }
 

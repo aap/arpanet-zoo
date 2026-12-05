@@ -1,0 +1,4 @@
+{
+  "note": "networks/arpanet-1973.json with every IMP live that has a system of ours, and the transit IMPs that join them (13 IMPs): SU-AI on 11 and ISI-SPEECH11 (ELF) on 22 come in over AMES (16), AMES-I4 (15) and STANFORD (11).  Profile arpanet-1973-all.",
+  "live": {"imps": [2, 16, 15, 11, 22, 21, 34, 4, 12, 6, 31, 5, 49]}
+}
