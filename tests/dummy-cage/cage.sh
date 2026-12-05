@@ -6,9 +6,10 @@
 # Exit status 3: "not supported, do the default".
 case "$1" in
 start)      # in the node's tmux window, in the foreground; exec the system
+    # (a line typed on its console is answered: arpa test --multi, console-stream)
     echo "dummy host $ARPA_NAME ($ARPA_HOSTOCT octal), IMP link $ARPA_IMPLINK"
     echo "DUMMY UP"
-    exec sh -c 'trap "echo DUMMY HALTED; exit 0" INT TERM; while :; do sleep 1; done' ;;
+    exec sh -c 'trap "echo DUMMY HALTED; exit 0" INT TERM; while :; do if read l; then echo "DUMMY HEARD $l"; else sleep 1; fi; done' ;;
 stop)       # halt it properly; exit 0 when done
     "$ARPA" _send "$ARPA_NODE" '\003' 0
     "$ARPA" _expect "$ARPA_NODE" 'DUMMY HALTED' 10 ;;

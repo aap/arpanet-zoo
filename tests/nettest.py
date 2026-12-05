@@ -8,6 +8,12 @@ run/test/NAME.txt.
 
   arpa test            all checks
   arpa test NAME...    only these (status, linux-telnet-bbn-tenex, ...: arpa test --list)
+  arpa test --deadline SECS   the most one check may take (default 1200): then it
+                       FAILs, its sessions are closed and the next one runs
+
+The nodes may run on any machine of the description: a console of another
+machine is typed on through its agent (one ssh stream, R.ConsoleStream),
+its terminal lines are reached at its address.
 """
 import json
 import os
@@ -20,6 +26,7 @@ import sys
 import time
 
 import arpazoo as Z
+import arparemote as R
 
 TELNET_NEG = re.compile(rb'\xff[\xfb-\xfe].|\xff[\xf0-\xfa]')
 
@@ -32,6 +39,13 @@ class Session:
         self.buf = ''
         self.pos = 0
         self.logf = open(log, 'w')
+        OPEN.append(self)
+
+    def _closed(self):
+        if self in OPEN:
+            OPEN.remove(self)
+        if not self.logf.closed:
+            self.logf.close()
 
     def pump(self, t=0.2):
         b = self._read(t)
@@ -108,13 +122,17 @@ class Pty(Session):
             os.waitpid(self.pid, 0)
         except OSError:
             pass
-        self.logf.close()
+        self._closed()
 
 
 class Tcp(Session):
-    def __init__(self, port, log):
+    def __init__(self, port, log, host='127.0.0.1'):
         super().__init__(log)
-        self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+        try:
+            self.s = socket.create_connection((host, port), timeout=10)
+        except OSError:
+            self._closed()
+            raise
 
     def _read(self, t):
         r, _, _ = select.select([self.s], [], [], t)
@@ -128,29 +146,117 @@ class Tcp(Session):
 
     def close(self):
         self.s.close()
-        self.logf.close()
+        self._closed()
 
 
 class ConsoleSession(Session):
-    """A node's simulator console (tmux window), as a session."""
+    """A node's simulator console (tmux window), as a session: here its
+    console.raw and our tmux; on another machine one stream through the
+    agent there (R.ConsoleStream: `arpa _console`)."""
     delay = 0.15
 
     def __init__(self, net, node, log):
         super().__init__(log)
+        self.stream = None
+        if not node.here:
+            try:
+                self.stream = R.ConsoleStream(net, node, self.delay)
+            except R.Unreachable as e:
+                self.logf.write('[arpa test: %s]\n' % e)
+                self._closed()
+                raise
+            return
         self.con = Z.Console(net, node)
         self.off = self.con.mark()
 
     def _read(self, t):
+        if self.stream:
+            return self.stream.read(t)
         time.sleep(t)
-        b = Z.readtext(self.con.raw, self.off).encode('latin-1')
-        self.off += len(b)
+        try:
+            with open(self.con.raw, 'rb') as f:
+                f.seek(self.off)
+                b = f.read()
+        except OSError:
+            return b''
+        self.off += len(b)          # (bytes: pump drops the NULs and rubouts)
         return b
 
     def _write(self, b):
-        self.con.send(b, 0)
+        if self.stream:
+            self.stream.write(b)
+        else:
+            self.con.send(b, 0)
 
     def close(self):
-        self.logf.close()
+        if self.stream:
+            self.stream.close()
+        self._closed()
+
+
+# the sessions open now: what a check leaves open when its deadline passes
+OPEN = []
+
+
+class Deadline(BaseException):
+    """A check took longer than its deadline (BaseException: the checks'
+    own `except Exception` do not swallow it; their `finally` still run)."""
+
+
+DEADLINE = 1200
+
+
+def run_checks(t, checks, want, deadline=DEADLINE, trace=False):
+    """Run CHECKS [(name, fn)] (only those in WANT, if any), each with an
+    overall DEADLINE in seconds (SIGALRM): a check that takes longer FAILs
+    and the sessions it left open are closed."""
+    import signal
+
+    def alarm(*_):
+        raise Deadline()
+    outer = signal.alarm(0)             # (run inside a check: its deadline goes on afterwards)
+    t_in = time.time()
+    old = signal.signal(signal.SIGALRM, alarm)
+    try:
+        for c, fn in checks:
+            if want and c not in want:
+                continue
+            mine = list(OPEN)
+            signal.alarm(max(1, int(deadline)))
+            try:
+                fn()
+            except Deadline:
+                t.result(c, False, 'no result within the deadline of %d s (arpa test --deadline SECS)' % deadline)
+            except Exception as e:
+                if trace:
+                    import traceback
+                    traceback.print_exc()
+                t.result(c, False, 'exception %r' % e)
+            finally:
+                signal.alarm(0)
+                for s in [x for x in OPEN if x not in mine]:
+                    try:
+                        s.close()
+                    except Exception:
+                        s._closed()
+    finally:
+        signal.signal(signal.SIGALRM, old)
+        if outer:
+            signal.alarm(max(1, int(outer - (time.time() - t_in))))
+
+
+def deadline_arg(args):
+    """--deadline SECS out of ARGS: (seconds, the other args)."""
+    args = list(args)
+    d = DEADLINE
+    if '--deadline' in args:
+        k = args.index('--deadline')
+        try:
+            d = float(args[k + 1])
+        except (IndexError, ValueError):
+            Z.die('--deadline SECS')
+        del args[k:k + 2]
+    return d, args
 
 
 # ---------------------------------------------------------------------------
@@ -178,18 +284,39 @@ class Test:
     def t_routes(self, timeout=180):
         """Wait until the routing has converged: every running IMP of ours has
         a route to every other active IMP (their routing tables, from the
-        status files: cages/imp).  Says how long that took since the last IMP
-        started."""
-        imps = [i for i in self.net.imps if i.active and i.here]
+        status files: cages/imp; those of other machines mirrored here as for
+        arpa log).  Says how long that took since the last IMP started."""
+        imps = [i for i in self.net.imps if i.active and not i.foreign]
         want = {i.number for i in self.net.imps if i.active}
         c = self.net.cage(imps[0]) if imps else None
+        far = {}
+        for i in imps:
+            if not i.here:
+                far.setdefault(i.machine, []).append(i)
+
+        def sync():
+            for m, ns in far.items():
+                try:
+                    R.Remote(self.net, m).sync_logs(ns)
+                except R.Unreachable:
+                    pass
+
+        def alive(i):
+            if i.here:
+                return Z.Proc(i).alive()
+            age = c.read_status(i)[0]            # (the mirror: its status file is fresh)
+            return age is not None and age < 30
+        sync()
         t0 = time.time()
-        started = max((os.path.getmtime(Z.Proc(i).file) for i in imps if Z.Proc(i).alive()), default=t0)
+        started = max((os.path.getmtime(Z.Proc(i).file) for i in imps
+                       if alive(i) and os.path.exists(Z.Proc(i).file)), default=t0)
         last = None
         while True:
             miss, unknown = {}, []
+            if far and last is not None:
+                sync()
             for i in imps:
-                if not Z.Proc(i).alive():
+                if not alive(i):
                     miss[i.number] = 'not running'
                     continue
                 age, d, _ = c.read_status(i)
@@ -738,7 +865,8 @@ class Test:
         self.result(name, not why, why)
 
     def tty(self, node, name):
-        return Tcp(self.net.cage(node).tty(node), self.log(name))
+        """A terminal line of NODE, wherever it runs (its machine's address)."""
+        return Tcp(self.net.cage(node).tty(node), self.log(name), self.net.addr(self.net.here, node.machine))
 
     def t_tenex_telnet_t20(self, src, dst):
         """On a TENEX's terminal line: TELNET to a TOPS-20, log in and out."""
@@ -1060,7 +1188,24 @@ def net_cage_media(net, node):
     return net.cage(node).media(node)
 
 
+def up_anywhere(net, node, args):
+    """(usable, why not): NODE installed and up, here or on its machine (its
+    agent judges it there)."""
+    if node.here:
+        if not net.cage(node).installed(node):
+            return False, 'not installed: ' + net.cage(node).not_installed(node)
+        return bool(Z.Proc(node).alive() or '--list' in args), 'not up'
+    if '--list' in args:
+        return True, ''
+    st, err = R.remote_status(net, node.machine, [node])
+    s = st[node.id]
+    if s.get('installed') is False:
+        return False, 'not installed on %s' % node.machine
+    return s['state'] == 'up', '%s on %s' % (s['state'], node.machine)
+
+
 def main(net, args):
+    deadline, args = deadline_arg(args)
     out = os.path.join(net.run, 'test')
     os.makedirs(out, exist_ok=True)
     t = Test(net, out)
@@ -1073,12 +1218,14 @@ def main(net, args):
         if h(n):
             checks.append(('linux-telnet-' + n, lambda n=n: t.t_linux_telnet(h(n))))
     # SU-AI (cages/waits, on by default) when it is installed and up; else said why not
-    wx = [x for x in H.values() if x.get('cage') == 'waits' and x.here and net.cage(x).installed(x)
-          and (Z.Proc(x).alive() or '--list' in args)]
+    wx = []
     for x in H.values():
-        if x.get('cage') == 'waits' and x not in wx and '--list' not in args:
-            print('(no SU-AI checks: %s is %s)' % (x.name, 'not installed: ' + net.cage(x).not_installed(x)
-                                                    if not net.cage(x).installed(x) else 'not up'))
+        if x.get('cage') == 'waits':
+            ok, why = up_anywhere(net, x, args)
+            if ok:
+                wx.append(x)
+            elif '--list' not in args:
+                print('(no SU-AI checks: %s is %s)' % (x.name, why))
     for x in wx:
         checks.append(('linux-telnet-' + x.id, lambda x=x: t.t_linux_telnet(x)))
         if h('bbn-tenex'):
@@ -1097,12 +1244,16 @@ def main(net, args):
         if h('utah-20'):
             checks.append(('its-telnet-%s-utah-20-old' % its[-1].id, lambda: t.t_its_telnet(its[-1], h('utah-20'), 1)))
     # MIT-MULTICS (cages/multics, on by default) when it is installed and up; else said why not
-    mx = [x for x in H.values() if x.get('cage') == 'multics' and x.here and net.cage(x).installed(x)
-          and (Z.Proc(x).alive() or '--list' in args)]
+    # (its checks read the front end's files: on the control machine only)
+    mx = []
     for x in H.values():
-        if x.get('cage') == 'multics' and x not in mx and '--list' not in args:
-            print('(no MIT-MULTICS checks: %s is %s)' % (x.name, 'not installed: ' + net.cage(x).not_installed(x)
-                                                          if not net.cage(x).installed(x) else 'not up'))
+        if x.get('cage') == 'multics':
+            ok, why = up_anywhere(net, x, args) if x.here else (False, 'on machine %s (its checks need it on '
+                                                                     'the control machine)' % x.machine)
+            if ok:
+                mx.append(x)
+            elif '--list' not in args:
+                print('(no MIT-MULTICS checks: %s is %s)' % (x.name, why))
     for x in mx:
         checks.append(('linux-telnet-' + x.id, lambda x=x: t.t_linux_telnet(x)))
         checks.append(('multics-two-visitors', lambda x=x: t.t_multics_two(x)))
@@ -1112,16 +1263,18 @@ def main(net, args):
             checks.append(('telnet-bbn-tenex-' + x.id, lambda x=x: t.t_tenex_telnet_multics(h('bbn-tenex'), x)))
         if its:
             checks.append(('its-telnet-%s-%s' % (its[0].id, x.id), lambda x=x: t.t_its_telnet(its[0], x)))
-    if h('elf') and h('bbn-tenex'):
-        checks.append(('telnet-elf-bbn-tenex', lambda: t.t_elf_telnet(h('elf'), h('bbn-tenex'))))
-    if h('elf') and t.linux:
-        checks.append(('echo-elf-' + t.linux.id, lambda: t.t_elf_echo_linux(h('elf'))))
-    if h('elf') and h('utah-20'):
-        checks.append(('telnet-elf-utah-20', lambda: t.t_elf_telnet_other(
-            h('elf'), h('utah-20'), 'LOGIN GUEST SECRET', ('SYSTAT', r'Load av'), ('LOGOUT', r'Killed Job'))))
-    if h('elf') and its:
-        checks.append(('telnet-elf-' + its[0].id, lambda: t.t_elf_telnet_other(
-            h('elf'), its[0], ':LOGIN ELF', (':USERS', r'ELF'), (':LOGOUT', r'Console \d+ Free'))))
+    # ELF (in the historical networks ISI-SPEECH11, elf an alias)
+    elf = h('elf') or next((x for x in H.values() if x.get('cage') == 'elf'), None)
+    if elf and h('bbn-tenex'):
+        checks.append(('telnet-%s-bbn-tenex' % elf.id, lambda: t.t_elf_telnet(elf, h('bbn-tenex'))))
+    if elf and t.linux and t.linux.here:
+        checks.append(('echo-%s-%s' % (elf.id, t.linux.id), lambda: t.t_elf_echo_linux(elf)))
+    if elf and h('utah-20'):
+        checks.append(('telnet-%s-utah-20' % elf.id, lambda: t.t_elf_telnet_other(
+            elf, h('utah-20'), 'LOGIN GUEST SECRET', ('SYSTAT', r'Load av'), ('LOGOUT', r'Killed Job'))))
+    if elf and its:
+        checks.append(('telnet-%s-%s' % (elf.id, its[0].id), lambda: t.t_elf_telnet_other(
+            elf, its[0], ':LOGIN ELF', (':USERS', r'ELF'), (':LOGOUT', r'Console \d+ Free'))))
     if h('utah-20'):
         checks.append(('linux-ftp-utah-20', lambda: t.t_linux_ftp(h('utah-20'), 'GUEST', 'SECRET')))
     if h('sri-ai'):
@@ -1135,13 +1288,7 @@ def main(net, args):
         return 0
     want = [a for a in args if not a.startswith('-')]
     t0 = time.time()
-    for c, fn in checks:
-        if want and c not in want:
-            continue
-        try:
-            fn()
-        except Exception as e:
-            t.result(c, False, 'exception %r' % e)
+    run_checks(t, checks, want, deadline)
     n_ok = sum(1 for _, ok in t.results if ok)
     print('%d/%d PASS in %d s; transcripts in %s' % (n_ok, len(t.results), time.time() - t0, out))
     return 0 if n_ok == len(t.results) else 1

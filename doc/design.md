@@ -327,6 +327,14 @@ only `sources` and `settings`, i.e. its own paths, never topology).
 * the web page's consoles of remote nodes: `arpa _screen ID HASH WAIT` (a
   long poll on the remote side: it returns when the screen changes) and
   `arpa _keys ID HEX DELAY` (all keys queued so far in one call).
+* `arpa test`'s checks that type on a console (ELF's, an ITS's):
+  `arpa _console ID DELAY LIMIT`, one ssh call for the whole session
+  (`R.ConsoleStream`): its stdout is what the console prints from then on
+  (console.raw as it grows), its stdin the keys, typed at least DELAY
+  apart; it ends with the connection or after LIMIT seconds.  Terminal
+  lines of remote hosts are reached at their machine's address.  Every
+  check has an overall deadline (`--deadline SECS`, default 1200): then it
+  FAILs, its sessions are closed and the next check runs.
 
 ssh is the only trust between machines: `BatchMode=yes` (no passwords, no
 questions), `ConnectTimeout=5`, `ServerAliveInterval`, and one master

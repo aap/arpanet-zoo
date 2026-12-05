@@ -1389,13 +1389,61 @@ def c__keys(net, args):
     print(json.dumps({'sent': len(data)}))
 
 
+def c__console(net, args):
+    """_console NODE [DELAY [LIMIT]]: the console of a node of this machine
+    as one two-way stream, for the control's tests (tests/nettest.py,
+    ConsoleSession over R.ConsoleStream): first a line 'ARPA-CONSOLE OFFSET',
+    then what the console prints from then on (console.raw, as it grows);
+    each byte on stdin is typed into the node's window, at least DELAY
+    seconds apart.  Ends at the end of stdin (the ssh connection gone) or
+    after LIMIT seconds (default 2 hours)."""
+    import select
+    n = net.find(args[0])
+    if not n.here:
+        Z.die('_console: %s is not on this machine (%s)' % (n, net.here))
+    delay = float(args[1]) if len(args) > 1 else 0.1
+    end = time.time() + (float(args[2]) if len(args) > 2 else 7200)
+    raw = os.path.join(n.dir, 'console.raw')
+    off = Z.fsize(raw)
+    out = sys.stdout.buffer
+    fd = sys.stdin.fileno()
+    out.write(b'ARPA-CONSOLE %d\n' % off)
+    out.flush()
+    keys, last, eof = b'', 0.0, False
+    while time.time() < end and not (eof and not keys):
+        wait = 0.05 if keys else 0.1
+        r, _, _ = select.select([] if eof else [fd], [], [], wait)
+        if r:
+            b = os.read(fd, 4096)
+            if b:
+                keys += b
+            else:
+                eof = True
+        if keys and time.time() - last >= delay:
+            net.tmux.send(n.id, keys[:1])
+            keys, last = keys[1:], time.time()
+        size = Z.fsize(raw)
+        if size < off:
+            off = 0                 # a new console.raw (the node was started again)
+        if size > off:
+            with open(raw, 'rb') as f:
+                f.seek(off)
+                b = f.read(65536)
+            off += len(b)
+            try:
+                out.write(b)
+                out.flush()
+            except (BrokenPipeError, OSError):
+                return
+
+
 CMDS = {'list': c_list, 'status': c_status, 'graph': c_graph, 'gen': c_gen, 'build': c_build,
         'install': c_install, 'up': c_up, 'down': c_down, 'console': c_console, 'tty': c_tty,
         'telnet': c_telnet, 'ftp': c_ftp, 'log': c_log, 'images': c_images, 'test': c_test, 'web': c_web,
         'hosts': c_hosts, 'profiles': c_profiles, 'use': c_use, 'machines': c_machines, 'deploy': c_deploy, 'remote': c_remote, 'probe': c_probe, 'export': c_export, 'link': c_link,
         'peers': c_peers, 'ping': c_ping, '_view': c__view,
         '_send': c__send, '_expect': c__expect, '_status': c__status, '_screen': c__screen, '_keys': c__keys,
-        '_udp': c__udp}
+        '_console': c__console, '_udp': c__udp}
 
 
 def main():

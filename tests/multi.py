@@ -14,6 +14,15 @@ With several machines (mode A):
                   description with an address that does not answer): its
                   nodes are 'unreachable' within a bounded time, nothing hangs;
                   with the real description they are back
+  console-stream  (always; no second computer needed) a test session on the
+                  console of a node of another machine, as the checks that
+                  type on ELF's or an ITS's console use it: a dummy host on a
+                  made-up machine "fake" whose "ssh" runs the command here
+                  (its own runtime and tmux); keys typed reach the program,
+                  what it prints comes back, over one ssh call for the whole
+                  session; a check that waits for ever is ended by its
+                  deadline with its session closed; an unreachable machine
+                  fails at once
 With foreign segments (mode B):
   foreign-status  the foreign nodes listed with observed states only; the
                   lines to them up
@@ -40,10 +49,27 @@ import arparemote as R
 import nettest
 
 
-class Multi(nettest.Test):
+FAKE_SSH = r'''#!/bin/sh
+# arpa test --multi (console-stream): "ssh" to a made-up machine: the
+# command runs here.  Each call is logged (one line) to $FAKE_SSH_LOG.
+echo "$*" >> "$FAKE_SSH_LOG"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -O) exit 0 ;;
+    -o|-p|-l|-i|-F|-S|-E|-b|-c|-m|-J|-L|-R|-D|-W) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+dest=$1; shift
+case "$dest" in
+  fake-dead) echo "ssh: connect to host $dest port 22: Connection refused" >&2; exit 255 ;;
+esac
+exec sh -c "$*"
+'''
 
-    def tty(self, node, name):
-        return TcpAt(self.net.addr(self.net.here, node.machine), self.net.cage(node).tty(node), self.log(name))
+
+class Multi(nettest.Test):
 
     # -- machines
     def t_machines(self):
@@ -149,6 +175,105 @@ class Multi(nettest.Test):
         os.unlink(ov)
         self.result(name, not why, '; '.join(why))
         print('     (unreachable after %.1f s; back after %.1f s)' % (took, time.time() - t1))
+
+    def t_console_stream(self):
+        """A ConsoleSession on a node of another machine (FAKE_SSH: the
+        machine is this computer under another runtime)."""
+        import shutil
+        name = 'console-stream'
+        work = os.path.join(self.net.run, 'tmp', 'console-stream')
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(os.path.join(work, 'bin'))
+        fake = os.path.join(work, 'bin', 'ssh')
+        with open(fake, 'w') as f:
+            f.write(FAKE_SSH)
+        os.chmod(fake, 0o755)
+        calls = os.path.join(work, 'ssh-calls')
+        env0 = {k: os.environ.get(k) for k in ('PATH', 'FAKE_SSH_LOG')}
+        os.environ['PATH'] = os.path.join(work, 'bin') + os.pathsep + os.environ.get('PATH', '')
+        os.environ['FAKE_SSH_LOG'] = calls
+        why = []
+        notes = []
+        fnet, n = fake_machine(self.net, work)
+        r = R.Remote(fnet, 'fake') if fnet else None
+        try:
+            if n is None:
+                return self.result(name, False, 'no active IMP of ours with a free host port for the dummy')
+            rc, out, err = r.run(['up', n.id], timeout=60)
+            if rc:
+                return self.result(name, False, 'arpa up %s on the fake machine: rc %d %s' % (
+                    n.id, rc, (out + err).strip()[-200:]))
+            time.sleep(2)
+            before = len(open(calls).read().splitlines())
+            # 1. keys typed reach the program, what it prints comes back
+            token = 'ZOO%d' % (int(time.time()) % 100000)
+            t0 = time.time()
+            s = nettest.ConsoleSession(fnet, n, self.log(name))
+            try:
+                s.send(token + '\r')
+                if not s.expect(r'DUMMY HEARD %s' % token, 20):
+                    why.append('no answer to the line typed')
+                s.send('second %s\r' % token)
+                if not s.expect(r'DUMMY HEARD second %s' % token, 20):
+                    why.append('no answer to the second line')
+            finally:
+                s.close()
+            notes.append('session %.1f s' % (time.time() - t0))
+            during = len(open(calls).read().splitlines()) - before
+            if during != 1:
+                why.append('%d ssh calls for one session (want 1)' % during)
+            # 2. a check that waits for ever: ended by its deadline, its session closed
+            sub = nettest.Test(fnet, self.out)
+            sub.results = []
+
+            def forever():
+                s2 = nettest.ConsoleSession(fnet, n, self.log(name + '-deadline'))
+                s2.expect('NEVER PRINTED', 100000)
+            t1 = time.time()
+            import io
+            import contextlib
+            with contextlib.redirect_stdout(io.StringIO()):
+                nettest.run_checks(sub, [('forever', forever)], [], deadline=3)
+            took = time.time() - t1
+            if sub.results != [('forever', False)] or took > 15:
+                why.append('deadline: %r after %.1f s' % (sub.results, took))
+            if nettest.OPEN:
+                why.append('%d sessions left open after the deadline' % len(nettest.OPEN))
+            notes.append('a hanging check ended after %.1f s' % took)
+            # 3. a machine that cannot be reached: at once, with ssh's message
+            dnet = Z.Net(fnet.files + [self._dead(work)])
+            t2 = time.time()
+            try:
+                s3 = nettest.ConsoleSession(dnet, dnet.find('dummy-far'), self.log(name + '-dead'))
+                s3.close()
+                why.append('a console of an unreachable machine opened')
+            except R.Unreachable as e:
+                if 'refused' not in str(e):
+                    why.append('unreachable without ssh\'s message: %s' % e)
+            if time.time() - t2 > 10:
+                why.append('unreachable took %.1f s' % (time.time() - t2))
+        finally:
+            if r is not None and n is not None:
+                try:
+                    r.run(['down', n.id], timeout=60)
+                except R.Unreachable:
+                    pass
+                sock = os.path.join(work, 'run', 'tmux.sock')
+                if os.path.exists(sock):
+                    subprocess.run(['tmux', '-S', sock, 'kill-server'], capture_output=True)
+            for k, v in env0.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.result(name, not why, '; '.join(why) if why else '')
+        if not why:
+            print('     (%s)' % '; '.join(notes), flush=True)
+
+    def _dead(self, work):
+        ov = os.path.join(work, 'fake-dead.json')
+        json.dump({'machines': {'fake': {'ssh': 'fake-dead'}}}, open(ov, 'w'))
+        return ov
 
     # -- foreign segments
     def t_foreign_status(self):
@@ -347,11 +472,29 @@ class Multi(nettest.Test):
         self.t_linux_telnet(tenex[0])
 
 
-class TcpAt(nettest.Tcp):
-    def __init__(self, addr, port, log):
-        nettest.Session.__init__(self, log)
-        import socket
-        self.s = socket.create_connection((addr, port), timeout=10)
+def fake_machine(net, work):
+    """NET with a made-up machine "fake" (its "ssh" runs the command here:
+    FAKE_SSH in WORK/bin, which must come first in PATH) running a dummy host
+    DUMMY-FAR (tests/dummy-cage) on an active IMP of ours; and that node."""
+    imps = [i for i in net.imps if i.active and not i.foreign]
+    spot = None
+    for i in imps:
+        used = {h.index for h in net.hosts if h.imp == i.number}
+        free = [k for k in range(4) if k not in used]
+        if free:
+            spot = (i.number, free[0])
+            break
+    if spot is None:
+        return None, None
+    ov = os.path.join(work, 'fake-machine.json')
+    json.dump({'machines': {'fake': {'ssh': 'fake', 'address': '127.0.0.1', 'runtime': os.path.join(work, 'run'),
+                                     'repo': Z.REPO, 'portoffset': net.here.offset + 50}},
+               'hosts': [{'name': 'DUMMY-FAR', 'imp': spot[0], 'host': spot[1], 'machine': 'fake',
+                          'cage': os.path.join(Z.REPO, 'tests', 'dummy-cage'), 'type': 'TENEX', 'server': False,
+                          'user': True, 'new': True, 'note': 'arpa test --multi: console-stream'}]},
+              open(ov, 'w'))
+    fnet = Z.Net(net.files + [ov])
+    return fnet, fnet.find('dummy-far')
 
 
 def main(net, args):
@@ -364,12 +507,14 @@ def main(net, args):
     H = {h.id: h for h in net.hosts if h.active or h.foreign}
     tenex = [h for h in H.values() if h.get('cage') == 'tenex' or (h.foreign and h.get('type') == 'TENEX'
                                                                     and h.get('their_state') == 'active')]
+    deadline, args = nettest.deadline_arg(args)
     checks = []
     remote = [m for m in net.machines.values() if m is not net.here and
               any(n.active and n.machine == m.name for n in net.imps + net.hosts)]
     if remote:
         checks.append(('machines', t.t_machines))
     checks.append(('status', t.t_status))
+    checks.append(('console-stream', t.t_console_stream))
     for m in remote:
         for n in net.imps + net.hosts:
             if n.active and n.machine == m.name and (n.kind == 'imp' or n.get('cage') == 'tenex'):
@@ -425,15 +570,7 @@ def main(net, args):
         if w in extra:
             checks.append((w, extra[w]))
     t0 = time.time()
-    for c, fn in checks:
-        if want and c not in want:
-            continue
-        try:
-            fn()
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            t.result(c, False, 'exception %r' % e)
+    nettest.run_checks(t, checks, want, deadline, trace=True)
     n_ok = sum(1 for _, ok in t.results if ok)
     n = sum(1 for _, ok in t.results if ok is not None)
     print('%d/%d PASS in %d s; transcripts in %s' % (n_ok, n, time.time() - t0, out))

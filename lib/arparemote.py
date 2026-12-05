@@ -20,6 +20,7 @@ a timeout on every call.  A machine that does not answer makes its nodes
 import base64
 import json
 import os
+import select
 import shlex
 import subprocess
 import sys
@@ -194,6 +195,92 @@ class Remote:
         except subprocess.TimeoutExpired:
             ok = False
         return ok
+
+
+class ConsoleStream:
+    """The console of a node on another machine as a byte stream, over one
+    ssh call (`arpa _console NODE DELAY` there, through the master
+    connection): read() what it printed since the stream began, write()
+    keys.  For the tests that type on a console (tests/nettest.py)."""
+
+    def __init__(self, net, node, delay=0.1, timeout=30, limit=7200):
+        self.node = node
+        r = Remote(net, node.machine)
+        argv = r.ssh_argv(r.agent_cmd(['_console', node.id, '%g' % delay, '%d' % limit]))
+        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  bufsize=0)
+        self.fd = self.p.stdout.fileno()
+        self.pending = b''
+        self.closed = False
+        head = b''
+        end = time.time() + timeout
+        while b'\n' not in head:
+            left = end - time.time()
+            r_, _, _ = select.select([self.fd], [], [], max(0, left))
+            b = os.read(self.fd, 4096) if r_ else None
+            if not b:
+                self.close()
+                err = b''
+                try:
+                    err = self.p.stderr.read() or b''
+                except (OSError, ValueError):
+                    pass
+                seen(r.m.name, False, 'no console stream')
+                raise Unreachable('%s: no console stream for %s %s' % (
+                    r.m, node, '(no answer within %d s)' % timeout if b is None else
+                    '(' + (err.decode('latin-1', 'replace').strip()[-200:] or 'ended') + ')'))
+            head += b
+        line, self.pending = head.split(b'\n', 1)
+        if not line.startswith(b'ARPA-CONSOLE '):
+            self.close()
+            raise Unreachable('%s: the console stream of %s began with %r' % (r.m, node, line[:80]))
+        self.offset = int(line.split()[1])
+        seen(r.m.name, True)
+
+    def read(self, t):
+        """What came within T seconds (b'' if nothing), None once the stream has ended."""
+        if self.pending:
+            b, self.pending = self.pending, b''
+            return b
+        if self.closed:
+            return None
+        r_, _, _ = select.select([self.fd], [], [], t)
+        if not r_:
+            return b''
+        try:
+            b = os.read(self.fd, 65536)
+        except OSError:
+            b = b''
+        if not b:
+            self.closed = True
+            return None
+        return b
+
+    def write(self, b):
+        if self.closed:
+            return
+        try:
+            self.p.stdin.write(b)
+            self.p.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+
+    def close(self):
+        """End the stream (its end of stdin ends `arpa _console` there)."""
+        self.closed = True
+        try:
+            self.p.stdin.close()
+        except (OSError, ValueError):
+            pass
+        try:
+            self.p.wait(5)
+        except subprocess.TimeoutExpired:
+            self.p.terminate()
+            try:
+                self.p.wait(5)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+                self.p.wait()
 
 
 def remote_status(net, machine, nodes, timeout=30):
