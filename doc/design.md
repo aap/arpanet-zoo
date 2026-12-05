@@ -289,7 +289,8 @@ stops, watches and opens consoles on every node, wherever it runs.
   it.  Hence one routable IPv4 address per machine.
 * **Firewalls.**  `arpa probe MACHINE` (with the nodes down: it binds their
   ports) sends datagrams both ways on every port pair that crosses between
-  here and there and says which direction arrives.  When a direction fails
+  here and there and says which direction arrives (`arpa probe M1 M2`: between
+  two other machines, both agents probing).  When a direction fails
   it prints the command to open the ports on that machine (firewalld:
   `sudo firewall-cmd --add-port=LOW-HIGH/udp`); arpa never changes a
   firewall.  A blocked line is not silent in `arpa status`: the line shows

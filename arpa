@@ -37,7 +37,7 @@ Several machines (doc/design.md, Machines; "machines" in the description):
   arpa machines                    the machines, whether ssh reaches them, what is deployed there
   arpa deploy MACHINE [--sources] [--disks] [--dry-run]
                                    copy this checkout and what its nodes need there
-  arpa probe MACHINE               do UDP datagrams get through between here and there?
+  arpa probe MACHINE [MACHINE2]    do UDP datagrams get through between here (or MACHINE2) and there?
   arpa remote MACHINE COMMAND...   any arpa command, run there by its agent
 Other people's segments (doc/design.md, Foreign segments, The shared view):
   arpa export [--full]             this segment's description for a peer (JSON on stdout); --full: with
@@ -1130,72 +1130,86 @@ def c_remote(net, args):
 
 
 def c_probe(net, args):
-    """UDP both ways between here and MACHINE on the ports of the lines and
-    links that cross between them (the nodes must be down)."""
-    if len(args) != 1 or args[0] not in net.machines:
-        Z.die('usage: arpa probe MACHINE')
-    m = net.machines[args[0]]
-    r = R.Remote(net, m)
-    pairs = []       # (here port, there port, what)
+    """UDP both ways between here and MACHINE (or between MACHINE and
+    MACHINE2, both run by their agents) on the ports of the lines and links
+    that cross between them (the nodes must be down)."""
+    if len(args) not in (1, 2) or any(a not in net.machines for a in args) or len(set(args)) != len(args):
+        Z.die('usage: arpa probe MACHINE [MACHINE2]   (machines: %s)' % ', '.join(net.machines))
+    if len(args) == 1:
+        m1, m = net.here, net.machines[args[0]]
+    else:
+        m1, m = net.machines[args[0]], net.machines[args[1]]
+    if m1 is m:
+        Z.die('%s is this machine' % m)
+    pairs = []       # (port on m1, port on m, what)
     for ln in net.lines:
         if not net.line_active(ln) or ln['border']:
             continue
         a, b = net.impnum[ln['a']], net.impnum[ln['b']]
         for x, kx, y, ky in ((a, ln['ka'], b, ln['kb']), (b, ln['kb'], a, ln['ka'])):
-            if x.here and y.machine == m.name:
+            if x.machine == m1.name and y.machine == m.name:
                 pairs.append((net.port('modem', x.number, kx, x.mach), net.port('modem', y.number, ky, y.mach),
                               'line %d-%d' % (ln['a'], ln['b'])))
     for h in net.hosts:
         if not h.active:
             continue
         imp = net.impnum[h.imp]
-        if imp.here and h.machine == m.name:
+        if imp.machine == m1.name and h.machine == m.name:
             pairs.append((h.port('imp-host'), h.port('host-imp'), '%s - IMP %d' % (h.name, h.imp)))
-        elif h.here and imp.machine == m.name:
+        elif h.machine == m1.name and imp.machine == m.name:
             pairs.append((h.port('host-imp'), h.port('imp-host'), '%s - IMP %d' % (h.name, h.imp)))
     if not pairs:
-        print('no line or host link crosses between %s and %s' % (net.here, m))
+        others = [x.name for x in net.machines.values() if x is not m and x is not m1]
+        print('no line or host link crosses between %s and %s%s' % (
+            m1, m, ' (arpa probe %s %s for those between the two)' % (m.name, others[0])
+            if len(args) == 1 and others else ''))
         return
     secs = 6
-    mine = net.here.address or '127.0.0.1'
-    spec_here = ','.join('%d:%d' % (a, b) for a, b, _ in pairs)
-    spec_there = ','.join('%d:%d' % (b, a) for a, b, _ in pairs)
+    spec_1 = ','.join('%d:%d' % (a, b) for a, b, _ in pairs)
+    spec_2 = ','.join('%d:%d' % (b, a) for a, b, _ in pairs)
     res = {}
-    def there():
+
+    def side(key, mach, peer, spec):
+        if mach is net.here:
+            res[key] = Z.udp_probe(net.addr(mach, peer), spec, secs)
+            return
         try:
-            res['there'] = r.json(['_udp', mine, spec_there, str(secs)], timeout=secs + 25)
+            res[key] = R.Remote(net, mach).json(['_udp', net.addr(mach, peer), spec, str(secs)], timeout=secs + 25)
         except R.Unreachable as e:
-            res['there'] = {'error': str(e)}
-    t = threading.Thread(target=there)
+            res[key] = {'error': str(e)}
+    t = threading.Thread(target=side, args=('2', m, m1, spec_2))
     t.start()
     time.sleep(1.5)
-    res['here'] = Z.udp_probe(m.address, spec_here, secs)
+    side('1', m1, m, spec_1)
     t.join()
-    th = res['there']
-    if 'error' in th:
-        Z.die('the probe on %s did not run: %s' % (m, th['error']))
+    for k, mach in (('1', m1), ('2', m)):
+        if 'error' in res[k]:
+            Z.die('the probe on %s did not run: %s' % (mach, res[k]['error']))
     bad = 0
-    print('UDP between %s (%s) and %s (%s), %d s each way:' % (net.here, mine, m, m.address, secs))
+    print('UDP between %s (%s) and %s (%s), %d s each way:' % (m1, m1.address or '127.0.0.1', m, m.address, secs))
     for a, b, what in pairs:
-        h = res['here'].get(str(a), {})
-        x = th.get(str(b), {})
-        def word(e, frm):
+        h = res['1'].get(str(a), {})
+        x = res['2'].get(str(b), {})
+        def word(e):
             if e.get('error'):
                 return 'not tested (%s)' % e['error']
             return 'OK (%d datagrams)' % e['received'] if e.get('received') else 'NOTHING ARRIVED'
-        w1, w2 = word(x, net.here), word(h, m)
+        w1, w2 = word(x), word(h)
         if 'NOTHING' in w1 or 'NOTHING' in w2 or 'not tested' in w1 or 'not tested' in w2:
             bad += 1
-        print('  %-22s %s:%d -> %s:%d  %s' % (what, net.here, a, m, b, w1))
-        print('  %-22s %s:%d -> %s:%d  %s' % ('', m, b, net.here, a, w2))
-    t0 = time.time()
-    x = r.shell('date +%s.%N', timeout=10)
-    t1 = time.time()
-    try:
-        print('clock: %s is %+.2f s from here (an IMP status file older than 20 s counts as stale)' % (
-            m, float(x.stdout) - (t0 + t1) / 2))
-    except ValueError:
-        pass
+        print('  %-22s %s:%d -> %s:%d  %s' % (what, m1, a, m, b, w1))
+        print('  %-22s %s:%d -> %s:%d  %s' % ('', m, b, m1, a, w2))
+    for mach in (m1, m):
+        if mach is net.here:
+            continue
+        t0 = time.time()
+        x = R.Remote(net, mach).shell('date +%s.%N', timeout=10)
+        t1 = time.time()
+        try:
+            print('clock: %s is %+.2f s from here (an IMP status file older than 20 s counts as stale)' % (
+                mach, float(x.stdout) - (t0 + t1) / 2))
+        except ValueError:
+            pass
     if bad:
         print('\nSome directions failed.  If datagrams to %s do not arrive, its firewall may block them: on %s,\n'
               '  sudo firewall-cmd --add-port=%d-%d/udp      (and with --permanent to keep it)\n'
