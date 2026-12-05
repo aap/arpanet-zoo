@@ -404,6 +404,11 @@ class Cage(CageBase):
             return True, 'was at sim>; simulator left'
         txt = con.text(since=0).replace('\007', '')
         last = txt.rfind('IN OPERATION')
+        if not txt.strip():
+            # no record of the console at all: nothing says ITS is down, and
+            # leaving the simulator under a running ITS damages its packs
+            return False, 'the console record (%s) is empty or unreadable: not leaving the simulator; ' \
+                          'look at arpa console %s' % (con.raw, node.id)
         if 'SHUTDOWN COMPLETE' in txt[last:] or 'IN OPERATION' not in txt:
             # down already (or never up: DSKDMP or DDT)
             return quit_simh('ITS was not running')
@@ -429,9 +434,18 @@ class Cage(CageBase):
             if rx and not con.wait(rx, secs, since=m):
                 return False, 'no %r after %r (arpa console %s)' % (rx, keys, node.id)
             con.quiet(1, 5)
-        if not con.wait(r'SHUTDOWN COMPLETE', 400, since=m0):
-            return False, 'no SHUTDOWN COMPLETE within 400 s after LOCK 5KILL'
-        con.wait(r'BUGPC/', 20)
-        con.quiet(2, 10)
+        # 5KILL is five minutes of ITS's time; on a slow or loaded machine (a Pi)
+        # that is more of ours.  The simulator is only left once ITS has said
+        # SHUTDOWN COMPLETE *and* fallen into DDT (the BUGPC/ line): leaving
+        # it earlier, or with SIGTERM (arpa down --force), can leave the
+        # packs inconsistent (reported by Oscar Vermeulen, Dec 2026).
+        unsafe = ('ITS is still shutting down: do not use arpa down --force (the packs could be left '
+                  'inconsistent); watch arpa console %s and run arpa down %s again when it says '
+                  'SHUTDOWN COMPLETE' % (node.id, node.id))
+        if not con.wait(r'SHUTDOWN COMPLETE', 900, since=m0):
+            return False, 'no SHUTDOWN COMPLETE within 900 s after LOCK 5KILL; ' + unsafe
+        if not con.wait(r'BUGPC/', 120, since=m0):
+            return False, 'SHUTDOWN COMPLETE, but no DDT (BUGPC/) after 120 s; ' + unsafe
+        con.quiet(3, 20)
         return quit_simh('SHUTDOWN COMPLETE')
 
