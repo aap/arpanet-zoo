@@ -1,5 +1,5 @@
 {
-  "note": "mode A: one segment over two machines, control on vishnu; IMP 2 and SRI-AI on soma",
+  "note": "mode A: one segment over two machines, control on vishnu; IMP 2 and SRI-AI on soma; IMPs 16 and 11 and SU-AI (on since Dec 2026) stay on vishnu, so the line 2-16 crosses the LAN",
   "machines": {
     "vishnu": {"control": true, "address": "192.168.0.3"},
     "soma": {"ssh": "soma.local", "address": "192.168.0.14", "runtime": "/var/tmp/arpanet-zoo",

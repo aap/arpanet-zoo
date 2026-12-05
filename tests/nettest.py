@@ -1072,8 +1072,14 @@ def main(net, args):
     for n in ('bbn-tenex', 'sri-ai', 'utah-20'):
         if h(n):
             checks.append(('linux-telnet-' + n, lambda n=n: t.t_linux_telnet(h(n))))
-    # SU-AI (cages/waits) only when it is installed (arpa images fetch su-ai, or arpa install from the files)
-    for x in [x for x in H.values() if x.get('cage') == 'waits' and net.cage(x).installed(x)]:
+    # SU-AI (cages/waits, on by default) when it is installed and up; else said why not
+    wx = [x for x in H.values() if x.get('cage') == 'waits' and x.here and net.cage(x).installed(x)
+          and (Z.Proc(x).alive() or '--list' in args)]
+    for x in H.values():
+        if x.get('cage') == 'waits' and x not in wx and '--list' not in args:
+            print('(no SU-AI checks: %s is %s)' % (x.name, 'not installed: ' + net.cage(x).not_installed(x)
+                                                    if not net.cage(x).installed(x) else 'not up'))
+    for x in wx:
         checks.append(('linux-telnet-' + x.id, lambda x=x: t.t_linux_telnet(x)))
         if h('bbn-tenex'):
             checks.append(('telnet-bbn-tenex-' + x.id, lambda x=x: t.t_tenex_telnet_waits(h('bbn-tenex'), x)))

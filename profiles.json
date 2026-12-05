@@ -3,7 +3,7 @@
   "default": "single",
   "profiles": {
     "single": {
-      "description": "everything on this machine; MIT (IMP 6: MIT-MULTICS and the ITS hosts) part of our segment",
+      "description": "everything on this machine; MIT (IMP 6: MIT-MULTICS and the ITS hosts) part of our segment; SU-AI (WAITS) on IMP 11 via IMP 16",
       "overlays": []
     },
     "mit-foreign": {
@@ -17,10 +17,6 @@
     "west-on-soma": {
       "description": "the western IMPs (2, 34, 4, 12) and SRI-AI on soma, the rest here",
       "overlays": ["examples/west-on-soma.json"]
-    },
-    "su-ai": {
-      "description": "everything on this machine, plus SU-AI (WAITS, host 11) on IMP 11 via IMP 16: arpa images fetch su-ai gives its packs (or arpa install su-ai from the WAITS image and SAILDART's files: cages/waits/files-README.md)",
-      "overlays": ["examples/su-ai.json"]
     },
     "segment-mit": {
       "description": "the MIT segment alone (IMP 6, MIT-MULTICS and the ITS hosts), as its owner runs it; joined to ours by lines 12-6 and 6-31",
@@ -64,6 +60,10 @@
     "segment-mit-multics": {
       "alias": "segment-mit",
       "description": "MIT-MULTICS is on in examples/segment-mit.json now (Dec 2026): segment-mit-multics became segment-mit"
+    },
+    "su-ai": {
+      "alias": "single",
+      "description": "SU-AI and IMPs 16 and 11 are on in network.json now (Dec 2026): profile su-ai became the default, single"
     }
   }
 }

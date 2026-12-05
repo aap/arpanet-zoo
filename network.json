@@ -69,10 +69,10 @@
      "note": "the NCC's IMP: transit here; BBN's 1972 systems A and B (private tape: local overlay)"},
     {"number": 49, "site": "BBN", "pos": [57.0, 10.0], "note": "System C's IMP of 1975 (not in the 1972-73 map: hung on IMP 5)"},
     {"number": 50, "site": "BBN", "state": "planned", "note": "BBN-TENEXD; only in the host tables"},
-    {"number": 16, "site": "AMES", "state": "planned", "pos": [10.3, 7.9],
-     "note": "transit: STANFORD's way to SRI in the 1972-73 map; active with SU-AI (examples/su-ai.json)"},
-    {"number": 11, "site": "STANFORD", "state": "planned", "pos": [10.2, 5.0],
-     "note": "SU-AI's IMP; active with SU-AI (examples/su-ai.json)"}
+    {"number": 16, "site": "AMES", "pos": [10.3, 7.9],
+     "note": "transit: STANFORD's way to SRI in the 1972-73 map (examples/no-su-ai.json turns it off with SU-AI)"},
+    {"number": 11, "site": "STANFORD", "pos": [10.2, 5.0],
+     "note": "SU-AI's IMP (examples/no-su-ai.json turns it off with SU-AI)"}
   ],
 
   "lines": [
@@ -83,7 +83,7 @@
     {"imps": [6, 31], "note": "MIT-CCA"},
     {"imps": [31, 5], "note": "CCA-BBN"},
     {"imps": [5, 49], "note": "IMP 49 (1975) hung on BBN's IMP 5: artistic freedom"},
-    {"imps": [2, 16], "note": "SRI-AMES (1972-73 map); up when IMP 16 is active"},
+    {"imps": [2, 16], "note": "SRI-AMES (1972-73 map)"},
     {"imps": [16, 11], "note": "AMES-STANFORD (1972-73 map)"}
   ],
 
@@ -152,11 +152,11 @@
      "hardware": "KA10, 1 MW, four RP03 (pdp10-ka, set cpu its)",
      "needs": "the packs: arpa images fetch mit-ml (the release's image, from Oscar Vermeulen's reconstruction), or arpa install mit-ml from the ITS packs of github.com/obsolescence/arpanet mini/host198 (settings.its.mini)"},
     {"name": "SU-AI", "nicknames": ["SAIL"], "aliases": ["waits", "suai"],
-     "imp": 11, "host": 0, "state": "planned", "cage": "waits",
+     "imp": 11, "host": 0, "cage": "waits",
      "type": "WAITS", "server": true, "user": true, "new": true,
      "os": "WAITS 6.17/K (Stanford, 16 Aug 1974), its own NCP (IMPSER) and LOGGER/LISTNR/FTPS from SAILDART",
      "hardware": "KA10 with WAITS's two-segment mapping, three IBM 3330-2 packs, IMP interface at device 400 (pdp10-ka, set cpu waits)",
-     "needs": "turn it on with examples/su-ai.json (profile su-ai); the packs: arpa images fetch su-ai (the release's image), or arpa install su-ai from the WAITS image of Oscar Vermeulen's ARPANET reconstruction and the [NET,SYS] files from SAILDART (cages/waits/files-README.md)",
+     "needs": "the packs: arpa images fetch su-ai (the release's image), or arpa install su-ai from the WAITS image of Oscar Vermeulen's ARPANET reconstruction and the [NET,SYS] files from SAILDART (cages/waits/files-README.md).  Always throttled (about 3% of a core); reboot it after its IMP restarts (cages/waits/README.md).  examples/no-su-ai.json turns it off",
      "note": "host 11 = IMP 11 host 0, as in RFC 597 and the 1972-73 map"},
     {"name": "SUMEX-AIM", "imp": 56, "host": 0, "state": "offline", "cage": "tenex", "system": "sumex",
      "type": "TENEX", "server": true, "user": true, "new": true, "table": false,

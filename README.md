@@ -14,7 +14,7 @@ MIT and BBN, carry nine hosts of six kinds:
 | LINUX | IMP 49 host 2 = 177 = 261 octal | this computer: linux-ncp | — |
 | MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (his packs, in the release with credit) | KA10, ITS options, MIT IMP interface |
 | MIT-MULTICS | IMP 6 host 0 = 6 = 6 octal | Multics MR12.8 (2023), the public QuickStart, standing in for MIT's 1972 Multics; behind a Linux NCP front end (Multics speaks no NCP here) | DPS8M (a Honeywell DPS-8/M), linux-ncp's ncpd |
-| SU-AI (SAIL), optional | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (in the release with credit to both; `planned` until you turn it on: profile `su-ai`) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
+| SU-AI (SAIL) | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (in the release with credit to both) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
 
 The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
 Oscar's project): SRI (2) - LBL (34) - UTAH (4) - ILLINOIS (12) - MIT (6) -
@@ -22,13 +22,17 @@ CCA (31) - BBN (5); IMPs 34, 12, 31 and 5 have no hosts of ours and only
 carry traffic.  IMP 49, System C's IMP of 1975 (not on that map), hangs on
 BBN's IMP 5.  From the Linux host to UTAH-20 a message crosses 49-5-31-6-12-4.
 MIT can also be somebody else's segment (Oscar runs it: doc/for-oscar.md);
-then our net is cut in two without it.  SU-AI, Stanford's WAITS, is
-optional (it needs two more IMPs; its disks are in the release, or
-`cages/waits/files-README.md` for your own): `examples/su-ai.json` (profile `su-ai`)
-turns on IMP 11 (STANFORD) and IMP 16 (AMES) between it and SRI, as on the
-1972-73 map.  From the Linux host and from TENEX you can TELNET to it and
-log in as `NET,GUE`; its own user TELNET towards TENEX does not show the
-other side yet (`cages/waits/README.md` says what works).  MIT-MULTICS runs
+then our net is cut in two without it.  SU-AI, Stanford's WAITS, hangs
+on IMP 11 (STANFORD), which joins SRI's IMP 2 through IMP 16 (AMES), as on
+the 1972-73 map; it is on by default since December 2026 (before, profile
+`su-ai` turned it on: that name now means `single`), its disks are in the
+release (or `cages/waits/files-README.md` for your own), and
+`examples/no-su-ai.json` turns it and its two IMPs off.  WAITS cannot idle
+in the simulator: it always runs throttled, about 3% of a core.  From the
+Linux host and from TENEX you can TELNET to it and log in as `NET,GUE`;
+its own user TELNET towards TENEX does not show the other side yet, and
+after a restart of IMP 11 it must be rebooted (`cages/waits/README.md`
+says what works).  MIT-MULTICS runs
 Multics MR12.8 on DPS8M as host 6, with linux-ncp's ncpd as its NCP and a
 front end that takes each TELNET visitor to a Multics terminal line;
 visitors type `enter Guest` (`cages/multics/README.md`).  It is on by
@@ -50,6 +54,7 @@ around [tenex-zoo](https://github.com/aap/tenex-zoo).
 
     IMP 2   SRI    up
       |  mi1 ======= IMP 34   (up)
+      |  mi2 ======= IMP 16   (up)
       `-- h1 SRI-AI        102  up net on  SRI-AIC TENEX 1.33.23 (May 1975)
 
     IMP 34  LBL    up
@@ -93,6 +98,14 @@ around [tenex-zoo](https://github.com/aap/tenex-zoo).
     IMP 50  BBN    planned
       `-- h1 BBN-TENEXD    162  planned    BBN TENEX (1975)
 
+    IMP 16  AMES   up
+      |  mi1 ======= IMP 2   (up)
+      |  mi2 ======= IMP 11   (up)
+
+    IMP 11  STANFORD up
+      |  mi1 ======= IMP 16   (up)
+      `-- h0 SU-AI          13  up net on  WAITS 6.17/K (Stanford, 16 Aug 1974), it
+
     (SUMEX-AIM, 56 = 70 octal, offline: runs in tenex-zoo (sumex/run.sh), not networked)
 
 `arpa graph --dot | dot -Tsvg > net.svg` draws it with Graphviz.
@@ -120,11 +133,7 @@ release served from the same machine; from GitHub add the time of about
     ./arpa telnet utah-20        # LOGIN GUEST SECRET; LOGOUT
     ./arpa telnet mit-ai         # ITS: :LOGIN name, :USERS, :LOGOUT
     ./arpa telnet mit-multics    # enter Guest; help visitor; logout
-
-and, optionally, Stanford's WAITS with the two IMPs on its way:
-
-    ./arpa use su-ai && ./arpa images fetch && ./arpa up
-    ./arpa telnet su-ai          # LOGIN NET,GUE, a name; KJOB
+    ./arpa telnet su-ai          # WAITS: LOGIN NET,GUE, a name; KJOB
 
 `arpa images fetch` puts every disk image of the release that this
 configuration can use in place, checked by size and SHA-256 (section
@@ -754,7 +763,7 @@ against this configuration:
     MIT-DMS      disk     mit-dms.tar.xz 52.3 MB       available: arpa images fetch mit-dms
     MIT-AI       disk     mit-ai.tar.xz 52.5 MB        available: arpa images fetch mit-ai
     MIT-ML       disk     mit-ml.tar.xz 52.7 MB        available: arpa images fetch mit-ml
-    SU-AI                 su-ai.tar.xz 40.0 MB         not an active node of profile single (arpa use su-ai)
+    SU-AI        disk     su-ai.tar.xz 40.0 MB         available: arpa images fetch su-ai
 
 `arpa images fetch` (no node: every active node of the current profile
 that has an image and is not installed) downloads each file into
@@ -801,10 +810,9 @@ lost) or running.  `--keep` keeps the downloaded file.
 * **SU-AI**: the three 3330 packs and the monitor, as `arpa install su-ai`
   leaves them: the WAITS image of Oscar Vermeulen's reconstruction
   (`waits.zip`, `mini/host11.sh`) with WAITS's network programs
-  `[NET,SYS]` from **SAILDART** (saildart.org) restored onto them.  SU-AI is
-  `planned` by default: `arpa use su-ai`, then `arpa images fetch` takes it
-  too; `arpa images fetch su-ai` in another profile fetches it all the
-  same and says which profile turns it on.
+  `[NET,SYS]` from **SAILDART** (saildart.org) restored onto them.  In a
+  profile where SU-AI is off (`examples/no-su-ai.json`) `arpa images fetch
+  su-ai` fetches it all the same and says which profile has it on.
 
 Supplying your own files still works for each: `arpa install NODE` with
 the settings of "What each cage needs" makes the disks from scratch
@@ -827,8 +835,8 @@ tenex-zoo's checkout, and Multics is booted once).  Without `fetch`,
 ### Making a release (for the owner)
 
 On a machine with every publishable node installed from scratch (`arpa
-install bbn-tenex sri-ai mit-multics utah-20 mit-dms mit-ai mit-ml su-ai`,
-SU-AI in profile `su-ai`), each booted once to see it gets on the net, and
+install bbn-tenex sri-ai mit-multics utah-20 mit-dms mit-ai mit-ml su-ai`),
+each booted once to see it gets on the net, and
 halted:
 
     ./arpa images pack --manifest /var/tmp/arpanet-zoo-release2 [NODE...]
@@ -951,9 +959,9 @@ fetch` (or, before the upload, with `ARPA_IMAGES_URL` at a local
   "From an ITS".
 
 * **waits** — `pdp10-ka` (the same tree, with `patches/0005-0007`: the
-  WAITS IMP interface) and the packs: `arpa use su-ai` (or add
-  `examples/su-ai.json` to your profile), `arpa build`, `arpa images fetch
-  su-ai` (the release's: the WAITS image of Oscar's reconstruction with
+  WAITS IMP interface) and the packs (SU-AI is on by default since
+  December 2026; `examples/no-su-ai.json` turns it off): `arpa build`,
+  `arpa images fetch su-ai` (the release's: the WAITS image of Oscar's reconstruction with
   `[NET,SYS]` from SAILDART restored).  Or your own install: Lars
   Brinkhoff's pdp10-its-disassembler (`dart`, `cat36`: source
   `pdp10-its-disassembler`, built by `arpa build`) and the WAITS image of

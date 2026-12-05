@@ -7,22 +7,29 @@ the second machine; doc/design.md explains machines and segments, README.md
 says what to type.
 
 * `two-machines.json` (profile `two-machines`, mode A): IMP 2 and SRI-AI run
-  on soma, everything else on vishnu, one control.
+  on soma, everything else on vishnu, one control (the lines 2-34 and 2-16
+  cross the LAN).
 * `west-on-soma.json` (profile `west-on-soma`, mode A): the western IMPs of
   the backbone (SRI 2, LBL 34, UTAH 4, ILLINOIS 12) and SRI-AI on soma.
   UTAH-20 stays on vishnu (DEC's software stays here) and talks to IMP 4
-  across the LAN; so do the lines 12-6.  `arpa deploy soma` first.  Tested
+  across the LAN; so do the lines 12-6.  SU-AI and its IMPs 16 and 11 stay
+  on vishnu too (WAITS's packs on one machine, where `arpa images fetch`
+  puts them), so the line 2-16 crosses the LAN as well.  `arpa deploy soma` first.  Tested
   in Nov 2026 with soma's paths changed to a test runtime.
 * `mit-foreign.json` (profile `mit-foreign`, mode B, our side): IMP 6 and the
   MIT hosts belong to somebody else's segment, imported from
   `../peers/mit.json` (their `arpa export`; `peers/` is gitignored).  Our
   lines 12-6 and 6-31 become the joining lines.  Without their segment our
   net is cut in two between IMP 12 and IMP 31.
-* `su-ai.json` (profile `su-ai`): turns on SU-AI, WAITS on host 11 (IMP 11,
-  STANFORD), with IMP 16 (AMES) between it and IMP 2 (SRI), as in the
-  1972-73 map.  The WAITS image and SAILDART's network programs are the
-  user's own (`cages/waits/files-README.md`); add this overlay to a
-  profile of your own in `profiles.local.json` to combine it with others.
+* `no-su-ai.json`: turns SU-AI (WAITS on host 11, IMP 11 STANFORD,
+  `cages/waits/README.md`) off, with IMP 16 (AMES) between it and IMP 2
+  (SRI), which carry nothing else; for a machine that need not run WAITS
+  (always throttled, about 3% of a core).  It is on by default since
+  December 2026, in `network.json`.  Add it to a profile of yours in
+  `profiles.local.json`.
+* `su-ai.json`: empty now, kept for profiles that name it (it turned SU-AI
+  on when it was off by default).  The profile `su-ai` is an old name of
+  `single`.
 * `no-multics.json`: turns MIT-MULTICS (Multics MR12.8 on DPS8M behind a
   Linux NCP front end, host 0 of IMP 6, `cages/multics/README.md`) off,
   for a machine that cannot or need not run it; it is on by default since

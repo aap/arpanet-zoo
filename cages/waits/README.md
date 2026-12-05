@@ -7,8 +7,11 @@ The Stanford Artificial Intelligence Laboratory's PDP-10 system, WAITS, as
 LISTNR and FTPS of August 1974.  IMP 11 hangs on IMP 2 (SRI) through IMP 16
 (AMES), as in the 1972-73 map.
 
-SU-AI is `planned` in `network.json` (it needs IMPs 16 and 11, which carry
-nothing else): profile `su-ai` turns it on.  Its disks come ready from the
+SU-AI is on by default since December 2026, with IMPs 16 and 11, which
+carry nothing else (before, it was `planned` and profile `su-ai` turned it
+on; that name now means `single`).  `examples/no-su-ai.json` turns the
+three off, for a machine that need not run WAITS: it always runs throttled
+(below).  Its disks come ready from the
 release (`arpa images fetch su-ai`): the WAITS system image of Oscar
 Vermeulen's ARPANET reconstruction (github.com/obsolescence/arpanet,
 `mini/host11.sh` names the archive: three 3330 packs and the monitor) with
@@ -19,15 +22,16 @@ PiDP-10 project, for the `[NET,SYS]` files to SAILDART.
 
 ## Getting SU-AI running
 
-    ./arpa use su-ai              # or add examples/su-ai.json to a profile of yours
     ./arpa build                  # pdp10-ka with patches 0005-0007 (and dart, cat36 for an install)
-    ./arpa images fetch su-ai     # the ready packs (40 MB), nothing else needed
-    ./arpa up imp2 imp16 imp11 su-ai ...
+    ./arpa images fetch su-ai     # the ready packs (40 MB), nothing else needed (plain arpa images fetch takes it too)
+    ./arpa up                     # or only its way: arpa up imp2 imp16 imp11 su-ai ...
     ./arpa telnet su-ai           # from the Linux host: LOGIN NET,GUE, a name, then e.g. SYSTAT, KJOB
     ./arpa down su-ai
 
-(`arpa images fetch su-ai` in a profile where SU-AI is not on fetches it
-all the same and says `arpa use su-ai`.)
+Not installed, SU-AI is passed over by `arpa up` like any other node
+(`arpa status` says what to type).  `arpa images fetch su-ai` in a profile
+where SU-AI is off fetches it all the same and says which profile has it
+on.
 
 ### Installing from the files yourself
 

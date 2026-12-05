@@ -237,16 +237,17 @@ def run(t):
 
 
 def cages(t):
-    """The cages' image hooks against the real description (profile su-ai):
+    """The cages' image hooks against the real description (profile single):
     every node with a publishable disk has an entry in images.json; SU-AI,
-    planned by default, names the profile that turns it on; an ITS image
+    turned off by examples/no-su-ai.json, names the default profile, which
+    has it on; UTAH-10, planned in every profile, names none; an ITS image
     carries no path of the packing machine; a TOPS-20 image is refused
     without DEC's real boot.exb."""
     import arpazoo as Z
     run = os.path.join(t, 'run')
     os.environ['ARPA_RUN'] = run
     profiles, _ = Z.load_profiles()
-    net = Z.Net(Z.profile_files('su-ai', profiles))
+    net = Z.Net(Z.profile_files('single', profiles))
     man = I.load_manifest()
     missing = []
     for n in net.hosts:
@@ -256,10 +257,13 @@ def cages(t):
         if pol['kind'] == 'disk' and pol['publish'] and I.entry_for(man, n) is None:
             missing.append(n.name)
     result('manifest-covers-every-disk-node', not missing, 'no image for %s' % ', '.join(missing))
-    plain = Z.Net([os.path.join(Z.REPO, 'network.json')])
-    su = plain.find('su-ai')
-    note = I.inactive_note(plain, su)
-    result('inactive-node-names-its-profile', not su.active and 'arpa use su-ai' in note, note)
+    off = Z.Net([os.path.join(Z.REPO, 'network.json'), os.path.join(Z.REPO, 'examples', 'no-su-ai.json')])
+    su = off.find('su-ai')
+    note = I.inactive_note(off, su)
+    result('inactive-node-names-its-profile', not su.active and 'arpa use single turns it on' in note, note)
+    u10 = off.find('utah-10')
+    note = I.inactive_note(off, u10)
+    result('planned-node-names-no-profile', not u10.active and 'arpa use' not in note and 'overlay' in note, note)
 
     # ITS: installed.json in the image without this machine's paths
     n = net.find('mit-ai')

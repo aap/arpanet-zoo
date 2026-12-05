@@ -118,25 +118,34 @@ def policy(net, node):
 
 def profiles_with(node):
     """Names of the profiles in which NODE is active (for a node that is
-    not active in the current one: arpa use NAME turns it on)."""
+    not active in the current one: arpa use NAME turns it on); only the
+    default profile if it is one of them."""
     try:
-        profiles, _ = Z.load_profiles()
+        profiles, default = Z.load_profiles()
     except SystemExit:
         return []
     out = []
+    base = os.path.join(Z.REPO, 'network.json')
     for name, pr in profiles.items():
         on = None
-        for f in pr.get('overlays', []):
+        # network.json first (where a host without "state" is active), unless
+        # the profile is standalone (its first overlay is its base)
+        files = ([] if pr.get('standalone') else [base]) + pr.get('overlays', [])
+        for i, f in enumerate(files):
             try:
                 d = json.load(open(f))
             except (OSError, ValueError):
                 continue
             for h in d.get('hosts', []):
-                if str(h.get('name', '')).upper() == node.name.upper() and h.get('state'):
+                if str(h.get('name', '')).upper() != node.name.upper():
+                    continue
+                if h.get('state'):
                     on = h['state'] == 'active'
+                elif i == 0:
+                    on = True
         if on:
             out.append(name)
-    return out
+    return [default] if default in out else out
 
 
 def inactive_note(net, node):

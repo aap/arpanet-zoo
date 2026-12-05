@@ -1,10 +1,3 @@
 {
-  "note": "SU-AI on: WAITS (cages/waits) as host 11 on IMP 11 (STANFORD), which hangs on IMP 2 (SRI) through IMP 16 (AMES), as in the 1972-73 map.  Then arpa build and arpa images fetch su-ai (the release's packs); or, from scratch, settings.waits.dir in network.local.json (cages/waits/files-README.md) and arpa install su-ai.",
-  "imps": [
-    {"number": 16, "state": "active"},
-    {"number": 11, "state": "active"}
-  ],
-  "hosts": [
-    {"name": "SU-AI", "state": "active"}
-  ]
+  "note": "Obsolete, kept so that profiles naming it go on working: SU-AI and IMPs 16 and 11 are on in network.json since Dec 2026, so this overlay changes nothing.  examples/no-su-ai.json turns them off."
 }

@@ -1,0 +1,10 @@
+{
+  "note": "SU-AI off (planned, as before Dec 2026), with IMP 16 (AMES) and IMP 11 (STANFORD), which carry nothing else: for a machine that need not run WAITS (always throttled, about 3% of a core).  SU-AI stays in the host tables either way.  Add this overlay to a profile of yours in profiles.local.json.",
+  "imps": [
+    {"number": 16, "state": "planned"},
+    {"number": 11, "state": "planned"}
+  ],
+  "hosts": [
+    {"name": "SU-AI", "state": "planned"}
+  ]
+}
