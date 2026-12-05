@@ -1,5 +1,5 @@
 """The IMP cage: the original IMP program (IMP 3050, Sep 1973) on Open SIMH's
-H316 with the h316-udp and h316-eom patches.  Configuration: run/gen/impN.simh,
+H316 with the h316-udp, h316-eom, h316-status and h316-idle patches.  Configuration: run/gen/impN.simh,
 written by arpa gen (lib/arpazoo.py imp_config).  The IMP program and its
 generic configuration still live in tenex-zoo (net/impcode.simh,
 net/impconfig.simh, from github.com/obsolescence/arpanet); they should move

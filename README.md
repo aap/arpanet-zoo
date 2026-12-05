@@ -881,12 +881,26 @@ fetch` (or, before the upload, with `ARPA_IMAGES_URL` at a local
   `patches/h316-udp.patch` (UDP errors not fatal; the IMP repeats its ready
   line), `h316-eom.patch` (end of message with the last word, except for a
   message of exactly 32 bits — see below), `h316-status.patch` (the
-  interfaces' state in a file, for `arpa status`).  The IMP program and its
+  interfaces' state in a file, for `arpa status`), `h316-idle.patch` (the
+  IMP sleeps in its background loop: below).  The IMP program and its
   generic configuration (`impcode.simh`, `impconfig.simh`, from
   github.com/obsolescence/arpanet) are still taken from the tenex-zoo
   checkout's `net/`; they should move into this cage.  The three deposits
   into the IMP program are written, with their reasons, into each
   `run/gen/impN.simh`.
+  **Spare time**: the IMP program has no wait instruction; when it has
+  nothing to do it runs round its background loop.  By default an IMP
+  idles there (`set cpu idle=03360`, `h316-idle.patch`): it sleeps until
+  its next clock interrupt or the next message on a line or host interface,
+  and runs at a fixed 15 million instructions a second tied to the wall
+  clock (`dep cpu idleips`), about 1% of a core idle instead of the 25-30%
+  of tenex-zoo's `set throttle 15%`.  In network.local.json:
+
+      "settings": {"imp": {"idle": false}}            # throttle instead ("throttle": "15%")
+      "settings": {"imp": {"ips": 5000000}}           # the idling IMP's speed
+
+  An H316 built before the patch rejects the idle lines and stays at 15%
+  (`arpa build open-simh` rebuilds it, then restart the IMPs).
 * **tenex** — a tenex-zoo checkout (`run/ext/tenex-zoo`, at b2f1202 plus
   `patches/tenex-zoo.diff`), its own `setup.sh` for its submodules and
   tools, and the KA10 simulator (`ka10-simh`, aap's `fable/imp` at 5bd68975
@@ -983,6 +997,7 @@ local copies, an overlay can point each source at one (`"sources":
 | `h316-eom.patch` | the H316 | as tenex-zoo's, fixed: a message of exactly two words (a leader only, as the NOPs of ELF and ncpd) gets its end of message in the following empty transfer, because the IMP reads the leader in one two-word transfer and takes an end right after it as "less than 32 bits" (error in leader, `HISHRT`); before the fix every NOP of ELF and of ncpd was answered with an error. |
 | `h316-status.patch` | the H316 | `H316_STATUS=file`: host and modem interfaces' state, four times a simulated second |
 | `h316-udp.patch` | the H316 | tenex-zoo's, unchanged |
+| `h316-idle.patch` | the H316 (upstream candidate) | `SET CPU IDLE=addr` and register `IDLEIPS`: at that address of the IMP program's background loop, once round it since the last interrupt and nothing pending, the simulator sleeps (select on the UDP sockets) until the next RTC update the program can notice or a message, and counts the time as instructions at the fixed rate IDLEIPS, which the RTC then also uses; a busy CPU is held to that rate too |
 | `pdp11-ii.patch` | the PDP-11 | ELF's IMP interface (findings 27) |
 | `0001`-`0004` | ka10-simh | the TOPS-20 work's KL10 fixes and the AN20 (findings 28) |
 | `0005` | ka10-simh (all PDP-10 hosts) | IMP device in NCP mode: only the device unit reads messages from the IMP; before, the Ethernet unit, started by the first send, polled as well and read a new message over the one the host was still reading (WAITS lost 70 of 256 at boot).  `arpa test` with TENEX, ITS, TOPS-20, ELF and Linux passes with it as without |
