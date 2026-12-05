@@ -79,7 +79,8 @@ def probe(files, run, env=None):
 
 
 def arpa(args, files, run, env=None):
-    e = dict(os.environ, ARPA_RUN=run, ARPA_NETWORK=':'.join(files))
+    # ARPA_LINKS: never the user's own links.local.json (their links would change what a line's far end is)
+    e = dict(os.environ, ARPA_RUN=run, ARPA_NETWORK=':'.join(files), ARPA_LINKS=os.path.join(run, 'no-links.json'))
     e.update(env or {})
     return subprocess.run([os.path.join(REPO, 'arpa')] + args, env=e, capture_output=True, text=True,
                           cwd=REPO, timeout=120)
