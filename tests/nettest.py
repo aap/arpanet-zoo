@@ -323,6 +323,10 @@ class Test:
                     miss[i.number] = 'not running'
                     continue
                 age, d, _ = c.read_status(i)
+                pf = Z.Proc(i).file
+                if age is not None and os.path.exists(pf) and time.time() - age < os.path.getmtime(pf):
+                    miss[i.number] = 'no status file since it started'     # (that of its previous run)
+                    continue
                 rt = (d or {}).get('routes')
                 if rt is None:
                     unknown.append(i.number)
