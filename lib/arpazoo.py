@@ -943,7 +943,19 @@ class Net:
             if not default_all and not names:
                 die('which node? (or "all")')
             return [n for n in self.imps + self.hosts if include_inactive or n.active]
-        return [self.find(n) for n in names]
+        out = []
+        for name in names:
+            if name.startswith('@'):
+                # @MACHINE: the active nodes that run there (arpa down @soma)
+                if name[1:] not in self.machines:
+                    die('no machine %r (machines: %s)' % (name[1:], ', '.join(self.machines)))
+                out += [n for n in self.imps + self.hosts if n.active and not n.foreign and n.machine == name[1:]
+                        and n not in out]
+            else:
+                n = self.find(name)
+                if n not in out:
+                    out.append(n)
+        return out
 
     def lines_of(self, imp):
         """(k, peer, peer's k or None, line) for IMP's modem lines (ours)."""

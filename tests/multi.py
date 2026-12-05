@@ -199,7 +199,9 @@ class Multi(nettest.Test):
         try:
             if n is None:
                 return self.result(name, False, 'no active IMP of ours with a free host port for the dummy')
-            rc, out, err = r.run(['up', n.id], timeout=60)
+            if fnet.select(['@fake']) != [n]:
+                why.append('@fake selects %s' % fnet.select(['@fake']))
+            rc, out, err = r.run(['up', '@fake'], timeout=60)
             if rc:
                 return self.result(name, False, 'arpa up %s on the fake machine: rc %d %s' % (
                     n.id, rc, (out + err).strip()[-200:]))
@@ -255,7 +257,7 @@ class Multi(nettest.Test):
         finally:
             if r is not None and n is not None:
                 try:
-                    r.run(['down', n.id], timeout=60)
+                    r.run(['down', '@fake'], timeout=60)
                 except R.Unreachable:
                     pass
                 sock = os.path.join(work, 'run', 'tmux.sock')

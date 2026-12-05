@@ -35,6 +35,7 @@
 
 Several machines (doc/design.md, Machines; "machines" in the description):
   arpa machines                    the machines, whether ssh reaches them, what is deployed there
+  arpa up|down|status|log @MACHINE  the nodes that run on MACHINE (wherever a NODE list is taken)
   arpa deploy MACHINE [--sources] [--disks] [--dry-run]
                                    copy this checkout and what its nodes need there
   arpa probe MACHINE [MACHINE2]    do UDP datagrams get through between here (or MACHINE2) and there?
