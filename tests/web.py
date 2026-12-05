@@ -589,6 +589,7 @@ def do_browser(R, C, url):
     except Exception as e:
         return R.result('browser', None, 'no headless browser: %r' % e)
     mapwhy = []
+    logical = False
     try:
         b.open(url)
         time.sleep(1)
@@ -599,6 +600,7 @@ def do_browser(R, C, url):
         b.eval("select(S.topo.imps.find(i => i.config === 'active').id)")
         time.sleep(2.5)
         lamps = b.eval("document.querySelectorAll('#imp-body .cell').length")
+        logical = b.eval("document.getElementById('graph').classList.contains('logical')")
         mapwhy = map_input(b)
         con = b.contrast()
         if con['bad']:
@@ -617,8 +619,9 @@ def do_browser(R, C, url):
     if lamps != 9:
         why.append('IMP panel cells %s (want 9)' % lamps)
     why += mapwhy
-    R.result('browser', not why, '; '.join(why) or '%d nodes drawn, %d table rows, IMP panel 9 lamps, no errors; '
-             'wheel zoom, pan, node drag/reset, click while zoomed, panel handle; contrast ok' % (nodes, rows))
+    R.result('browser', not why, '; '.join(why) or '%d nodes drawn, %d table rows, IMP panel 9 lamps, no errors; %s'
+             'wheel zoom, pan, %sclick while zoomed, panel handle; contrast ok' % (
+                 nodes, rows, 'the logical map: ' if logical else '', '' if logical else 'node drag/reset, '))
 
 
 def map_input(b):

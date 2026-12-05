@@ -357,7 +357,7 @@ function lmLayout(level) {
       key: i.number, imp: i, x: P[i.number].x, y: P[i.number].y, r: 7,
       text: lab, label: { w: lab.length * L.imp * cw + 2, h: L.imp + 2 },
       rows, stack: rows.length ? { w: Math.round(w), h: rows.length * L.row + 1 } : null,
-      chip: hs.length && shown.length < hs.length + 1 ? { w: Math.round(('+' + hs.length).length * L.fs * cw + 2 * L.pad), h: L.row + 1 } : null,
+      chip: hs.length ? { w: Math.round(('+' + hs.length).length * L.fs * cw + 2 * L.pad), h: L.row + 1 } : null,
       prio: (ours ? 100 : 0) + rows.length, must: ours,
     };
   });

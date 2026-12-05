@@ -809,3 +809,8 @@ dl.facts .au { color: var(--accent); font-size: 11px; }
 .tchip { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; border: 1px solid transparent; padding: 0 2px; }
 .tchip:hover { border-color: var(--accent); }
 .alarm .bz.q { color: var(--muted); }
+/* the selected node's card: its buttons stay in view, the facts scroll */
+.sel-body { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.sel-body > dl.facts { flex: 0 1 auto; min-height: 36px; overflow: auto; }
+.sel-body > .evidence { flex: 0 0 auto; }
+.sel-body > .actions, .sel-body > .jobline, .sel-body > .sel-head { flex: 0 0 auto; }

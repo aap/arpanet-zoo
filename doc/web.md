@@ -228,6 +228,14 @@ The second round of the mock-ups of wip/ui/fullnet (A, D and E), for 42 and
   panel.  On by default beside the logical map when the map panel is at
   least 960 px wide; CONSOLES switches (remembered per profile).
 
+| | |
+|---|---|
+| ![](screenshots/32-logical-1973-live.png) | arpanet-1973, the default live set running (nine IMPs, SRI-AI, BBN-TENEX, LINUX): the whole map at 49 %, the live hosts named, the console tiles |
+| ![](screenshots/33-logical-1975-zoomed.png) | arpanet-1975 (made-up status) zoomed in: every host named, dark IMP 1 selected (DARK, no actions) |
+| ![](screenshots/34-lamps-1975-segments.png) | the lamp panel of the 1975 segments example: the alarm line (IMPs 12 and 47 on soma UNREACHABLE, MIT-ML SILENT, two islands) |
+| ![](screenshots/35-logical-1975-segments-1280x800.png) | the same on the logical map at 1280x800 (tiles off: the panel is narrow): IMP 12 and 47 with the amber ring of IMPs that would join the islands |
+| ![](screenshots/36-logical-1973-telnet-route.png) | TELNET LINUX → SRI-AI opened from the card: its route 49-5-31-6-12-4-34-21-2 in the accent colour |
+
 The page stays light at 60 IMPs: the placement is made once per text
 level and set of live hosts (30-35 ms for 1975), a refresh rebuilds the map's
 markup as a string and touches the DOM only when it changed; measured with
