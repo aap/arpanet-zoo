@@ -1090,6 +1090,13 @@ def c_deploy(net, args):
     for c, _, _, states, ns in plan:
         for path in states:
             rel = os.path.relpath(path, net.run)
+            if not os.path.exists(path):
+                # nothing installed here for it (yet): the others still go
+                owner = [n for n in ns if path in c.state_files(n)]
+                nid = owner[0].id if owner else 'NODE'
+                print('%s: %s NOT copied: not installed here (arpa images fetch %s, or arpa install %s, '
+                      'then deploy again)' % (m, rel, nid, nid), flush=True)
+                continue
             have = r.shell('test -e %s && echo yes' % shlex.quote(os.path.join(r.runtime, rel))).stdout.strip()
             if have and not o['--disks']:
                 print('%s: %s is there already: kept (--disks copies it again)' % (m, rel))

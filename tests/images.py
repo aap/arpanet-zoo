@@ -265,6 +265,16 @@ def cages(t):
     note = I.inactive_note(off, u10)
     result('planned-node-names-no-profile', not u10.active and 'arpa use' not in note and 'overlay' in note, note)
 
+    # a disk node of another machine (SRI-AI on soma), named: fetched here,
+    # where the image files and the full checkouts are (arpa deploy copies it)
+    two = Z.Net(Z.profile_files('two-machines', profiles))
+    said = []
+    I.fetch(two, ['sri-ai'], say=said.append, man={'images': [], 'release': 'test',
+                                                   '_file': os.path.join(Z.REPO, 'images.json')})
+    txt = ' | '.join(said)
+    result('remote-node-fetched-here', not two.find('sri-ai').here and 'installed here' in txt and
+           'arpa deploy soma' in txt and 'fetch there' not in txt, txt)
+
     # ITS: installed.json in the image without this machine's paths
     n = net.find('mit-ai')
     c = net.cage(n)

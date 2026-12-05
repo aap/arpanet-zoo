@@ -502,11 +502,16 @@ def fetch(net, names=None, force=False, keep=False, explicit=None, say=print, ma
         if c is None:
             say('%-12s no cage: nothing to fetch' % n.name)
             continue
-        if not n.here:
-            say('%-12s runs on machine %s: fetch there (arpa remote %s images fetch %s)' % (
-                n.name, n.machine, n.machine, n.id))
-            continue
         pol = policy(net, n)
+        if not n.here:
+            if pol['kind'] != 'disk':
+                say('%-12s runs on machine %s: fetch there (arpa remote %s images fetch %s)' % (
+                    n.name, n.machine, n.machine, n.id))
+                continue
+            # a disk image is installed here, where the image files and the
+            # full checkouts are; arpa deploy copies the disks to its machine
+            say('%-12s runs on machine %s: installed here, then copied there by arpa deploy %s%s' % (
+                n.name, n.machine, n.machine, ' --disks' if force else ''))
         installed = c.installed(n)
         if pol['kind'] == 'none':
             say('%-12s nothing to fetch: %s' % (n.name, pol['why']))
