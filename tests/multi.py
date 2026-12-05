@@ -476,24 +476,14 @@ def fake_machine(net, work):
     """NET with a made-up machine "fake" (its "ssh" runs the command here:
     FAKE_SSH in WORK/bin, which must come first in PATH) running a dummy host
     DUMMY-FAR (tests/dummy-cage) on an active IMP of ours; and that node."""
-    imps = [i for i in net.imps if i.active and not i.foreign]
-    spot = None
-    for i in imps:
-        used = {h.index for h in net.hosts if h.imp == i.number}
-        free = [k for k in range(4) if k not in used]
-        if free:
-            spot = (i.number, free[0])
-            break
-    if spot is None:
-        return None, None
     ov = os.path.join(work, 'fake-machine.json')
-    json.dump({'machines': {'fake': {'ssh': 'fake', 'address': '127.0.0.1', 'runtime': os.path.join(work, 'run'),
-                                     'repo': Z.REPO, 'portoffset': net.here.offset + 50}},
-               'hosts': [{'name': 'DUMMY-FAR', 'imp': spot[0], 'host': spot[1], 'machine': 'fake',
-                          'cage': os.path.join(Z.REPO, 'tests', 'dummy-cage'), 'type': 'TENEX', 'server': False,
-                          'user': True, 'new': True, 'note': 'arpa test --multi: console-stream'}]},
-              open(ov, 'w'))
-    fnet = Z.Net(net.files + [ov])
+    with open(ov, 'w') as f:
+        json.dump({'machines': {'fake': {'ssh': 'fake', 'address': '127.0.0.1', 'runtime': os.path.join(work, 'run'),
+                                         'repo': Z.REPO, 'portoffset': net.here.offset + 50}}}, f)
+    dummy = nettest.dummy_overlay(net, work, 'DUMMY-FAR', machine='fake', extra=[ov])
+    if dummy is None:
+        return None, None
+    fnet = Z.Net(net.files + [ov, dummy])
     return fnet, fnet.find('dummy-far')
 
 

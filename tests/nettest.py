@@ -227,6 +227,9 @@ def run_checks(t, checks, want, deadline=DEADLINE, trace=False):
                 fn()
             except Deadline:
                 t.result(c, False, 'no result within the deadline of %d s (arpa test --deadline SECS)' % deadline)
+            except SystemExit as e:
+                # (Z.die inside a check: its message is on stderr; the other checks still run)
+                t.result(c, False, 'arpa stopped it (exit %s)' % e.code)
             except Exception as e:
                 if trace:
                     import traceback
@@ -1158,8 +1161,12 @@ class Test:
 
     def t_dummy(self):
         """The cage mechanism with a cage from outside the repository: a
-        dummy host from tests/dummy-overlay.json, started, judged, stopped."""
-        ov = os.path.join(Z.REPO, 'tests', 'dummy-overlay.json')
+        dummy host as in tests/dummy-overlay.json (but on a free host port of
+        an IMP of this machine: a historical network has UTAH-TIP on 4/2),
+        started, judged, stopped."""
+        ov = dummy_overlay(self.net, os.path.join(self.net.run, 'tmp'))
+        if ov is None:
+            return self.result('dummy-cage', False, 'no IMP of this machine with a free host port')
         files = self.net.files + [ov]
         net = Z.Net(files)
         n = net.find('dummy')
@@ -1182,6 +1189,37 @@ class Test:
             ok, why = False, 'stop: %s, %s' % (msg, st['state'])
         Z.gen(self.net, quiet=True)          # the tables without the dummy again
         self.result('dummy-cage', ok, why)
+
+
+def dummy_overlay(net, work, name='DUMMY', machine=None, extra=()):
+    """An overlay (a file in WORK) with the dummy host of
+    tests/dummy-overlay.json called NAME, on the first free host port of an
+    active IMP of ours (of this machine, unless MACHINE is given: it runs
+    there, described in the overlays EXTRA); None when there is none."""
+    d = json.load(open(os.path.join(Z.REPO, 'tests', 'dummy-overlay.json')))
+    h = dict(d['hosts'][0], name=name, cage=os.path.join(Z.REPO, 'tests', 'dummy-cage'))
+    if machine:
+        h['machine'] = machine
+    os.makedirs(work, exist_ok=True)
+    ov = os.path.join(work, '%s.json' % name.lower())
+    import contextlib
+    import io
+    for i in net.imps:
+        if not i.active or i.foreign or (machine is None and not i.here):
+            continue
+        used = {x.index for x in net.hosts if x.imp == i.number}
+        for k in [k for k in range(4) if k not in used]:
+            h.update(imp=i.number, host=k)
+            with open(ov, "w") as f:
+                json.dump({"hosts": [h]}, f)
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    x = Z.Net(net.files + list(extra) + [ov])
+                    Z.host34(x, x.impnum[i.number])     # (an IMP serves 5 modems + 2 hosts, 4 + 3 or 3 + 4)
+                return ov
+            except SystemExit:
+                continue
+    return None
 
 
 def net_cage_media(net, node):
