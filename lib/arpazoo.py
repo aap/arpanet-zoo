@@ -1637,6 +1637,37 @@ dep 3623 000000
 dep 6512 101000
 """
 
+# The IMP program's idle loop for SET CPU IDLE (patches/h316-idle.patch): IRS
+# BACKX at 3360, executed once round the background loop.  Only if the code
+# loaded is that program (impcode.simh deposits this word there).
+IMP_IDLE_PC, IMP_IDLE_WORD = '03360', '025411'
+IMP_IPS = 15000000          # settings.imp.ips: how fast the idling IMP runs (the 15% throttle gave ~15M here)
+IMP_THROTTLE = '15%'        # settings.imp.throttle: without idling (as tenex-zoo's impconfig.simh)
+
+
+def imp_speed(net, code_dir):
+    """The lines of an IMP's configuration that set how the simulator spends
+    the IMP's spare time: by default it idles in the background loop
+    (settings.imp.idle), at settings.imp.ips instructions a second; else it
+    runs throttled (settings.imp.throttle).  An H316 built before the idle
+    patch rejects the two idle lines and keeps the throttle of impconfig.simh."""
+    idle = net.setting('imp', 'idle', True)
+    try:
+        code = open(os.path.join(code_dir, 'impcode.simh')).read()
+    except OSError:
+        code = ''
+    if idle and re.search(r'^de %s %s\s*$' % (IMP_IDLE_PC, IMP_IDLE_WORD), code, re.M):
+        ips = int(net.setting('imp', 'ips', IMP_IPS))
+        return ['; spare time: sleep in the background loop (IRS BACKX, %s) until an interrupt or a message;' %
+                IMP_IDLE_PC,
+                '; the machine runs at %d instructions a second, tied to the wall clock' % ips,
+                'set cpu idle=%s' % IMP_IDLE_PC,
+                'dep cpu idleips %d' % ips]
+    thr = net.setting('imp', 'throttle', IMP_THROTTLE)
+    return ['; spare time: %s' % ('throttled' if idle is False else
+                                  'throttled (no idle address known for this IMP program)'),
+            'set throttle %s' % thr]
+
 
 def imp_config(net, imp, code_dir):
     h34, mk, mh = host34(net, imp)
@@ -1681,6 +1712,7 @@ def imp_config(net, imp, code_dir):
             o.append('set hi%d %s' % (h.index + 1, opt))
         o.append('attach -u hi%d %d:%s:%d' % (h.index + 1, h.port('imp-host'), net.addr(imp.machine, h.machine),
                                               h.port('host-imp')))
+    o.extend(imp_speed(net, code_dir))
     o.append('go')
     return '\n'.join(o) + '\n'
 

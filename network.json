@@ -19,9 +19,10 @@
     },
     "open-simh": {
       "git": "https://github.com/open-simh/simh", "ref": "87eb7d5e",
-      "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/h316-status.patch", "patches/pdp11-ii.patch"],
+      "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/h316-status.patch", "patches/h316-idle.patch",
+                "patches/pdp11-ii.patch"],
       "make": ["h316", "pdp11"], "makeargs": ["TESTS=0"],
-      "note": "H316 (the IMPs) and PDP-11 (ELF, with the ISI/ANTS IMP interface II)"
+      "note": "H316 (the IMPs, idling in their background loop) and PDP-11 (ELF, with the ISI/ANTS IMP interface II)"
     },
     "tenex-zoo": {
       "git": "https://github.com/aap/tenex-zoo", "ref": "b2f1202",
