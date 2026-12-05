@@ -1,0 +1,31 @@
+--- a/H316/h316_hi.c	2026-12-05 18:33:09.095478216 +0100
++++ b/H316/h316_hi.c	2026-12-05 18:33:09.129825960 +0100
+@@ -812,13 +812,17 @@
+   //   The IMP's ready line is a level on the real interface, but over UDP it
+   // only travels when the IMP program touches the interface or sends a message.
+   // A host that starts (or restarts) later would never learn that the IMP is
+-  // up, so the state is repeated about once a second on every idle link.
++  // up, so the state is repeated once a second on every idle link.  (QUANTUM
++  // counts clock ticks of rtc_interval microseconds each: the time must be
++  // worked out with it.  A fixed 1000000 ticks, as it was, is 20 seconds at
++  // the IMP's INTERVAL=20 and 100 seconds at INTERVAL=100, and a host that
++  // restarts waits that long for the IMP to seem ready.)
+   static uint32 status_timer = 0;
+   static uint32 file_timer = 0;
+   uint32 i;
+   for (i = 1;  i <= HI_NUM;  ++i) hi_poll_tx(i, quantum);
+   status_timer += quantum;
+-  if (status_timer >= 1000000) {
++  if (status_timer >= 1000000UL / (rtc_interval ? rtc_interval : 1)) {
+     status_timer = 0;
+     for (i = 1;  i <= HI_NUM;  ++i) {
+       if ((PHIDB(i)->link != NOLINK) && (PHIDB(i)->txdelay == 0) && !PHIDB(i)->iloop) {
+@@ -828,7 +832,7 @@
+     }
+   }
+   file_timer += quantum;
+-  if (file_timer >= 250000) {file_timer = 0;  hi_write_status();}
++  if (file_timer >= 5000000UL / (rtc_interval ? rtc_interval : 1)) {file_timer = 0;  hi_write_status();}
+   return SCPE_OK;
+ }
+ 
