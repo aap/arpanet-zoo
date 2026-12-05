@@ -285,13 +285,21 @@ AMES through SRI-51, and STANFORD through AMES-I4).
 
 ## The web page
 
-The page draws a historical network as it draws network.json: the MAP
-layout uses `pos`; the dark IMPs are in the band below the map (as planned
-ones are), the dark hosts are dimmed boxes.  It loads, but at 60 IMPs and 86
-hosts it is a wall: the next round draws these networks (the fields for
-it: IMP `type`, `geo`, `pos`, `uncertain`, `extra`; host `tier`,
-`authenticity`, `history`, `note`; line `satellite`; top-level `history`,
-`live`, `islands`).
+The page opens a historical network on its **logical map** (doc/web.md,
+"The full network"): all 42 or 60 IMPs where the BBN map has them, TIPs
+square, the Pluribus a triangle, the satellite circuits zig-zag, our IMP 49
+and its line to IMP 5 (1973) marked as not on the map; the live hosts named
+while the whole map is in view, every host once zoomed in; dark nodes dim
+and without actions, a host's card with its `authenticity` and `history`.
+The foot line says which running IMPs form islands and which dark IMPs
+would join them (from the status as it is, the same reckoning as `islands`
+of `arpa list --json`, which is the description's).  The **lamp panel** is
+the NCC's view of all IMPs at once, with an alarm line; the **console
+tiles** beside the map show what runs.  The fields drawn: IMP `type`, `pos`,
+`place`, `uncertain`, `extra`, `map_name`; host `tier`, `authenticity`,
+`history`, `note`; line `satellite`, `extra`; `history` (the map's title in
+the tooltips), `islands`.  `geo` is not drawn (a geographic view was mock-up
+B, not taken).
 
 ## What was run (December 2026)
 

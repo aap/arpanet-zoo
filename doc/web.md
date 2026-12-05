@@ -69,6 +69,15 @@ network at once.
   by hand.  The automatic layout stays the default: the hints are not used
   unless MAP is pressed.  Another profile starts with the whole network in
   view.
+* **The full network** (`web/fullnet.js`) — for a description with many
+  IMPs, most of them dark (the historical networks of doc/historical.md):
+  three views beside and instead of the graph, described in the next
+  section: the **logical map** (the map view of a description whose IMPs
+  have a `pos`; the historical ones start with it, the others with the graph;
+  LOGICAL MAP / GRAPH in the map's title switches, remembered per profile),
+  the **lamp panel** (the tab *Lamps* beside *The network*) and the
+  **console tiles** (CONSOLES: a column beside the map).  LARGER in the
+  map's title gives the map the whole left column.
 * **The panel handles** — between the map and the terminal, the terminal
   and the operator log, and the two columns: drag to resize (the arrow keys
   on a focused handle move it by 20 px), double-click to go back to the
@@ -157,6 +166,75 @@ overlay (unknown cages included) are drawn by the same rules, planned and
 offline ones too; buttons depend on what the cage offers (a terminal port,
 a simulator console).
 
+## The full network: logical map, lamps, console tiles
+
+The second round of the mock-ups of wip/ui/fullnet (A, D and E), for 42 and
+60 IMPs of which a few run:
+
+* **Logical map** — every IMP where BBN's logical map has it (`pos`, scaled
+  to the panel; the page fits the whole map, the wheel zooms, a drag pans,
+  FIT or 0 or a double-click goes back; no placing by hand here: the map is
+  the layout).  An IMP is a circle, a TIP a square, a Pluribus a triangle; a
+  satellite circuit is the zig-zag of the BBN maps; an IMP or line of ours
+  that is not on the historical map (`extra`) has a dotted ring, its line is
+  an arc beside the straight way.  Every host is a box on a stub, put where
+  it covers no other text, box or line (a greedy placer: the IMP labels
+  first, then the host stacks, the live ones first; a label that would
+  overlap is left out rather than drawn over another; its IMP's tooltip
+  still says it).  The text is in map units, so the page draws it in levels:
+  while the whole network is in view the text is larger and only the live
+  hosts (ours and other segments') are named, the others counted ("+3");
+  zoomed in to about 90 % every host is named, by the selector in the
+  title: its name, its machine (the source's computer, as BBN drew them), or
+  only the live ones.  Colours and strokes: ours lit (filled green), ours
+  down (a bright outline), booting amber, halted orange; planned (described,
+  no cage) dashed; dark (historical) dim grey with a thin outline; another
+  segment's violet dashed (seen: filled); unreachable red dashed.  Lines: up
+  thick green, half amber dashed, down red dotted, dark thin.  Hovering an
+  IMP keeps its lines, its neighbours and its hosts and dims the rest.  A
+  click selects (the host or IMP card on the right, with its actions; the
+  IMP panel); a dark node's card says DARK and offers no action, a planned
+  one PLANNED, another segment's TELNET and FTP only.  A host's card says
+  what it is beside history (`authenticity`: REAL, EARLIER, LATER,
+  STAND-IN, EXTRA) and the source's entry (`history`); an IMP's its type,
+  place and what is uncertain.  The foot line: the **islands** — groups of
+  running IMPs (ours, and other segments' that our IMPs see) that reach
+  each other along the description's lines, from the status as it is now —
+  and for each pair of islands the IMPs that would join them if they ran
+  (a button: their path drawn on the map in amber; those IMPs get an amber
+  ring); then the legend.
+* **Lamps** — the NCC's view: every IMP a row (sort by NUMBER, LIVE first,
+  or REGION, west to east), a lamp for the IMP, a pair of lamps per line (left:
+  this IMP hears the neighbour, right: the neighbour hears this IMP — each
+  from that IMP's own status, `lines` of `arpa status`: "receiving" lit,
+  "silent" red, not running dim; a line to another segment's IMP has only
+  our end), a lamp per host.  The alarm line lists what needs attention,
+  from the status only: nodes of ours that should run and do not (DOWN,
+  HALTED, UNKNOWN, UNREACHABLE), NET OFF, a host its IMP sees not ready,
+  lines half or down with an end of ours running, a running IMP without a
+  route to a live IMP of its island, islands, other segments' hosts SILENT,
+  stale host tables (`host_tables` of the status), machines that do not
+  answer, and (dim) the active nodes that are not installed.  A click on a
+  row, a lamp or an alarm selects the node.
+* **Console tiles** — everything that runs, grouped by IMP (in the map's
+  order): our running hosts as small tiles with the last three lines of
+  their console; another segment's hosts as a tile with the screen of a
+  TELNET session of this page to them, else a line with their lamp, like
+  ours that do not run.  The screens come from `GET /api/screens` (below),
+  every 3 s for the tiles in view while the page is visible (10 s hidden),
+  one request for all of them; a console on another machine shows its last
+  console lines of the operator log instead (no ssh per tile).  A click
+  selects the host and shows its console (or the session) in the terminal
+  panel.  On by default beside the logical map when the map panel is at
+  least 960 px wide; CONSOLES switches (remembered per profile).
+
+The page stays light at 60 IMPs: the placement is made once per text
+level and set of live hosts (30-35 ms for 1975), a refresh rebuilds the map's
+markup as a string and touches the DOM only when it changed; measured with
+1975 (60 IMPs, 86 hosts) and nine IMPs and three hosts running: first full
+draw 0.15 s after the page was requested, a refresh 8 ms on average, idle
+(polling) 3 % of a core in headless Chromium.
+
 ## API
 
 All JSON.  POSTs need the header `X-Arpa-Token` (below); so do the reads of
@@ -184,6 +262,7 @@ terminal, job), 409 (the node is busy with another job).
 | `POST /api/term/ID/simh` `{"confirm": true}` | the simulator's break character, for its sim> prompt |
 | `POST /api/term/ID/close` | end a session (not a console: 400) |
 | `POST /api/command` `{"line": "up sri-ai"}` | the command bar: `{ok, message, job?, jobs?, term?, select?}` |
+| `GET /api/screens?ids=ID[,ID]&rows=N` | the console tiles: `{screens: {ID: {lines, hash, alive}}}`, the last N (≤ 12, default 4) lines that say something up to the cursor, plain text cut to 60 columns, for up to 40 terminals; one capture per terminal and second at most, whoever asks; `{remote: true, machine}` for a console on another machine (not fetched), `{missing: true}` for none |
 | `POST /api/clienterror` | the page reports its JavaScript errors here; `GET /api/clienterrors` lists them |
 | `POST /api/ftp` `{"node", "op": "list\|get\|put", "user", "password", "account", "directory", "name", "mode": "text\|binary", "data"}` | one FTP operation through ncp-ftp on the Linux host (202 `{id, url}`): login, then `dir [<DIR>]`, `get <DIR>NAME`, `put … <DIR>NAME`, bye; 400 for a host without an FTP server, a name with blanks or control characters (each must be one word of the client's command line), the Linux host or the target not up; 409 while another operation runs.  `name`: the file (get, put; for list optional); `data`: the text to put |
 | `GET /api/ftp/ID`, `GET /api/ftp` | `{id, node, host, op, args, directory, state: running\|done\|failed, rc, error, seconds, lines: [the dialogue], result: {ok, why, listing: [lines], octets}, file: {name, size, mode, url}}` |
@@ -267,6 +346,19 @@ pointer, a drag pans, a click selects while zoomed, a node dragged is
 remembered and RESET LAYOUT forgets it, a panel handle resizes and its
 double-click resets; no text below 2.5:1 contrast.  Needs the network up for
 the terminal and FTP checks (they say SKIP otherwise).
+
+The `fullnet` check (`arpa test --web --fullnet-only [--shots DIR]` alone,
+about 75 s; `--no-fullnet` leaves it out) needs no simulators: for
+arpanet-1973, arpanet-1975 and the 1975 segments example it starts a server
+of its own with a made-up status (`tests/webfixture.py`: our nodes up, a
+remote machine's unreachable, other segments' seen, one host booting, one
+down, one silent; no ssh from it), and in headless Chromium at 1600x1000 and
+1280x800 checks the logical map (every IMP drawn, no two texts overlapping,
+none below 8.5 px, the contrast), a real click on a running host (selected,
+with actions) and on a dark IMP (selected, no actions), the zoomed-in map
+(every host named, still no overlap), the lamp panel (a row per IMP, the
+alarm line, a click selects), the console tiles (the running hosts), no
+sideways scroll, no JavaScript errors.
 
 `tests/webshot.py` drives headless Chromium over `--remote-debugging-pipe`
 (standard library): screenshots after the page has its data (the long
@@ -386,7 +478,7 @@ there when it starts).
 * Status comes from `arpa status`'s judgement, every 2 s; booting systems
   can show UP, NET OFF for a while before NET ON.
 
-## Without simulators: a recorded status
+## Without simulators: a recorded or made-up status
 
     curl -s http://127.0.0.1:18400/api/status > /tmp/fixture/status.json     # once, with the net up
     ARPA_WEB_FIXTURE=/tmp/fixture ./arpa web --port 18401
@@ -397,3 +489,15 @@ bridges with nothing running, for working on the page and its screenshots
 on a loaded machine.  The description (topology, profiles) is still read
 live; terminals, the IMP panel's counters and jobs of course are not
 recorded.
+
+Or made up from the description, for states that need machines or other
+people's segments (`tests/webfixture.py`; `--booting`, `--down`, `--silent
+NAME` change one node):
+
+    ARPA_NETWORK=networks/arpanet-1975.json:examples/arpanet-1975-segment-aap.json \
+        python3 tests/webfixture.py /tmp/fixture/status.json --booting UTAH-20 --silent MIT-ML
+    ARPA_NETWORK=... ARPA_WEB_FIXTURE=/tmp/fixture/status.json ./arpa web --port 18401
+
+(a description that names other machines makes the server look at them
+over ssh for their logs only when the status says they answer; the made-up
+one says they do not.)

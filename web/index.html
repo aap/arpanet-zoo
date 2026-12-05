@@ -7,6 +7,7 @@
 <title>ARPANET · arpa web</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<script src="fullnet.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -28,19 +29,35 @@
 
   <div class="left">
     <section class="panel network" id="p-net">
-      <h2 class="panel-title"><span>The network</span>
+      <h2 class="panel-title"><span class="tabs net-views">
+          <button type="button" class="tab on" data-nv="map" title="the network: the map of the IMPs and hosts">The network</button>
+          <button type="button" class="tab" data-nv="lamps" title="the lamp panel: every IMP a row, a lamp per line direction and per host, and what needs attention">Lamps</button>
+        </span>
         <span class="graph-tools" id="graph-tools">
           <span class="moved" id="g-moved" hidden title="nodes placed by hand in this profile (remembered by this browser)">hand layout</span>
+          <select id="g-labels" class="small" hidden aria-label="host labels" title="what the host boxes of the logical map say (zoomed in; zoomed out, only the live hosts are named)">
+            <option value="names">names</option><option value="machines">machines</option><option value="live">live only</option>
+          </select>
           <span class="zoomv" id="g-zoom" title="zoom: wheel or pinch over the map, + and - keys; drag the background to pan">100%</span>
           <button type="button" class="small" id="g-out" title="zoom out (- key)" aria-label="zoom out">−</button>
           <button type="button" class="small" id="g-in" title="zoom in (+ key)" aria-label="zoom in">+</button>
           <button type="button" class="small" id="g-fit" title="the whole network in view (0 key, or double-click the background)">FIT</button>
           <button type="button" class="small" id="g-map" title="place the IMPs by the pos hints of the description (Oscar's 60x20 map of the topology file), their hosts around them; then drag to taste">MAP</button>
           <button type="button" class="small" id="g-reset" title="forget the positions dragged by hand in this profile: back to the automatic layout">RESET LAYOUT</button>
+          <button type="button" class="small" id="g-kind" hidden>LOGICAL MAP</button>
+          <button type="button" class="small" id="g-tiles" title="the console tiles beside the map: everything that runs, grouped by IMP">CONSOLES</button>
+          <button type="button" class="small" id="g-max" title="the map over the whole left column (the terminal and the log hidden)">LARGER</button>
         </span></h2>
-      <div class="graph-wrap" id="graph-wrap" tabindex="0" aria-label="the network map: drag the background to pan, drag a node to move it, wheel to zoom; keys + - 0 and the arrows">
-        <div class="graph-empty" id="graph-empty" hidden></div>
-        <svg id="graph" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The network"></svg>
+      <div class="net-body">
+        <div class="net-main">
+          <div class="graph-wrap" id="graph-wrap" tabindex="0" aria-label="the network map: drag the background to pan, drag a node to move it, wheel to zoom; keys + - 0 and the arrows">
+            <div class="graph-empty" id="graph-empty" hidden></div>
+            <svg id="graph" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The network"></svg>
+          </div>
+          <div class="lamps" id="lamps" hidden></div>
+          <div class="net-foot" id="net-foot" hidden></div>
+        </div>
+        <aside class="tiles" id="tiles" hidden aria-label="console tiles"></aside>
       </div>
     </section>
     <div class="split-h" data-split="net" tabindex="0" role="separator" aria-orientation="horizontal" title="drag: the height of the map and the terminal; double-click: back to the default"></div>

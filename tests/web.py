@@ -39,6 +39,20 @@ the end.  Checks, each a PASS/FAIL line:
               it, a click on a node selects it while zoomed, a panel handle dragged
               resizes the panels; no text darker than 2.5:1 against its background
 
+  fullnet     the full-network views (web/fullnet.js) on the historical networks,
+              without simulators: for arpanet-1973, arpanet-1975 and the 1975 segments
+              example (examples/arpanet-1975-segment-aap.json: other people's segments,
+              a machine that does not answer) a server of its own with a made-up status
+              (tests/webfixture.py, ARPA_WEB_FIXTURE; no ssh), the page in headless
+              Chromium at 1600x1000 and 1280x800: the logical map drawn with every IMP,
+              no two texts overlapping, none smaller than 8.5 px, none below 2.5:1
+              contrast; a real click on a running host selects it with its actions, on a
+              dark host selects it without any; zoomed in, every host named and still no
+              overlap; the lamp panel has a row per IMP and an alarm line, a click on a
+              row selects; the console tiles show the running hosts; no page scroll
+              sideways; no JavaScript errors.  --shots DIR keeps the screenshots;
+              --fullnet-only runs only this check, --no-fullnet skips it
+
 The terminal, session and log checks need a TENEX that is up; the up/down
 check needs its node's IMP up.  Checks that cannot run say SKIP.
 """
@@ -182,9 +196,16 @@ def start_server(port):
 
 def main(net, args):
     url, nodearg, updown, browser = None, None, True, True
+    fullnet, only, shots = True, False, None
     it = iter(args)
     for a in it:
-        if a == '--url':
+        if a == '--no-fullnet':
+            fullnet = False
+        elif a == '--fullnet-only':
+            only = True
+        elif a == '--shots':
+            shots = next(it)
+        elif a == '--url':
             url = next(it)
         elif a == '--node':
             nodearg = next(it)
@@ -192,6 +213,14 @@ def main(net, args):
             updown = False
         elif a == '--no-browser':
             browser = False
+    if only:
+        R = Run()
+        t0 = time.time()
+        t_fullnet(R, shots)
+        ok = sum(1 for _, o in R.results if o)
+        bad = sum(1 for _, o in R.results if o is False)
+        print('%d PASS, %d FAIL, %d SKIP in %d s' % (ok, bad, sum(1 for _, o in R.results if o is None), time.time() - t0))
+        return 1 if bad else 0
     server = None
     if url is None:
         server, url = start_server(free_port())
@@ -200,6 +229,10 @@ def main(net, args):
     t0 = time.time()
     try:
         run(R, net, url, nodearg, updown, browser)
+        if fullnet and browser:
+            t_fullnet(R, shots)
+        elif not fullnet:
+            R.result('fullnet', None, '--no-fullnet')
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -592,6 +625,8 @@ def map_input(b):
     """The map and the panels with real input events (webshot's mouse)."""
     why = []
     js = lambda e: b.eval(e)
+    if js("document.getElementById('graph').classList.contains('logical')"):
+        return map_input_logical(b)
     # a host box on the map, its centre on the screen
     hid = js("(() => { const g = document.querySelector('#graph .g-node[data-drag] .box'); return g && g.parentNode.dataset.id; })()")
     if not hid:
@@ -655,6 +690,227 @@ def map_input(b):
     if js("PZ.net === undefined && !document.getElementById('screen').classList.contains('sized-net')") is not True:
         why.append('double-click on the handle did not reset')
     return why
+
+
+def map_input_logical(b):
+    """The logical map (no hand layout there: the IMPs are where the map has
+    them): the wheel zooms around the pointer, a drag of the background pans,
+    a click on an IMP selects it while zoomed, a panel handle resizes."""
+    why = []
+    js = lambda e: b.eval(e)
+    iid = js("(() => { const g = document.querySelector('#graph .limp-g'); return g && g.dataset.id; })()")
+    sel = '#graph [data-id="%s"] .lmk' % iid
+    c = b.centre(sel)
+    under = ("(() => { const v = curView(); const r = document.getElementById('graph').getBoundingClientRect(); "
+             "return [v.x + (%f - r.left) / v.s, v.y + (%f - r.top) / v.s, v.s]; })()" % (c[0], c[1]))
+    u0 = js(under)
+    b.wheel(c[0], c[1], -200)
+    time.sleep(0.6)
+    u1 = js(under)
+    if not u1[2] > u0[2] * 1.2:
+        why.append('wheel: scale %s -> %s' % (u0[2], u1[2]))
+    if abs(u1[0] - u0[0]) > 0.5 or abs(u1[1] - u0[1]) > 0.5:
+        why.append('zoom not around the pointer: map point %s -> %s' % (u0[:2], u1[:2]))
+    v1 = json.loads(js('JSON.stringify(curView())'))
+    r = json.loads(js("JSON.stringify(document.getElementById('graph').getBoundingClientRect())"))
+    x0, y0 = r['left'] + 6, r['top'] + r['height'] - 6
+    hit = js("(() => { const e = document.elementFromPoint(%d, %d); return e && e.closest('[data-id]') ? 'node' : 'bg'; })()" % (x0, y0))
+    if hit == 'bg':
+        b.drag(x0, y0, x0 + 80, y0 + 40)
+        time.sleep(0.4)
+        v2 = json.loads(js('JSON.stringify(curView())'))
+        if abs((v1['x'] - v2['x']) * v2['s'] - 80) > 2 or abs((v1['y'] - v2['y']) * v2['s'] - 40) > 2:
+            why.append('pan: %s -> %s' % (v1, v2))
+    js("select(S.topo.hosts[0].id)")
+    c = b.centre(sel)
+    b.click(c[0], c[1])
+    time.sleep(0.6)
+    if js('S.sel') != iid:
+        why.append('click on %s while zoomed selected %s' % (iid, js('S.sel')))
+    js('fitGraph()')
+    h0 = js("document.getElementById('p-net').offsetHeight")
+    hc = b.centre('[data-split="net"]')
+    b.drag(hc[0], hc[1], hc[0], hc[1] - 60)
+    time.sleep(0.3)
+    h1 = js("document.getElementById('p-net').offsetHeight")
+    if abs(h0 - 60 - h1) > 2:
+        why.append('handle: map %s -> %s px' % (h0, h1))
+    b.click(hc[0], hc[1] - 60, count=2)
+    time.sleep(0.3)
+    return why
+
+
+# -- the full-network views on the historical networks, from made-up states
+FULLNET = [
+    ('1973', ['networks/arpanet-1973.json'], ['--down', 'UTAH-20']),
+    ('1975', ['networks/arpanet-1975.json'], ['--booting', 'MIT-DMS', '--down', 'MIT-ML']),
+    ('1975-segments', ['networks/arpanet-1975.json', 'examples/arpanet-1975-segment-aap.json'],
+     ['--booting', 'UTAH-20', '--silent', 'MIT-ML']),
+]
+
+
+def t_fullnet(R, shots=None):
+    import shutil
+    import tempfile
+    try:
+        import webshot
+        os.environ.setdefault('WEBSHOT_TMP', '/var/tmp')
+    except Exception as e:
+        return R.result('fullnet', None, 'no headless browser: %r' % e)
+    if not (shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')):
+        return R.result('fullnet', None, 'no headless browser')
+    repo = os.path.dirname(HERE)
+    work = tempfile.mkdtemp(prefix='arpa-fullnet-', dir=os.environ.get('WEBSHOT_TMP'))
+    # no ssh from these servers: the segments example names machines that may be real
+    nossh = os.path.join(work, 'bin')
+    os.makedirs(nossh)
+    with open(os.path.join(nossh, 'ssh'), 'w') as f:
+        f.write('#!/bin/sh\necho "arpa test --web: no ssh from the fullnet check" >&2\nexit 255\n')
+    os.chmod(os.path.join(nossh, 'ssh'), 0o755)
+    with open(os.path.join(work, 'runtime.json'), 'w') as f:
+        json.dump({'runtime': os.path.join(work, 'run')}, f)
+    if shots:
+        os.makedirs(shots, exist_ok=True)
+    why = []
+    notes = []
+    try:
+        for name, files, mods in FULLNET:
+            env = dict(os.environ, PATH=nossh + os.pathsep + os.environ.get('PATH', ''),
+                       ARPA_NETWORK=':'.join([os.path.join(repo, f) for f in files] + [os.path.join(work, 'runtime.json')]))
+            env.pop('ARPA_WEB_FIXTURE', None)
+            fx = os.path.join(work, 'status-%s.json' % name)
+            subprocess.run([sys.executable, os.path.join(HERE, 'webfixture.py'), fx] + mods, env=env, check=True,
+                           capture_output=True)
+            env['ARPA_WEB_FIXTURE'] = fx
+            port = free_port()
+            p = subprocess.Popen([sys.executable, os.path.join(repo, 'arpa'), 'web', '--port', str(port)], env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                line = p.stdout.readline().decode()
+                m = re.search(r'(http://\S+)', line)
+                if not m:
+                    why.append('%s: arpa web did not start: %r' % (name, line))
+                    continue
+                st = json.load(open(fx))
+                for size in ((1600, 1000), (1280, 800)):
+                    w = fullnet_page(webshot, m.group(1), name, size, st, shots)
+                    why += ['%s %dx%d: %s' % (name, size[0], size[1], x) for x in w[0]]
+                    notes.append(w[1])
+            finally:
+                p.terminate()
+                try:
+                    p.wait(10)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    R.result('fullnet', not why, '; '.join(why[:8]) or 'logical map, lamps, tiles of %s; %s' % (
+        ', '.join(n for n, _, _ in FULLNET), '; '.join(notes[:3])))
+
+
+def fullnet_page(webshot, url, name, size, st, shots):
+    why = []
+    b = webshot.Browser(*size)
+    js = lambda e: b.eval(e)
+    tag = '%s-%dx%d' % (name, size[0], size[1])
+    note = ''
+    try:
+        b.open(url)
+        time.sleep(1)
+        js('localStorage.clear(), location.reload()')
+        time.sleep(6)
+        if not js("document.getElementById('graph').classList.contains('logical')"):
+            return ['not the logical map'], note
+        n_imps = js('S.topo.imps.length')
+        drawn = js("document.querySelectorAll('#graph .limp-g').length")
+        if drawn != n_imps:
+            why.append('%s of %s IMPs drawn' % (drawn, n_imps))
+        c = json.loads(js('JSON.stringify(lmCheck())'))
+        if c['noverlaps']:
+            why.append('fitted: %d texts overlap: %s' % (c['noverlaps'], c['overlaps'][:3]))
+        if c['minPx'] < 8.5:
+            why.append('fitted: text of %s px' % c['minPx'])
+        note = '%s fitted at %d%%: %d texts, smallest %s px' % (tag, round(c['scale'] * 100), c['texts'], c['minPx'])
+        con = b.contrast()
+        if con['bad']:
+            why.append('low contrast: %s' % ['%(text)s %(colour)s %(ratio)s' % x for x in con['bad'][:3]])
+        if js('document.documentElement.scrollWidth > window.innerWidth + 1'):
+            why.append('the page scrolls sideways')
+        if shots:
+            b.shot(os.path.join(shots, 'map-%s.png' % tag))
+        # a running host of ours on the map: a real click selects it, with its actions
+        run = [h['id'] for h in st['hosts'] if h.get('pid') and h['config'] == 'active']
+        hid = js("(() => { const ids = %s; const g = [...document.querySelectorAll('#graph .lh')].find((e) => ids.includes(e.dataset.id)); "
+                 "return g ? g.dataset.id : null; })()" % json.dumps(run))
+        if run and not hid:
+            why.append('no running host named on the map')
+        if hid:
+            cc = b.centre('#graph .lh[data-id="%s"] rect' % hid)
+            b.click(cc[0], cc[1])
+            time.sleep(0.6)
+            if js('S.sel') != hid:
+                why.append('click on %s selected %s' % (hid, js('S.sel')))
+            elif not js("document.querySelectorAll('#sel-body [data-act]').length"):
+                why.append('%s selected without actions' % hid)
+        # a dark IMP: selected, no actions
+        dark = js("(() => { const g = [...document.querySelectorAll('#graph .limp-g')].find((e) => S.topo.imps.find((i) => i.id === e.dataset.id).config === 'historical'); return g ? g.dataset.id : null; })()")
+        if dark:
+            cc = b.centre('#graph [data-id="%s"] .lmk' % dark)
+            b.click(cc[0], cc[1])
+            time.sleep(0.6)
+            if js('S.sel') != dark:
+                why.append('click on dark %s selected %s' % (dark, js('S.sel')))
+            elif js("document.querySelectorAll('#sel-body [data-act]').length"):
+                why.append('dark %s offers actions' % dark)
+        # zoomed in: every host named, still nothing overlapping
+        js('zoomAt(200, 200, 2.4)')
+        time.sleep(1.2)
+        c2 = json.loads(js('JSON.stringify(lmCheck())'))
+        if c2['level'] != 3:
+            why.append('zoomed to %s: text level %s' % (c2['scale'], c2['level']))
+        if c2['noverlaps']:
+            why.append('zoomed: %d texts overlap: %s' % (c2['noverlaps'], c2['overlaps'][:3]))
+        if c2['texts'] <= c['texts']:
+            why.append('zoomed in, not more names (%s vs %s)' % (c2['texts'], c['texts']))
+        if shots and size[0] == 1600:
+            b.shot(os.path.join(shots, 'map-zoomed-%s.png' % tag))
+        js('fitGraph()')
+        # the lamp panel
+        js("document.querySelector('[data-nv=lamps]').click()")
+        time.sleep(0.8)
+        rows = js("document.querySelectorAll('#lamps .lrow').length")
+        if rows != n_imps:
+            why.append('lamp panel: %s rows for %s IMPs' % (rows, n_imps))
+        if not js("!!document.querySelector('#lamps .alarm')"):
+            why.append('lamp panel: no alarm line')
+        rid = js("(() => { const r = document.querySelectorAll('#lamps .lrow')[3]; return r && r.dataset.id; })()")
+        if rid:
+            cc = b.centre('#lamps .lrow[data-id="%s"] .num' % rid)
+            b.click(cc[0], cc[1])
+            time.sleep(0.5)
+            if js('S.sel') != rid:
+                why.append('lamp row click selected %s, not %s' % (js('S.sel'), rid))
+        con = b.contrast()
+        if con['bad']:
+            why.append('lamps: low contrast: %s' % ['%(text)s %(colour)s %(ratio)s' % x for x in con['bad'][:3]])
+        if shots:
+            b.shot(os.path.join(shots, 'lamps-%s.png' % tag))
+        js("document.querySelector('[data-nv=map]').click()")
+        time.sleep(0.5)
+        # the console tiles (beside the map when there is room; switched on here)
+        if not js("!document.getElementById('tiles').hidden"):
+            js("document.getElementById('g-tiles').click()")
+            time.sleep(0.6)
+        tiles = js("[...document.querySelectorAll('#tiles .tile')].map((t) => t.dataset.id)")
+        want = [h['id'] for h in st['hosts'] if h.get('pid') and h['config'] == 'active']
+        if sorted(tiles or []) != sorted(want):
+            why.append('tiles %s, running %s' % (tiles, want))
+        errs = b.errors()
+        if errs:
+            why.append('console: %s' % errs[:3])
+    finally:
+        b.close()
+    return why, note
 
 
 if __name__ == '__main__':

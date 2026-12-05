@@ -622,3 +622,190 @@ dialog p { font-size: 13px; line-height: 19px; margin: 0 0 16px; white-space: pr
 .screen.tab-ftp .imp .panel-title { border-bottom: 0; }
 .screen.tab-ftp .panel.selected { flex: 0 1 auto; max-height: 38%; }
 .screen.tab-ftp .panel.tables { flex: 1 1 0; min-height: 300px; }
+
+/* ===================================================================
+   The full network (web/fullnet.js): the logical map, the lamp panel,
+   the console tiles.  Every state has a colour class here: lt- (text),
+   lm- (marks and boxes), lp- (lamps); --dark is the dark (historical) grey,
+   readable on the panel (4.4:1), dimmer than the planned one's border.  */
+:root { --dark: #8a978d; --darkline: #3a463f; --join: #dcbc6a; }
+.net-views .tab { font-size: 13px; }
+.net-body { flex: 1 1 auto; min-height: 0; display: flex; }
+.net-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.net-main .graph-wrap[hidden] { display: none !important; }
+.graph-tools select.small {
+  background: #0f1513; color: var(--text); border: 1px solid var(--line); font-size: 11px; height: 22px; padding: 0 2px;
+}
+.graph-tools button.on { border-color: var(--accent); color: var(--accent); }
+.screen.net-big .panel.term, .screen.net-big .panel.log, .screen.net-big .split-h { display: none; }
+.screen.net-big .panel.network { flex: 1 1 0 !important; }
+.screen.net-big.term-big .panel.term { display: flex; }
+
+/* the logical map */
+#graph.logical .lln { fill: none; stroke-width: 1.3; stroke: #46534b; }
+#graph.logical .lln.ll-inactive, #graph.logical .lln.ll-historical, #graph.logical .lln.ll-planned { stroke: var(--darkline); }
+#graph.logical .lln.ll-planned { stroke-dasharray: 3 4; }
+#graph.logical .lln.ll-up { stroke: var(--green); stroke-width: 2.6; }
+#graph.logical .lln.ll-half { stroke: var(--amber); stroke-width: 2.2; stroke-dasharray: 8 4; }
+#graph.logical .lln.ll-down { stroke: #b0685c; stroke-width: 2; stroke-dasharray: 2 4; }
+#graph.logical .lln.ll-unknown { stroke: #7b887e; stroke-width: 1.8; stroke-dasharray: 2 4; }
+#graph.logical .lln.ll-foreign { stroke: #8f84a8; stroke-width: 1.8; stroke-dasharray: 5 3; }
+#graph.logical .lln.ll-unreachable { stroke: var(--red); stroke-width: 1.8; stroke-dasharray: 2 4; }
+#graph.logical .lln.ll-unjoined { stroke: #8f84a8; stroke-width: 1.4; stroke-dasharray: 1 4; }
+#graph.logical .lln.extra { stroke-dasharray: 7 3; }
+#graph.logical .lln.extra.ll-up { stroke: #8fc9a0; }
+#graph.logical .lln.sat { stroke-width: 1.2; stroke-dasharray: none; }
+#graph.logical .lln.route { stroke: var(--accent); stroke-width: 3; stroke-dasharray: none; }
+#graph.logical .lln.join { stroke: var(--join); stroke-width: 2.4; stroke-dasharray: 4 3; }
+#graph.logical .lstub { stroke: #4a574f; stroke-width: 1; }
+#graph.logical .lhit { fill: transparent; }
+#graph.logical .lmk { stroke-width: 1.6; fill: var(--bg); stroke: #7c8a80; }
+#graph.logical .lmk.lm-historical, #graph.logical .lmk.lm-offline { stroke: #6f7c73; stroke-width: 1.2; }
+#graph.logical .lmk.lm-planned { stroke: #8a978d; stroke-dasharray: 2 2; }
+#graph.logical .lmk.lm-up { fill: var(--green); stroke: var(--green); }
+#graph.logical .lmk.lm-starting, #graph.logical .lmk.lm-warn { fill: var(--amber); stroke: var(--amber); }
+#graph.logical .lmk.lm-down { fill: #18211c; stroke: #b5c2b2; stroke-width: 1.8; }
+#graph.logical .lmk.lm-halted, #graph.logical .lmk.lm-stopping { fill: #2a1d16; stroke: var(--orange); }
+#graph.logical .lmk.lm-unknown { fill: #2a1616; stroke: var(--red); }
+#graph.logical .lmk.lm-foreign, #graph.logical .lmk.lm-silent { stroke: var(--foreign); stroke-dasharray: 3 2; }
+#graph.logical .lmk.lm-seen { fill: #3a3158; stroke: var(--foreign); stroke-dasharray: 3 2; }
+#graph.logical .lmk.lm-unreachable { fill: #2a1616; stroke: var(--red); stroke-dasharray: 2 2; }
+#graph.logical .lmk.sel { stroke: var(--accent); }
+#graph.logical .lring { fill: none; stroke-width: 1.2; }
+#graph.logical .lring.extra { stroke: #6fb3ad; stroke-dasharray: 2 2; }
+#graph.logical .lring.join { stroke: var(--join); stroke-dasharray: 3 2; stroke-width: 1.4; }
+#graph.logical .lring.join.on { stroke-width: 2.6; stroke-dasharray: none; }
+#graph.logical .lring.sel { stroke: var(--accent); stroke-width: 2; }
+#graph.logical .limp { fill: #a9b6ac; }
+#graph.logical .lhb { fill: #101513; stroke: #3c4741; stroke-width: 0.8; }
+#graph.logical .lhb.t-historical { fill: #0f1312; stroke: #2f3933; }
+#graph.logical .lhb.lm-planned, #graph.logical .lhb.t-described { fill: #0f1412; stroke: #75837a; stroke-dasharray: 3 2; }
+#graph.logical .lhb.lm-up { fill: #16241a; stroke: var(--green); stroke-width: 1.2; }
+#graph.logical .lhb.lm-starting, #graph.logical .lhb.lm-warn { fill: #262212; stroke: var(--amber); stroke-width: 1.2; }
+#graph.logical .lhb.lm-down { fill: #151b18; stroke: #9aa79d; stroke-width: 1.2; }
+#graph.logical .lhb.lm-halted, #graph.logical .lhb.lm-stopping { fill: #22180f; stroke: var(--orange); stroke-width: 1.2; }
+#graph.logical .lhb.lm-unknown { fill: #221313; stroke: var(--red); }
+#graph.logical .lhb.lm-foreign, #graph.logical .lhb.lm-silent { fill: #17141f; stroke: #8f84a8; stroke-dasharray: 5 3; stroke-width: 1.1; }
+#graph.logical .lhb.lm-seen { fill: #1d1830; stroke: var(--foreign); stroke-dasharray: 5 3; stroke-width: 1.2; }
+#graph.logical .lhb.lm-unreachable { fill: #221313; stroke: var(--red); stroke-dasharray: 5 3; stroke-width: 1.2; }
+#graph.logical .lhb.more { fill: #0f1312; stroke: #2f3933; stroke-dasharray: 2 2; }
+#graph.logical .lhb.au-extra { stroke-dasharray: 7 2; }
+#graph.logical .lhb.sel { stroke: var(--accent); stroke-width: 2; stroke-dasharray: none; }
+#graph.logical .lhb.route { stroke: var(--accent); stroke-width: 2; }
+#graph.logical .lh:hover .lhb, #graph.logical .lmore:hover .lhb { stroke: var(--accent); }
+#graph.logical .lht.more { fill: var(--dark); }
+#graph.logical .lht.sel, #graph.logical .limp.sel { fill: var(--accent); }
+#graph.logical.hl .lln:not(.hi), #graph.logical.hl .lh-g:not(.hi), #graph.logical.hl .limp-g:not(.hi) { opacity: .22; }
+#graph.logical.hl .lln.hi { stroke: var(--accent); stroke-width: 2.6; }
+#graph.logical .limp-g { cursor: pointer; }
+/* the text colours of the states (SVG and HTML) */
+#graph .lt-up { fill: var(--green); } .lt-up { color: var(--green); }
+#graph .lt-starting, #graph .lt-warn { fill: var(--amber); } .lt-starting, .lt-warn { color: var(--amber); }
+#graph .lt-halted, #graph .lt-stopping { fill: var(--orange); } .lt-halted, .lt-stopping { color: var(--orange); }
+#graph .lt-unknown, #graph .lt-unreachable { fill: var(--red); } .lt-unknown, .lt-unreachable { color: var(--red); }
+#graph .lt-down { fill: var(--text); } .lt-down { color: var(--text); }
+#graph .lt-planned, #graph .lt-offline { fill: #a3b0a6; } .lt-planned, .lt-offline { color: #a3b0a6; }
+#graph .lt-historical { fill: var(--dark); } .lt-historical { color: var(--dark); }
+#graph .lt-foreign, #graph .lt-seen, #graph .lt-silent { fill: var(--foreign); } .lt-foreign, .lt-seen, .lt-silent { color: var(--foreign); }
+#graph .limp.lt-historical { fill: #a3b0a6; }
+#graph .limp.extra { text-decoration: underline; }
+
+/* the map's foot: islands and the legend */
+.net-foot {
+  flex: 0 0 auto; display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  border-top: 1px solid var(--line2); padding: 3px 10px; font-size: 11px; color: var(--muted); min-height: 26px; overflow: hidden;
+}
+.net-foot .foot-l { display: flex; gap: 10px; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; }
+.net-foot .isl.ok { color: var(--green); }
+.net-foot .isl.bad { color: var(--amber); }
+.net-foot .isl b { font-weight: 400; color: var(--text); border: 1px solid var(--line); padding: 0 3px; }
+.net-foot button.joinb { min-height: 19px; padding: 0 6px; font-size: 10.5px; border-color: #6d5f3a; color: var(--amber); }
+.net-foot button.joinb.on { background: #2a2414; }
+.net-foot .lgd { white-space: nowrap; flex: 0 0 auto; }
+.lk { display: inline-block; width: 9px; height: 9px; border: 1px solid; margin: 0 3px 0 8px; vertical-align: -1px; }
+.lk.up { background: var(--green); border-color: var(--green); }
+.lk.down { border-color: #b5c2b2; }
+.lk.planned { border-color: #8a978d; border-style: dashed; }
+.lk.dark { border-color: #6f7c73; }
+.lk.foreign { border-color: var(--foreign); border-style: dashed; }
+.lk.unreach { border-color: var(--red); border-style: dashed; }
+
+/* the lamp panel */
+.lamps { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; font-size: 12px; }
+.lamps[hidden] { display: none !important; }
+.lhead { display: flex; align-items: center; gap: 14px; padding: 4px 10px; border-bottom: 1px solid var(--line2); white-space: nowrap; }
+.lhead .cnt { color: var(--muted); }
+.lhead .sortb { margin-left: auto; display: flex; gap: 5px; align-items: center; }
+.lhead .sortb button.on { border-color: var(--accent); color: var(--accent); }
+.alarm { display: flex; gap: 6px 14px; align-items: center; padding: 4px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; max-height: 52px; overflow: auto; font-size: 11.5px; }
+.alarm .bz { color: var(--red); }
+.alarm .al { cursor: pointer; white-space: nowrap; }
+.alarm .al:hover { text-decoration: underline; }
+.lcols { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 10px; columns: 330px; column-gap: 16px; column-rule: 1px solid var(--line2); }
+.lrow {
+  break-inside: avoid; display: grid; grid-template-columns: 14px 30px minmax(0, 1fr); grid-template-rows: auto auto;
+  column-gap: 6px; row-gap: 1px; align-items: center; padding: 3px 2px; border-bottom: 1px solid #18201c; cursor: pointer;
+}
+.lrow:hover, .lrow.sel { background: #131c18; }
+.lrow.sel { box-shadow: inset 2px 0 var(--accent); }
+.lrow .num { text-align: right; font-size: 12.5px; }
+.lrow .nm { display: flex; gap: 6px; align-items: center; min-width: 0; font-size: 12.5px; white-space: nowrap; }
+.lrow .nm .ty { color: var(--muted); font-size: 10px; }
+.lrow .lines { margin-left: auto; display: flex; gap: 5px; }
+.lrow .hosts { grid-column: 3; display: flex; gap: 2px 8px; flex-wrap: wrap; font-size: 11px; }
+.lrow .hosts .none { color: var(--dark); }
+.lpair { display: inline-flex; flex-direction: column; align-items: center; font-size: 9.5px; line-height: 10px; color: var(--muted); }
+.lpair .pr { display: flex; gap: 1px; }
+.lpair i { width: 7px; height: 8px; border: 1px solid #4a564e; display: block; }
+.lpair i.lx-rx { background: var(--green); border-color: var(--green); }
+.lpair i.lx-silent { border-color: var(--red); background: #3a1a18; }
+.lpair i.lx-off { border-color: #7c8a80; }
+.lpair i.lx-na { border-color: #8f84a8; border-style: dashed; }
+.lpair i.lx-dark { border-color: #313b35; }
+.lpair.dark { color: var(--dark); }
+.lhost { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; border: 1px solid transparent; padding: 0 2px; }
+.lhost:hover, .lhost.sel { border-color: var(--accent); }
+.lp { display: inline-block; width: 9px; height: 9px; border: 1px solid #6f7c73; flex: 0 0 auto; }
+.lp.big { width: 12px; height: 12px; }
+.lp-up { background: var(--green); border-color: var(--green); box-shadow: 0 0 5px rgba(165, 197, 140, .45); }
+.lp-starting, .lp-warn { background: var(--amber); border-color: var(--amber); }
+.lp-halted, .lp-stopping { border-color: var(--orange); background: #2a1d16; }
+.lp-unknown { border-color: var(--red); background: #2a1616; }
+.lp-down { border-color: #b5c2b2; }
+.lp-planned { border-color: #8a978d; border-style: dashed; }
+.lp-historical, .lp-offline { border-color: #4a564e; }
+.lp-foreign, .lp-silent { border-color: var(--foreign); border-style: dashed; }
+.lp-seen { border-color: var(--foreign); background: #3a3158; border-style: dashed; }
+.lp-unreachable { border-color: var(--red); border-style: dashed; }
+.lfoot { padding: 4px 10px; font-size: 10.5px; border-top: 1px solid var(--line2); }
+
+/* the console tiles beside the map */
+.tiles { flex: 0 0 268px; min-width: 0; border-left: 1px solid var(--line); overflow: auto; padding: 0 6px 6px; background: #0e1311; }
+.tiles[hidden] { display: none !important; }
+.tl-head { font-size: 11px; padding: 4px 2px; position: sticky; top: 0; background: #0e1311; z-index: 1; }
+.tl-empty { padding: 10px 4px; font-size: 12px; line-height: 17px; }
+.tgrp { border: 1px solid var(--line2); margin-bottom: 6px; background: var(--panel); }
+.tgrp.sel { border-color: #4b6f6a; }
+.tg { display: flex; align-items: center; gap: 6px; padding: 2px 6px; font-size: 11.5px; color: var(--muted); border-bottom: 1px solid var(--line2); cursor: pointer; white-space: nowrap; overflow: hidden; }
+.tg:hover { color: var(--accent); }
+.tile { margin: 4px; border: 1px solid var(--line2); background: #0b0f0d; cursor: pointer; }
+.tile:hover { border-color: var(--accent); }
+.tile.sel { border-color: var(--accent); }
+.tile .tt { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; padding: 1px 5px; background: var(--panel2); white-space: nowrap; overflow: hidden; }
+.tile .tw { font-size: 10px; }
+.tile .tp { margin: 0; padding: 2px 5px; height: 37px; overflow: hidden; color: var(--term); font-family: var(--mono); font-size: 10.5px; line-height: 12px; white-space: pre; }
+.actions.dark { display: block; }
+.lock.dark { display: block; color: var(--dark); border-color: #3c4741; margin: 0; line-height: 16px; }
+dl.facts .au { color: var(--accent); font-size: 11px; }
+.screen.logical-net:not(.sized-net) .panel.network { flex: 68 1 0; }
+.screen.logical-net .panel.term { flex: 22 1 0; }
+.screen.logical-net .panel.log { flex: 10 1 0; }
+.net-foot .foot-l { flex: 1 1 auto; }
+.net-foot .lgd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lhead, .alarm { flex: 0 0 auto; }
+.net-foot .foot-l { flex: 0 1 auto; }
+.net-foot .lgd { flex: 1 1 0; text-align: right; }
+.tchips { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 3px 6px 4px; font-size: 10.5px; }
+.tchip { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; border: 1px solid transparent; padding: 0 2px; }
+.tchip:hover { border-color: var(--accent); }
+.alarm .bz.q { color: var(--muted); }

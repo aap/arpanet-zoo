@@ -306,6 +306,10 @@ function drawGraph() {
       emp.hidden = true;
     }
   }
+  if (FN.netView === 'lamps') return;
+  if (fnLogical()) { drawLogical(); return; }
+  svg.classList.remove('logical');
+  $('net-foot').hidden = true;
   const T = S.topo;
   // the panel's size, and the size the layout is made for (see G)
   G.lastRef = [Math.max(600, wrap.clientWidth), Math.max(200, wrap.clientHeight - (emp.hidden ? 0 : emp.offsetHeight + 8))];
@@ -833,6 +837,7 @@ function applyView() {
   svg.setAttribute('preserveAspectRatio', 'xMinYMin meet');
   const z = $('g-zoom');
   if (z) z.textContent = Math.round(v.s * 100) + '%';
+  lmZoomed(v.s);
 }
 function setView(v) {
   // leaving "fit": the layout keeps the size it has now (G.ref)
@@ -862,6 +867,10 @@ function fitGraph() {
   drawGraph();
 }
 function drawGraphTools() {
+  const lg = fnLogical();
+  $('g-map').hidden = lg;
+  $('g-reset').hidden = lg;
+  if (lg) { $('g-moved').hidden = true; $('g-fit').disabled = !G.view; return; }
   const n = Object.keys(S.layout.n).length;
   $('g-moved').hidden = !n;
   $('g-moved').textContent = `${n} placed by hand`;
@@ -1112,7 +1121,7 @@ function drawHeader() {
   const parts = [];
   [['up', 'up'], ['warn', 'net off'], ['starting', 'booting'], ['stopping', 'halting'], ['halted', 'halted'],
     ['down', 'down'], ['unreachable', 'unreachable'], ['unknown', 'unknown'], ['planned', 'planned'],
-    ['offline', 'offline'], ['seen', 'foreign seen'], ['silent', 'foreign silent'], ['foreign', 'foreign']].forEach(([k, w]) => {
+    ['offline', 'offline'], ['historical', 'dark'], ['seen', 'foreign seen'], ['silent', 'foreign silent'], ['foreign', 'foreign']].forEach(([k, w]) => {
     if (c[k]) parts.push(`<b class="st-${k}">${c[k]} ${w}</b>`);
   });
   const ms = S.st.machines || {};
@@ -1223,6 +1232,10 @@ function drawSelected() {
     const hs = S.topo.hosts.filter((h) => h.address.imp === t.number && h.config !== 'offline')
       .map((h) => `h${h.address.host} ${esc(h.name)}${h.config !== 'active' ? ' (' + h.config + ')' : ''}`);
     facts.push(['hosts', hs.join(' · ') || '—']);
+    if (t.type || t.place) facts.push(['what', esc([t.type && t.type !== 'IMP' ? t.type + (t.type === 'TIP' ? ' (run as an IMP: no terminal handler)' : ' (run as an IMP)') : t.type, t.place].filter(Boolean).join(' · '))
+      + (t.map_name ? ` · <span class="muted">${esc(t.map_name)} on the map, which prints no number: ${t.number} is ours</span>` : '')
+      + (t.extra ? ' · <span class="st-warn">ours: not on the historical map</span>' : '')]);
+    if (t.uncertain && t.uncertain.length) facts.push(['unsure', `<span class="muted">${t.uncertain.map(esc).join('<br>')}</span>`]);
     facts.push(['machine', 'Honeywell H316, IMP program of Sep 1973 (Open SIMH h316)']);
     if (!foreign) facts.push(['console', `window ${esc(t.id)} · simulator break ^E`]);
   } else {
@@ -1239,6 +1252,16 @@ function drawSelected() {
       const netw = s.net ? `<span class="${s.net === 'on' ? 'st-up' : 'st-warn'}">${s.net}</span>` : '—';
       const rd = s.imp_sees_ready === true ? `IMP ${t.address.imp} sees it ready` : s.imp_sees_ready === false ? `<span class="st-warn">IMP ${t.address.imp} sees it not ready</span>` : '';
       facts.push(['net', netw + (rd ? ' · ' + rd : '')]);
+    }
+    if (t.authenticity) {
+      const au = { real: 'that system, within about a year of the date', earlier: 'the same site\'s system of an earlier date',
+        later: 'the same site\'s system of a later date', 'stand-in': 'another system in its place', extra: 'no historical host here: ours only' }[t.authenticity] || '';
+      facts.push(['is', `<span class="au">${esc(t.authenticity.toUpperCase())}</span> <span class="muted">${esc(au)}</span>`]);
+    }
+    if (t.history) {
+      const hi = t.history;
+      facts.push(['history', esc([hi.name, hi.address !== undefined ? 'host ' + hi.address : '', hi.computer, hi.system, hi.status].filter(Boolean).join(' · '))
+        + (hi.source ? ` <span class="muted">(${esc(hi.source)})</span>` : '')]);
     }
     if (t.note) facts.push(['note', esc(t.note)]);
   }
@@ -1274,6 +1297,16 @@ function drawSelected() {
       + `<dl class="facts">${facts.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`
       + `<div class="evidence" title="what can be seen of it from here">${ev.map((e) => `<div>${esc(e)}</div>`).join('')}</div>`
       + `<div class="actions"><span class="lock" title="${esc(why)}">NOT OURS: no boot, halt or console</span>${btns.join('')}</div>`);
+    return;
+  }
+  if (t.config === 'historical' || (t.config === 'planned' && !running)) {
+    // dark (nobody runs it) or planned (no cage here): nothing to press
+    const why = t.config === 'historical'
+      ? `DARK: in this description nobody runs ${isImp ? 'this IMP' : 'this host'}${!isImp && t.tier === 'runnable' ? ' (we could: its IMP is not live here; the description\'s "live" lists the IMPs that run)' : ''}`
+      : `PLANNED: ${t.tier === 'described' ? 'described, no cage here yet' : 'not run in this profile; an overlay with "state": "active" turns it on'}`;
+    setHTML(body, `<div class="sel-head"><strong>${esc(isImp ? `IMP ${t.number}${t.site ? ' (' + t.site + ')' : ''}` : t.name)}</strong><span class="state st-${v.cls}">${esc(v.word)}</span></div>`
+      + `<dl class="facts">${facts.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`
+      + `<div class="actions dark"><span class="lock dark" title="no BOOT, HALT, CONSOLE or TELNET: there is nothing running to talk to">${esc(why)}</span></div>`);
     return;
   }
   if (s && s.installed === false && t.config === 'active' && !running) {
@@ -1351,7 +1384,9 @@ async function jobLoop() {
 }
 
 function drawAll() {
+  const t0 = performance.now();
   drawHeader();
+  drawFullnet();
   drawGraph();
   drawTable();
   drawSelected();
@@ -1359,6 +1394,11 @@ function drawAll() {
   drawFtp();
   drawTermTabs();
   updateLogNodes();
+  // (for the tests and the curious: how long a refresh of the page takes)
+  const ms = performance.now() - t0;
+  S.drawStats = S.drawStats || { n: 0, sum: 0, max: 0, first: null };
+  if (S.drawStats.first === null && S.st && S.st.status) S.drawStats.first = Math.round(performance.now());
+  S.drawStats.n++; S.drawStats.sum += ms; S.drawStats.max = Math.max(S.drawStats.max, ms);
 }
 
 // =====================================================================
@@ -2445,6 +2485,7 @@ function main() {
   setupLog();
   setupCommands();
   setupFtp();
+  setupFullnet();
   stateLoop();
   impLoop();
   logLoop();

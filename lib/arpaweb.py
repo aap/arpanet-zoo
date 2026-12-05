@@ -48,6 +48,7 @@ import arparemote as RM
 WEB = os.path.join(Z.REPO, 'web')
 STATIC = {'/': ('index.html', 'text/html; charset=utf-8'),
           '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
+          '/fullnet.js': ('fullnet.js', 'text/javascript; charset=utf-8'),
           '/style.css': ('style.css', 'text/css; charset=utf-8'),
           '/favicon.svg': ('favicon.svg', 'image/svg+xml')}
 SESSION_PREFIX = 'w-'          # tmux windows of the web's own sessions
@@ -505,6 +506,54 @@ class Terminals:
                             self.sessions.pop(t.id, None)
             except Exception as e:
                 print('arpa web: reaper: %r' % e, file=sys.stderr)
+
+    # -- the page's console tiles: the last lines of several screens at once
+    SGR = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]|\x1b.')
+
+    def tails(self, ids, rows=4, cols=60):
+        """{id: {lines, hash, alive, remote}} for the terminals IDS: the last
+        ROWS non-empty lines up to the cursor, plain text cut to COLS.  One
+        capture per terminal and second at most (several pages, one capture);
+        a console on another machine is not fetched (an ssh call per tile and
+        poll): 'remote': true, the page shows its operator log instead."""
+        out = {}
+        now = time.time()
+        cache = self.__dict__.setdefault('_tails', {})
+        for tid in ids[:40]:
+            try:
+                t = self.find(tid)
+            except (NoSuchNode, SystemExit):
+                out[tid] = {'missing': True}
+                continue
+            if t.machine:
+                out[tid] = {'remote': True, 'machine': t.machine}
+                continue
+            c = cache.get(tid)
+            if c is None or now - c[0] > 1.0:
+                s = dict(t.final or {}) if t.ended is not None else self.capture(t)
+                c = (now, s)
+                cache[tid] = c
+            s = c[1]
+            if not s:
+                out[tid] = {'missing': True}
+                continue
+            lines = [self.SGR.sub('', l).rstrip() for l in s.get('lines', [])]
+            cy = (s.get('cursor') or [0, 0])[1]
+            last = max([i for i, l in enumerate(lines) if l] + [-1])
+            lines = lines[:max(cy, last) + 1]
+            # the last ROWS lines that say something (blank runs folded)
+            keep = []
+            for l in reversed(lines):
+                if l or (keep and keep[-1]):
+                    keep.append(l[:cols])
+                if sum(1 for x in keep if x) >= rows:
+                    break
+            keep = list(reversed(keep))
+            while keep and not keep[0]:
+                keep.pop(0)
+            h = hashlib.sha1('\n'.join(keep).encode('utf-8', 'replace')).hexdigest()[:12]
+            out[tid] = {'lines': keep, 'hash': h, 'alive': t.ended is None and not s.get('dead')}
+        return out
 
     # -- screens and keys
     def capture(self, t):
@@ -1475,6 +1524,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             t = app.terms.find(m.group(1))
             return self.send(200, app.terms.screen(t, q.get('hash'), float(q.get('wait', 0) or 0)))
+        if path == '/api/screens':
+            if not self.need_token():
+                return
+            ids = [x for x in (q.get('ids') or '').split(',') if re.fullmatch(r'[A-Za-z0-9._-]+', x)]
+            rows = max(1, min(int(q.get('rows', 4) or 4), 12))
+            return self.send(200, {'screens': app.terms.tails(ids, rows)})
         if path == '/api/clienterrors':
             if not self.need_token():
                 return
