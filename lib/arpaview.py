@@ -808,8 +808,7 @@ def bridge_view_cfg(net, imp, ln):
     import arpazoo as Z
     import arpalink
     a, b = ln['a'], ln['b']
-    watch = list(net.files) + [arpalink.links_path(), Z.profile_pointer()] + \
-        [os.path.join(Z.REPO, f) for f in Z.PROFILE_FILES] + \
+    watch = list(net.files) + [arpalink.links_path(), Z.profile_pointer()] + Z.profile_lists() + \
         [sg['file'] for sg in net.segments.values() if not sg.get('learned')]
     return {'out': os.path.join(view_dir(net), 'out.json'), 'in': os.path.join(view_dir(net), 'in', in_name(a, b)),
             'line': line_key(a, b), 'peer_imp': b if imp.number == a else a,

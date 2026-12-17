@@ -1,0 +1,32 @@
+# arpanet-zoo under systemd: the control room in a browser (doc/web.md).
+# The server shows and runs the nodes (it asks before anything destructive);
+# it ends on SIGTERM (its run/web.pid is what arpa web --stop reads).
+#
+#   systemctl enable --now arpanet-zoo-web
+#
+# Listen elsewhere than localhost: a drop-in with
+#   [Service]
+#   Environment=ARPA_WEB_FLAGS=--bind 0.0.0.0 --port 8080
+
+[Unit]
+Description=arpanet-zoo: the control room (arpa web)
+Documentation=file:/usr/share/arpanet-zoo/doc/web.md
+Wants=network-online.target
+After=network-online.target arpanet-zoo.service
+
+[Service]
+Type=simple
+User=arpanet
+Group=arpanet
+StateDirectory=arpanet-zoo
+RuntimeDirectory=arpanet-zoo
+Environment=ARPA_STATE=/var/lib/arpanet-zoo
+Environment=HOME=/var/lib/arpanet-zoo
+Environment=XDG_RUNTIME_DIR=/run/arpanet-zoo
+ExecStart=/usr/bin/arpa web $ARPA_WEB_FLAGS
+# the server handles SIGTERM itself (it lets running jobs end); give it a
+# minute before the cgroup goes
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

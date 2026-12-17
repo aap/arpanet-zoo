@@ -1,0 +1,6 @@
+# the state directory of the arpanet-zoo services: run/ (gen, ext, the tmux
+# server, logs, the profile pointer), network.local.json, profiles.local.json
+# and links.local.json.  Owned by the arpanet user the units run as, so it
+# needs no XDG fallback; a human operator uses it too via ARPA_STATE or the
+# group (chmod g+w and a group membership of their own).
+d /var/lib/arpanet-zoo 0750 arpanet arpanet -

@@ -59,7 +59,10 @@ Joining lines through NAT (doc/design.md, Joining lines through NAT):
 The network is the current profile's files (arpa profiles; by default
 network.json, then network.local.json if it exists, never committed), or the
 files in ARPA_NETWORK=file[:file...], which overrides the profile.  ARPA_PORTOFFSET
-shifts every port, ARPA_RUN moves the runtime directory.  README.md has more.
+shifts every port, ARPA_RUN moves the runtime directory.  Run from a checkout
+as designed, or installed into FHS locations (the Makefile: the tree to
+/usr/share/arpanet-zoo, arpa to /usr/bin, what changes to /var/lib/arpanet-zoo);
+ARPA_HOME names the installed tree, ARPA_STATE the state tree.  README.md has more.
 """
 
 import json
@@ -71,7 +74,23 @@ import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib'))
+def _find_lib():
+    """lib/ of a checkout (the design case, e.g. /opt/arpanet-zoo), or of an
+    installed tree (the Makefile: ARPA_HOME, /usr/local/share, /usr/share)."""
+    cands = []
+    if os.environ.get('ARPA_HOME'):
+        cands.append(os.path.join(os.environ['ARPA_HOME'], 'lib'))
+    cands.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib'))
+    cands += ['/usr/local/share/arpanet-zoo/lib', '/usr/share/arpanet-zoo/lib']
+    for d in cands:
+        if os.path.isfile(os.path.join(d, 'arpazoo.py')):
+            sys.path.insert(0, d)
+            return
+    sys.exit('arpa: cannot find lib/arpazoo.py: run it from a checkout, '
+             'or set ARPA_HOME to the installed tree (see the Makefile)')
+
+
+_find_lib()
 import arpazoo as Z  # noqa: E402
 import arparemote as R  # noqa: E402
 
@@ -934,9 +953,13 @@ def c_machines(net, args):
             r = R.Remote(net, m)
             t0 = time.time()
             try:
-                x = r.shell('cd %s 2>/dev/null && test -x arpa && echo deployed; test -d %s && echo runtime; '
+                if m.repo:
+                    head = 'cd %s 2>/dev/null && test -x arpa && echo deployed; ' % r.repo()
+                else:
+                    head = 'command -v %s >/dev/null && echo deployed; ' % shlex.quote(m.arpa)
+                x = r.shell(head + 'test -d %s && echo runtime; '
                             'uname -srm; %s -V; for p in tmux rsync nc xz git gcc make; do command -v $p >/dev/null '
-                            '&& printf "%%s " $p; done; echo' % (r.repo(), shlex.quote(r.runtime), m.python), timeout=15)
+                            '&& printf "%%s " $p; done; echo' % (shlex.quote(r.runtime), m.python), timeout=15)
                 e['reachable'] = x.returncode != 255
                 e['ssh_ms'] = int((time.time() - t0) * 1000)
                 lines = x.stdout.splitlines()
@@ -964,7 +987,9 @@ def c_machines(net, args):
             else:
                 print('           reachable (%d ms), %s, %s; %s; programs: %s' % (
                     e['ssh_ms'], e['system'], e['python'],
-                    'deployed' if e['deployed'] else 'NOT deployed (arpa deploy %s)' % e['name'],
+                    'deployed' if e['deployed'] else
+                    ('no arpa on the PATH (install the package)' if not net.machines[e['name']].repo else
+                     'NOT deployed (arpa deploy %s)' % e['name']),
                     ' '.join(e['programs'])))
 
 
@@ -985,6 +1010,30 @@ def deploy_plan(net, m, sources):
     return nodes, list(done.values())
 
 
+def repo_files():
+    """The tree's file list for rsync: git's tracked and new files (from a
+    checkout), or the top of the installed tree (the Makefile's DATA: from
+    the installed tree, where there is no git)."""
+    q = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard'], cwd=Z.REPO, capture_output=True,
+                       text=True)
+    if q.returncode == 0 and q.stdout.strip():
+        return q.stdout
+    if not Z.INSTALLED:
+        Z.die('%s: not a git checkout: deploy from a checkout, or package the same arpa onto both sides '
+              '("repo": null in "machines")' % Z.REPO)
+    out = []
+    for top in Z.INSTALLED_TOP:
+        d = os.path.join(Z.REPO, top)
+        if os.path.isfile(d):
+            out.append(top)
+        elif os.path.isdir(d):
+            for root, dirs, fs in os.walk(d):
+                dirs[:] = sorted(x for x in dirs if x != '__pycache__')
+                out += [os.path.relpath(os.path.join(root, f), Z.REPO) for f in sorted(fs)
+                        if not f.endswith('.pyc') and not f.endswith('.local.json')]
+    return '\n'.join(out) + '\n'
+
+
 def c_deploy(net, args):
     o, rest = opts(args, '--sources', '--disks', '--dry-run', '--no-build')
     if len(rest) != 1 or rest[0] not in net.machines:
@@ -994,7 +1043,10 @@ def c_deploy(net, args):
         Z.die('%s is this machine' % m)
     r = R.Remote(net, m)
     dry = ['--dry-run'] if o['--dry-run'] else []
-    x = r.shell('mkdir -p %s %s/net && cd %s && pwd && uname -sm' % (r.repo(), shlex.quote(r.runtime), r.repo()),
+    mk = [shlex.quote(r.runtime), shlex.quote(r.runtime) + '/net']
+    if r.repo():
+        mk += [r.repo(), r.repo() + '/net']
+    x = r.shell('mkdir -p %s && cd %s && pwd && uname -sm' % (' '.join(mk), r.repo() or shlex.quote(r.runtime)),
                 timeout=20)
     if x.returncode:
         Z.die('%s: %s' % (m, (x.stderr or x.stdout).strip()))
@@ -1005,21 +1057,27 @@ def c_deploy(net, args):
         Z.die('%s is %s, this machine %s: the programs built here do not run there.  '
               'arpa deploy %s --sources (built there with its own compiler)' % (m, there.strip(), here, m))
     t0 = time.time()
-    # 1. the checkout: tracked files and new ones, not the ignored
-    files = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard'], cwd=Z.REPO, capture_output=True,
-                           text=True).stdout
-    print('%s: checkout -> %s:%s' % (m, m.ssh, rrepo), flush=True)
-    p = subprocess.run(['rsync', '-e', r.rsync_e(), '-a', '--files-from=-', '--stats'] + dry + [Z.REPO + '/',
-                        r.dest(rrepo + '/')], input=files, capture_output=True, text=True)
-    if p.returncode:
-        Z.die('rsync of the checkout: %s' % p.stderr.strip())
-    # the secrets of the joining lines whose bridges run there (never in git)
+    # 1. the checkout: tracked files and new ones, not the ignored; none when
+    # the machine runs the packaged arpa ("repo": null): the same version there
+    if r.repo():
+        files = repo_files()
+        print('%s: checkout -> %s:%s' % (m, m.ssh, rrepo), flush=True)
+        p = subprocess.run(['rsync', '-e', r.rsync_e(), '-a', '--files-from=-', '--stats'] + dry + [Z.REPO + '/',
+                            r.dest(rrepo + '/')], input=files, capture_output=True, text=True)
+        if p.returncode:
+            Z.die('rsync of the checkout: %s' % p.stderr.strip())
+    else:
+        print('%s: the packaged arpa there: no tree to copy (keep the machines on one version)' % m, flush=True)
+    # the secrets of the joining lines whose bridges run there (never in git);
+    # where the arpa there reads them: its checkout, or its runtime directory
     import arpalink
     lp = arpalink.links_path()
-    if os.path.exists(lp) and os.path.dirname(os.path.realpath(lp)) == os.path.realpath(Z.REPO) and \
+    ldir = os.path.dirname(os.path.realpath(lp))
+    if os.path.exists(lp) and ldir in (os.path.realpath(Z.REPO), os.path.realpath(Z.STATE)) and \
             any(ln.get('via') for ln in net.lines):
-        print('%s: %s (the links\' secrets, mode 600)' % (m, os.path.basename(lp)), flush=True)
-        q = r.rsync(['-a', '--chmod=F600'] + dry + [lp, r.dest(rrepo + '/' + os.path.basename(lp))], quiet=True)
+        dest = os.path.join(r.repo() or r.runtime, os.path.basename(lp))
+        print('%s: %s (the links\' secrets, mode 600)' % (m, dest), flush=True)
+        q = r.rsync(['-a', '--chmod=F600'] + dry + [lp, r.dest(dest)], quiet=True)
         if q.returncode:
             Z.die('rsync of %s: %s' % (lp, q.stderr.strip()))
     nodes, plan = deploy_plan(net, m, o['--sources'])

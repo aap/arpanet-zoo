@@ -268,6 +268,12 @@ stops, watches and opens consoles on every node, wherever it runs.
   control) and `repo` (default `~/arpanet-zoo`) are where things live
   there, `portoffset` its own offset (default: the network's).  `python`
   and `ssh_options` are there for odd machines.
+  `"repo": null` says the machine runs the **packaged** arpa instead of
+  a deployed checkout: the agent is the `arpa` on its PATH (`"arpa": "the
+  command"` to name it), `arpa deploy` copies no tree there (only nodes'
+  files and the links' secrets into its runtime), and the description the
+  control sends goes into the state tree.  The same version on every
+  machine is then a requirement: each machine runs its own arpa.
 * `"machine"` on an IMP or a host (default: the control machine) says where
   it runs.  (Until now hosts used `machine` for the emulated hardware; that
   is `hardware` now.)

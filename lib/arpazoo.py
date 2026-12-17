@@ -25,7 +25,51 @@ import sys
 import threading
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# REPO is the tree the code and the descriptions live in: the checkout when
+# run from one (as designed, e.g. /opt/arpanet-zoo), or the installed data
+# tree (e.g. /usr/share/arpanet-zoo, see the Makefile).  STATE is where what
+# changes lives: run/, network.local.json, profiles.local.json, the secrets
+# of links.local.json.  In a checkout STATE is REPO (unchanged behaviour);
+# an installed tree is read-only, so STATE goes to /var/lib/arpanet-zoo
+# (or $ARPA_STATE, or $XDG_STATE_HOME/arpanet-zoo when that is not writable,
+# e.g. for an unprivileged user).  ARPA_STATE keeps every child arpa, cage
+# and tmux window on the same state tree.
+
+REPO = os.path.realpath(os.environ.get('ARPA_HOME')
+                        or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+INSTALL_MARKER = '.arpanet-zoo-install'      # written by make install (the Makefile)
+INSTALLED = os.path.exists(os.path.join(REPO, INSTALL_MARKER))
+# the top of the installed tree (keep in step with the Makefile's DATA):
+# what "arpa deploy" copies when run from an installed tree instead of git
+INSTALLED_TOP = ('arpa', 'README.md', 'network.json', 'images.json', 'profiles.json',
+                 'lib', 'cages', 'tools', 'tests', 'web', 'examples', 'doc', 'patches')
+
+
+def _state_dir():
+    e = os.environ.get('ARPA_STATE')
+    if e:
+        return os.path.realpath(os.path.join(REPO, os.path.expanduser(e)))
+    if not INSTALLED:
+        return REPO                       # a checkout: the design case
+    try:
+        statedir = open(os.path.join(REPO, INSTALL_MARKER)).read().strip()
+    except OSError:
+        statedir = ''
+    statedir = statedir or '/var/lib/arpanet-zoo'
+    try:
+        os.makedirs(statedir, exist_ok=True)
+        if os.access(statedir, os.W_OK):
+            return os.path.realpath(statedir)
+    except OSError:
+        pass
+    xdg = os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state')
+    return os.path.join(xdg, 'arpanet-zoo')
+
+
+STATE = _state_dir()
+os.environ['ARPA_STATE'] = STATE          # children, cages and tmux windows agree
 ARPA = os.path.join(REPO, 'arpa')
 # the console stamper and the log followers (one per node, as long as it runs):
 # only this module, not all of arpa (on a Raspberry Pi 14 MB a node -> 8 MB)
@@ -163,8 +207,12 @@ PROFILE_FILES = ('profiles.json', 'profiles.local.json')
 
 
 def local_file():
-    p = os.path.join(REPO, 'network.local.json')
-    return p if os.path.exists(p) else None
+    """network.local.json: STATE first, then REPO (an installed tree's own)."""
+    for d in dict.fromkeys((STATE, REPO)):
+        p = os.path.join(d, 'network.local.json')
+        if os.path.exists(p):
+            return p
+    return None
 
 
 def base_runtime():
@@ -172,7 +220,7 @@ def base_runtime():
     else the "runtime" of network.json and network.local.json (a profile's
     overlays do not move it)."""
     if os.environ.get('ARPA_RUN'):
-        return os.path.realpath(os.path.join(REPO, os.path.expanduser(os.environ['ARPA_RUN'])))
+        return os.path.realpath(os.path.join(STATE, os.path.expanduser(os.environ['ARPA_RUN'])))
     run = 'run'
     for f in (os.path.join(REPO, 'network.json'), local_file()):
         if f:
@@ -180,7 +228,18 @@ def base_runtime():
                 run = json.load(open(f)).get('runtime', run)
             except (OSError, ValueError):
                 pass
-    return os.path.realpath(os.path.join(REPO, os.path.expanduser(run)))
+    return os.path.realpath(os.path.join(STATE, os.path.expanduser(run)))
+
+
+def profile_lists():
+    """The profile lists that exist: REPO's, then STATE's (later wins)."""
+    out = []
+    for d in dict.fromkeys((REPO, STATE)):
+        for fn in PROFILE_FILES:
+            p = os.path.join(d, fn)
+            if p not in out and os.path.exists(p):
+                out.append(p)
+    return out
 
 
 def load_profiles(aliases=False):
@@ -190,8 +249,10 @@ def load_profiles(aliases=False):
     were merged into another (arpa use takes them, arpa profiles lists them
     apart)."""
     out, default, al = {}, None, {}
-    for fn in PROFILE_FILES:
-        p = os.path.join(REPO, fn)
+    paths = [os.path.join(REPO, fn) for fn in PROFILE_FILES]
+    if STATE != REPO:                    # an installed tree: STATE's lists win
+        paths += [q for q in profile_lists() if q not in paths]
+    for p in paths:
         try:
             d = json.load(open(p))
         except FileNotFoundError:
@@ -450,7 +511,10 @@ class Machine:
         self.ssh = cfg.get('ssh') or name                 # the ssh destination
         self.address = cfg.get('address')                 # how other machines reach it (IPv4)
         self.runtime = cfg.get('runtime')                 # None: the same path as on the control
-        self.repo = cfg.get('repo') or '~/arpanet-zoo'    # the deployed checkout there
+        # the deployed checkout there; "repo": null: the packaged arpa
+        # ("arpa": the command, default arpa on the PATH) and no checkout
+        self.repo = cfg.get('repo', '~/arpanet-zoo')
+        self.arpa = cfg.get('arpa') or 'arpa'
         self.python = cfg.get('python') or 'python3'
         self._offset = cfg.get('portoffset')
         self.net = net
@@ -611,7 +675,7 @@ class Net:
         self.offset = self.here.offset
         run = os.environ.get('ARPA_RUN') or (self.here.runtime if not self.here.control and self.here.runtime
                                               else d.get('runtime', 'run'))
-        self.run = os.path.realpath(os.path.join(REPO, os.path.expanduser(run)))
+        self.run = os.path.realpath(os.path.join(STATE, os.path.expanduser(run)))
         self.ext = os.path.join(self.run, 'ext')
         self.gen = os.path.join(self.run, 'gen')
         self.sources = d.get('sources', {})
@@ -1636,6 +1700,7 @@ def node_env(net, n):
     e = {'ARPA_NETWORK_NAME': net.name, 'ARPA_RUN': net.run, 'ARPA_EXT': net.ext,
          'ARPA_GEN': net.gen, 'ARPA_NODE': n.id, 'ARPA_NAME': n.name, 'ARPA_NODEDIR': n.dir,
          'ARPA_PORTOFFSET': n.mach.offset if n.mach else net.offset, 'ARPA_REPO': REPO,
+         'ARPA_STATE': STATE,
          'ARPA_NETWORK': ':'.join(net.files), 'ARPA_MACHINE': n.machine or ''}
     if n.kind == 'imp':
         e.update({'ARPA_IMP': n.number, 'ARPA_CONSOLEPORT': n.port('imp-console')})

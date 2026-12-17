@@ -1,0 +1,32 @@
+# arpanet-zoo under systemd: the rendezvous server for joining lines through
+# NAT (doc/design.md, Joining lines through NAT).  Run this ONE public
+# machine, not every one; peers point their "link new --rendezvous HOST:PORT"
+# at it.  Shares secrets per line (links.local.json); --relay only if some
+# peer's NAT cannot be punched and you accept relaying its traffic.
+#
+#   systemctl enable --now arpanet-zoo-rendezvous
+#
+# Ports and the relay: a drop-in with
+#   [Service]
+#   Environment=ARPA_RDV_FLAGS=--port 9999 --relay
+
+[Unit]
+Description=arpanet-zoo: the rendezvous server (arpa rendezvous)
+Documentation=file:/usr/share/arpanet-zoo/doc/design.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=arpanet
+Group=arpanet
+StateDirectory=arpanet-zoo
+RuntimeDirectory=arpanet-zoo
+Environment=ARPA_STATE=/var/lib/arpanet-zoo
+Environment=HOME=/var/lib/arpanet-zoo
+Environment=XDG_RUNTIME_DIR=/run/arpanet-zoo
+ExecStart=/usr/bin/arpa rendezvous $ARPA_RDV_FLAGS
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

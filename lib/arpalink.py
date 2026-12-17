@@ -89,7 +89,23 @@ def die(msg):
 # links.local.json: the secrets (never in git: *.local.json is ignored)
 
 def links_path():
-    return os.environ.get('ARPA_LINKS') or os.path.join(Z.REPO if Z else '.', 'links.local.json')
+    """The links file to use: ARPA_LINKS, else the first that exists of
+    STATE's, REPO's (a checkout's, and a deployed one), the runtime's (where
+    arpa deploy of an installed machine puts it); new ones go to STATE."""
+    if os.environ.get('ARPA_LINKS'):
+        return os.environ['ARPA_LINKS']
+    base = Z.STATE if Z else '.'
+    cands = [os.path.join(base, 'links.local.json')]
+    if Z:
+        cands.append(os.path.join(Z.REPO, 'links.local.json'))
+        try:
+            cands.append(os.path.join(Z.base_runtime(), 'links.local.json'))
+        except Exception:
+            pass
+    for p in cands:
+        if os.path.exists(p):
+            return p
+    return cands[0]
 
 
 def load_links():
