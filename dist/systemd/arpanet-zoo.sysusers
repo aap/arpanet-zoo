@@ -1,0 +1,4 @@
+# the arpanet user the arpanet-zoo services run as (the package's install
+# runs this via systemd-sysusers); no password, no login shell, and its HOME
+# is the state directory the units set with StateDirectory=
+u arpanet - "arpanet-zoo operator" /var/lib/arpanet-zoo /sbin/nologin

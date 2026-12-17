@@ -271,6 +271,58 @@ whatever state the console is in.
 `run` is a symlink (here to `/var/tmp/arpanet-zoo`) or a directory;
 `ARPA_RUN=dir` or `"runtime"` in an overlay puts it elsewhere.
 
+## Installing (FHS) — or just run it from a checkout
+
+Running from a checkout is the design case and needs nothing: clone it where
+you like (say `/opt/arpanet-zoo`) and run `./arpa` there — the tree is
+writable and holds its own state (`run/`, `network.local.json`,
+`profiles.local.json`, `links.local.json`).
+
+`make install` instead puts the same tree into FHS locations:
+
+    make install                         # PREFIX=/usr/local
+    make install PREFIX=/usr             # the packaging way
+    make install DESTDIR=$PWD/pkg PREFIX=/usr STATEDIR=/var/lib/arpanet-zoo
+
+    /usr/bin/arpa                a launcher: sets ARPA_HOME, execs python3
+    /usr/share/arpanet-zoo/      the tree: arpa, lib/, cages/, tools/, web/,
+                                 tests/, examples/, doc/, patches/, *.json
+    /var/lib/arpanet-zoo/        what changes: run/ (gen, ext, tmux, logs, the
+                                 profile pointer), the *.local.json
+
+The installed tree is read-only by intent: `make install` writes the marker
+`.arpanet-zoo-install` naming the state directory, and arpa then keeps every
+write out of the tree.  A user who cannot write the state directory falls
+back to `$XDG_STATE_HOME/arpanet-zoo` (default `~/.local/state`); set
+`ARPA_STATE=dir` to choose it, `ARPA_HOME=dir` to name the tree (the
+launcher sets it).  `make uninstall` removes the tree and the launcher (not
+the state).  Everything else is as in this README, with `arpa` on the PATH.
+`arpa deploy` to other machines wants a real checkout (it rsyncs the
+working tree) — or the same package on both sides, see "Several machines"
+below: `"repo": null` in `machines` uses the installed `arpa` there instead
+of a deployed checkout.  `arpa images pack --manifest` (which edits
+images.json) always wants a checkout.
+
+The package also carries the systemd units (`dist/systemd/`, installed to
+`/usr/lib/systemd/system`) and the `arpanet` user (sysusers) and state
+directory (tmpfiles); everything runs as that user, so set the operator's
+choices as it:
+
+    systemctl enable --now arpanet-zoo          # arpa up all, arpa down all on stop
+    systemctl enable --now arpanet-zoo-web      # the control room (doc/web.md)
+    sudo -u arpanet arpa use NAME               # the profile it will run
+    sudo -u arpanet arpa build                  # the simulators (into the state dir)
+    sudo -u arpanet arpa images fetch           # the disks
+
+Nodes on other machines are driven over ssh from the control (those machines
+need no unit); or enable `arpanet-zoo@MACHINE` on each, which starts only
+that machine's nodes (`ARPA_MACHINE`, no ssh out) — the hosts retry, so the
+net comes up as the last IMP does.  `arpanet-zoo-rendezvous` runs the
+rendezvous server for lines through NAT (one public machine).  The nodes (the
+tmux server and the simulators) live in the service's cgroup: `systemctl
+stop` halts the systems properly, and whatever ignores its HALT goes with
+the cgroup when the stop times out.
+
 ## Profiles: choosing a configuration
 
 A *profile* is a named list of overlay files (`profiles.json`, and your own
@@ -474,7 +526,13 @@ machines and say where nodes run, in an overlay (machine-specific, so a
 
 `address` is the IPv4 address the other machines reach it by (and that its
 datagrams come from); ssh to the other machine must work without a
-password.  Then, on the control machine:
+password.  Instead of deploying a checkout to each machine, you can install
+the **same package everywhere** (`make install PREFIX=/usr`, whatever packs
+it: rpm, deb) and say so: `"repo": null` in the machine's entry (with
+`"runtime"` naming its state directory) — the agent over ssh is then the
+`arpa` on its PATH, `arpa deploy` copies no tree there, and every machine
+must carry the same version (each runs its own arpa).  Then, on the control
+machine:
 
     arpa machines                 # reachable? deployed? which programs are there
     arpa deploy soma              # this checkout, the simulators built here, SRI-AI's disks

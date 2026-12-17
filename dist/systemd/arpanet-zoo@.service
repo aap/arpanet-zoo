@@ -1,0 +1,35 @@
+# arpanet-zoo under systemd: the nodes of ONE machine (doc/design.md,
+# Machines).  Enable as arpanet-zoo@MACHINE, MACHINE being this machine's
+# name in the description's "machines" table; ARPA_MACHINE says so to arpa,
+# which then administers only the nodes that run here and never reaches out
+# over ssh.  The ordering "IMPs first, then the hosts" holds within this
+# machine; across machines the hosts retry, so the net comes up as the last
+# IMP does — or run the single arpanet-zoo on the control machine, which
+# drives every machine in the right order over ssh.
+#
+#   systemctl enable --now arpanet-zoo@soma
+
+[Unit]
+Description=arpanet-zoo: the simulated ARPANET, the nodes of %i
+Documentation=file:/usr/share/arpanet-zoo/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=arpanet
+Group=arpanet
+StateDirectory=arpanet-zoo
+RuntimeDirectory=arpanet-zoo
+Environment=ARPA_STATE=/var/lib/arpanet-zoo
+Environment=HOME=/var/lib/arpanet-zoo
+Environment=XDG_RUNTIME_DIR=/run/arpanet-zoo
+Environment=ARPA_MACHINE=%i
+ExecStart=/usr/bin/arpa up @%i
+ExecStop=/usr/bin/arpa down @%i
+TimeoutStartSec=infinity
+TimeoutStopSec=900
+
+[Install]
+WantedBy=multi-user.target

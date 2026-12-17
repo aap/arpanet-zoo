@@ -90,6 +90,8 @@ class Remote:
 
     def repo(self):
         r = self.m.repo
+        if r is None:
+            return None                       # the packaged arpa there, no checkout
         return r if not r.startswith('~/') else '"$HOME"/' + shlex.quote(r[2:])
 
     # -- the agent
@@ -119,7 +121,11 @@ class Remote:
         return base64.b64encode(json.dumps(r).encode()).decode()
 
     def agent_cmd(self, argv):
-        return '%s %s/arpa _agent %s' % (shlex.quote(self.m.python), self.repo(), self.request(argv))
+        if self.m.repo:
+            return '%s %s/arpa _agent %s' % (shlex.quote(self.m.python), self.repo(), self.request(argv))
+        # no checkout there: the packaged launcher (the same version on every
+        # machine by packaging: keep them on one version)
+        return '%s _agent %s' % (shlex.quote(self.m.arpa), self.request(argv))
 
     def run(self, argv, timeout=60, check_json=False):
         """`arpa ARGV` there; (rc, stdout, stderr).  Unreachable when ssh
@@ -375,9 +381,10 @@ def agent(arg):
     paths = []
     for i, f in enumerate(r['files']):
         # each file where the control has it relative to the checkout (so
-        # that relative paths in it mean the same), else under run/net
+        # that relative paths in it mean the same), else under run/net; an
+        # installed tree is read-only: the state tree plays the checkout
         if f.get('rel'):
-            p = os.path.join(Z.REPO, f['rel'])
+            p = os.path.join(Z.STATE if Z.INSTALLED else Z.REPO, f['rel'])
         else:
             p = os.path.join(netdir, 'abs', f['path'].lstrip('/'))
         os.makedirs(os.path.dirname(p), exist_ok=True)

@@ -1,0 +1,43 @@
+# arpanet-zoo under systemd: the whole network as a service on the control
+# machine.  `up all` starts the IMPs and then the hosts (each in a window of
+# arpa's own tmux server, which lives in this service's cgroup); `down all`
+# halts the systems properly and then the IMPs.  When the stop ends, any
+# node that ignored its HALT goes with the cgroup (KillMode=control-group).
+#
+#   systemctl enable --now arpanet-zoo
+#
+# The operator's choice (which profile, network.local.json, links.local.json,
+# the built simulators, the installed disks) all live in the state directory
+# /var/lib/arpanet-zoo, owned by the arpanet user (sysusers/tmpfiles); set it
+# once as that user:  sudo -u arpanet arpa use NAME; sudo -u arpanet arpa build
+# ...; sudo -u arpanet arpa images fetch
+#
+# Nodes that run on OTHER machines are driven over ssh from here (see the
+# machines in the description); those machines need no unit of their own —
+# or run arpanet-zoo@MACHINE there and arpa up @MACHINE only.
+
+[Unit]
+Description=arpanet-zoo: the simulated ARPANET
+Documentation=file:/usr/share/arpanet-zoo/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=arpanet
+Group=arpanet
+StateDirectory=arpanet-zoo
+RuntimeDirectory=arpanet-zoo
+Environment=ARPA_STATE=/var/lib/arpanet-zoo
+Environment=HOME=/var/lib/arpanet-zoo
+Environment=XDG_RUNTIME_DIR=/run/arpanet-zoo
+ExecStart=/usr/bin/arpa up all
+ExecStop=/usr/bin/arpa down all
+# a cold start boots eight IMPs and nine hosts (Multics alone takes minutes);
+# a proper halt waits for every system to come down on its own
+TimeoutStartSec=infinity
+TimeoutStopSec=900
+
+[Install]
+WantedBy=multi-user.target
