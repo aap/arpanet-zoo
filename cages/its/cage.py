@@ -24,6 +24,10 @@ with the four RP03 packs (`106/`, `134/` ...).  arpa never writes there:
   patch_telnet() says what and why (patches/its-telnet-ncp.patch is the
   source form).  It checks the words it changes first and leaves another
   TELNET alone; `"settings": {"its": {"patch_telnet": false}}` skips it.
+  The same boot patches the FTP server, SYSBIN;FTPS BIN, so that it works
+  over NCP (PATCHES; patches/its-ftps-ncp.patch; doc/its-build.md),
+  `"patch_ftps": false` skips that; `arpa images fetch` applies it to an
+  image packed before it (another private boot, a minute or two).
 * `stop` shuts ITS down the way its operators did: control-Z on the console
   (a DDT), `:LOCK`, `5KILL`, `Y`, an empty message (control-C), `Q`; ITS
   logs out its users, says SHUTDOWN COMPLETE and falls into DDT; then the
@@ -162,12 +166,15 @@ class Cage(CageBase):
         shutil.copy(run, os.path.join(tmp, 'mini-run'))
         info = {'source': src, 'packs': pk, 'time': time.strftime('%Y-%m-%d %H:%M:%S')}
         json.dump(info, open(os.path.join(tmp, 'installed.json'), 'w'), indent=1)
-        if self.net.setting('its', 'patch_telnet') is not False:
-            ok, why = self.patch_telnet(node, tmp)
-            print('%s: user TELNET: %s' % (node, why))
-            if not ok:
-                return False
-            info['telnet'] = why
+        which = [w for w in ('telnet', 'ftps') if self.net.setting('its', 'patch_' + w) is not False]
+        if which:
+            res = self.patch_programs(node, tmp, which)
+            for w in which:
+                ok, why = res[w]
+                print('%s: %s: %s' % (node, self.PATCHES[w]['what'], why))
+                if not ok:
+                    return False
+                info[w] = why
             json.dump(info, open(os.path.join(tmp, 'installed.json'), 'w'), indent=1)
         shutil.rmtree(m, ignore_errors=True)
         os.rename(tmp, m)
@@ -190,10 +197,12 @@ class Cage(CageBase):
                          os.path.basename(src.rstrip('/')),
                'telnet': re.sub(r' \(\d+ s; dialogue in .*\)$', '', info['telnet']),
                'time': info.get('time')}
+        if info.get('ftps'):
+            out['ftps'] = re.sub(r' \(\d+ s; dialogue in .*\)$', '', info['ftps'])
         j = os.path.join(work, 'installed.json')
         json.dump(out, open(j, 'w'), indent=1)
         members = [('media/' + f, os.path.join(m, f)) for f in self.PACK_FILES] + [('media/installed.json', j)]
-        return members, {'built_from': {'origin': out['origin'], 'telnet': out['telnet']}}
+        return members, {'built_from': {k: out[k] for k in ('origin', 'telnet', 'ftps') if k in out}}
 
     def image_needs(self, node):
         if not os.access(self.sim(), os.X_OK):
@@ -205,6 +214,16 @@ class Cage(CageBase):
         for f in self.PACK_FILES + ('installed.json',):
             if not os.path.exists(os.path.join(sm, f)):
                 return False, 'the image has no media/%s' % f
+        # an image packed before the FTP server patch gets it here
+        j = os.path.join(sm, 'installed.json')
+        info = json.load(open(j))
+        if not info.get('ftps') and self.net.setting('its', 'patch_ftps') is not False:
+            ok, why = self.patch_programs(node, sm, ['ftps'])['ftps']
+            print('%s: %s: %s' % (node, self.PATCHES['ftps']['what'], why))
+            if not ok:
+                return False, 'patching the FTP server failed: ' + why
+            info['ftps'] = why
+            json.dump(info, open(j, 'w'), indent=1)
         return CageBase.image_install(self, node, stage, entry)
 
     # -- the user TELNET's NCP input (doc/cages.md, ITS)
@@ -225,31 +244,69 @@ class Cage(CageBase):
     TELNET_PATCH = [('PAT', 'CAILE J,1440'), ('PAT+1', 'MOVEI J,1440'), ('PAT+2', 'JRST NTIC2+1'),
                     ('NTIC2', 'JRST PAT')]
 
+    # -- the FTP server over NCP (doc/its-build.md)
+    # SYSBIN;FTPS BIN (SYSNET;FTPS 336, KLH's FTP server of the 1980s, as
+    # the its repository builds it; DEVICE;LBSIGN RFC003 links to it) has
+    # two faults that only show over NCP, where these packs' ITS still
+    # starts it by NETRFC; the system's ICP would otherwise time out and
+    # each data connection fail:
+    #   1. GO: started by NETRFC, the server finds its socket in its SNAME
+    #      ('RFC003), but the literal that reads the SNAME into A jumps to
+    #      GO2, whose first instruction, MOVE A,C, puts back AC 0 (the
+    #      start instruction NETRFC left there): it listens on socket 516
+    #      octal, not 3.  Fix: that JRST GO2 becomes JRST GO2+1.
+    #   2. DATCNO: the foreign host of a data connection goes through
+    #      TLZ A,777000 ("cretinous bug in old ITS"), which in ITS 1652's
+    #      host numbers (net 10 in bits 4.1-4.8) leaves net 2: the OPEN
+    #      fails, "454 Can't connect to your socket".  Fix: JFCL.
+    # Both with DDT, as for TELNET; the old file stays as SYSBIN;FTPS OBIN.
+    PATCHES = {
+        'telnet': {'what': 'user TELNET', 'file': 'SYS;TS TELNET', 'job': 'TPATCH',
+                   'patch': TELNET_PATCH,
+                   'old': {'NTIC2': 'MOVEI J,1440', 'PAT': '0', 'PAT+1': '0', 'PAT+2': '0'},
+                   'done': 'SYS;TS TELNET patched (NCP input no longer waits for 800 bytes)'},
+        'ftps': {'what': 'FTP server', 'file': 'SYSBIN;FTPS BIN', 'job': 'FPATCH', 'keep': 'SYSBIN;FTPS OBIN',
+                 'patch': [('ARGSTR+46', 'JRST GO2+1'), ('DATCNI+26', 'JFCL')],
+                 'old': {'ARGSTR+46': 'JRST GO2', 'DATCNI+26': 'TLZ A,-1000'},
+                 'also': {'JFCL': ('NOP',)},
+                 'done': 'SYSBIN;FTPS BIN patched (NCP: listens on socket 3; data connections to '
+                         'the right host)'},
+    }
+
     def patch_telnet(self, node, media):
         """Patch SYS;TS TELNET on the packs in MEDIA; (ok, what happened)."""
+        return self.patch_programs(node, media, ['telnet'])['telnet']
+
+    def patch_programs(self, node, media, which):
+        """Patch the programs WHICH ('telnet', 'ftps') on the packs in MEDIA,
+        on a private boot; {name: (ok, what happened)}."""
         do = os.path.join(media, 'patch-telnet.do')
         open(do, 'w').write(self.do_file(node, media=media, net=False))
         log = os.path.join(media, 'patch-telnet.log')
         con = PtyConsole([self.sim(), do], media, log)
         t0 = time.time()
+        res = {}
         try:
-            ok, why = self._patch_telnet(node, con)
+            res = self._patch_boot(node, con, which)
             if con.alive():
                 sok, swhy = self.stop(node, con)
                 if not sok:
-                    ok, why = False, '%s; shutdown: %s' % (why, swhy)
+                    res = {w: (False, '%s; shutdown: %s' % (res.get(w, (0, '?'))[1], swhy)) for w in which}
             con.close(20)
         except Exception as e:
-            ok, why = False, 'patch dialogue failed: %r' % e
+            res = {w: (False, 'patch dialogue failed: %r' % e) for w in which}
         finally:
             con.kill()
         os.unlink(do)
-        return ok, '%s (%.0f s; dialogue in %s)' % (why, time.time() - t0,
-                                                     os.path.join(self.media(node), 'patch-telnet.log'))
+        for w in which:
+            ok, why = res.get(w, (False, 'not tried'))
+            res[w] = (ok, '%s (%.0f s; dialogue in %s)' % (why, time.time() - t0,
+                                                          os.path.join(self.media(node), 'patch-telnet.log')))
+        return res
 
-    def _patch_telnet(self, node, con):
+    def _patch_boot(self, node, con, which):
         if not con.wait(r'IN OPERATION', 300):
-            return False, 'ITS did not come up'
+            return {w: (False, 'ITS did not come up') for w in which}
         con.quiet(3, 30)
         def ask(keys, rx, secs=20):
             m = con.mark()
@@ -263,37 +320,43 @@ class Cage(CageBase):
             con.quiet(1, 5)
             return m.group(1).strip() if m else None
         if not ask(b'\032', r'\*|Fair share|DDT'):
-            return False, 'no DDT on the console'
+            return {w: (False, 'no DDT on the console') for w in which}
         ask(':LOGIN ARPA\r', None)       # (DDT says nothing more after a :LOGIN)
+        res = {}
         try:
-            return self._patch_telnet_ddt(con, ask, look)
+            for w in which:
+                res[w] = self._patch_ddt(con, ask, look, self.PATCHES[w])
+                ask(':KILL\r', None)
         finally:
             ask(':KILL\r', None)
             ask(':LOGOUT\r', r'Free|LOGOUT|Culpa|\d+:\d+:\d+', 20)
             con.quiet(3, 15)
+        return res
 
-    def _patch_telnet_ddt(self, con, ask, look):
-        ask(':JOB TPATCH\r', r'\*')
-        if not ask(':LOAD SYS;TS TELNET\r', r'\*'):
-            return False, ':LOAD SYS;TS TELNET failed'
-        want = dict(self.TELNET_PATCH)
+    def _patch_ddt(self, con, ask, look, p):
+        f = p['file']
+        ask(':JOB %s\r' % p['job'], r'\*')
+        if not ask(':LOAD %s\r' % f, r'\*'):
+            return False, ':LOAD %s failed' % f
+        want = dict(p['patch'])
+        same = lambda loc, v: v == want[loc] or v in p.get('also', {}).get(want[loc], ())
         now = {loc: look(loc) for loc in want}
-        if all(now[loc] == want[loc] for loc in want):
-            why = 'SYS;TS TELNET was patched already'
-        elif now['NTIC2'] == 'MOVEI J,1440' and all(now[loc] == '0' for loc in ('PAT', 'PAT+1', 'PAT+2')):
-            for loc, ins in self.TELNET_PATCH:
-                ask(loc + '/', r'/\S*?[ \t]+\S.*?[ \t]{2,}')
-                ask(ins + '\r', r'\r?\n')
-            now = {loc: look(loc) for loc in want}
-            if not all(now[loc] == want[loc] for loc in want):
-                return False, 'the patch did not take: %s' % now
-            if not ask(':PDUMP SYS;TS TELNET\r', r'\*', 60):
-                return False, ':PDUMP SYS;TS TELNET failed'
-            why = 'SYS;TS TELNET patched (NCP input no longer waits for 800 bytes)'
-        else:
-            why = 'not the TELNET.753 this patch is for (NTIC2/ %s, PAT/ %s): left alone' % (
-                now['NTIC2'], now['PAT'])
-        return True, why
+        if all(same(loc, now[loc]) for loc in want):
+            return True, '%s was patched already' % f
+        if not all(now[loc] == p['old'][loc] for loc in p['old']):
+            return True, 'not the program this patch is for (%s): left alone' % ', '.join(
+                '%s/ %s' % (loc, now[loc]) for loc in want)
+        for loc, ins in p['patch']:
+            ask(loc + '/', r'/\S*?[ \t]+\S.*?[ \t]{2,}')
+            ask(ins + '\r', r'\r?\n')
+        now = {loc: look(loc) for loc in want}
+        if not all(same(loc, now[loc]) for loc in want):
+            return False, 'the patch did not take: %s' % now
+        if p.get('keep'):
+            ask(':COPY %s,%s\r' % (f, p['keep']), r'\*', 60)
+        if not ask(':PDUMP %s\r' % f, r'\*', 60):
+            return False, ':PDUMP %s failed' % f
+        return True, p['done']
 
     # -- the do-file, from Oscar's mini-run
     def do_file(self, node, media=None, net=True):

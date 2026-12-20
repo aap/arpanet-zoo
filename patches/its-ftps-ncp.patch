@@ -1,0 +1,43 @@
+ITS FTP server (SYSNET;FTPS 336, PDP-10/its src/sysnet/ftps.336) over NCP:
+an ICP to socket 3 is never answered, and once that is fixed every data
+connection fails with "454 Can't connect to your socket".
+
+1. Started by SYS;ATSIGN NETRFC (DEVICE;LBSIGN RFC003 links to SYSBIN;FTPS
+BIN), the server finds its ICP socket in its SNAME, 'RFC003, read into A in
+the literal at GO; the literal jumps to GO2, whose MOVE A,C puts back AC 0
+(the start instruction NETRFC's boot code left there) over it, and the
+server listens on socket 516 octal (the right half of its start address)
+until its 60 seconds are up.
+
+2. DATCNO clears the "network number" of the foreign host with TLZ
+A,777000 ("cretinous bug in old ITS").  In the host numbers of ITS 1652
+(net 10 in bits 4.1-4.8, the host as 10.h.i.i: 001200,,400061 for host 2
+on IMP 49) that leaves 000200,,400061, net 2, and the OPEN of the data
+connection fails (DEVICE NOT ASSIGNABLE TO THIS PROCESSOR).  The control
+connection works because ARPSRV takes the host from RCHST as it is.
+
+arpanet-zoo applies the same changes as a binary patch to SYSBIN;FTPS BIN at
+`arpa install` and `arpa images fetch` (cages/its): ARGSTR+46 (the literal's
+JRST GO2) becomes JRST GO2+1, DATCNI+26 (the TLZ) JFCL.
+
+--- a/src/sysnet/ftps.336
++++ b/src/sysnet/ftps.336
+@@ -305,6 +305,7 @@
+ 		HLRZ D,A
+ 		CAIE D,'RFC
+ 		 JRST GO5		; No match, assume ICPSOC set up.
++		MOVE C,A		; Started by NETRFC: the SNAME has the socket.
+ 		JRST .+1]
+ GO2:	MOVE A,C
+ 	MOVEI B,(A)			; Convert RH of SIXBIT to port #
+@@ -1856,8 +1857,8 @@
+ 	MOVE A,FRNHST
+ 	SKIPE FSDHST		; Ditto for foreign host.
+ 	 MOVE A,FSDHST
+-	TLZ A,777000		;Clear network number (cretinous bug in old ITS)
+-	MOVEM A,FDHST
++	MOVEM A,FDHST		;(Not TLZ A,777000: in this ITS's host numbers that
++				; leaves net 2 of net 10, and the OPEN fails)
+ 
+ 	MOVEI A,40+.UAI		; Use either unit ascii
+ 	SKIPE DCTYPE
