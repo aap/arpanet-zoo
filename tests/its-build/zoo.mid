@@ -1,0 +1,23 @@
+TITLE ZOO
+
+; arpa test its-midas-build: sent to ITS, assembled there by MIDAS 73,
+; and the binary compared with zoo.bin (tools/its-build, doc/its-build.md)
+
+A=1
+B=2
+TTY=120
+
+LOC 100
+GO:	MOVE A,[440700,,MSG]
+LOOP:	ILDB B,A
+	JUMPE B,DONE
+	CONSZ TTY,20
+	JRST .-1
+	DATAO TTY,B
+	JRST LOOP
+DONE:	JRST 4,GO
+
+MSG:	ASCIZ /HELLO FROM THE ARPANET ZOO
+/
+
+END GO

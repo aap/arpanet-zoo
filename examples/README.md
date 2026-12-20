@@ -61,3 +61,10 @@ says what to type.
 
 The exports themselves are not here: each side makes its own with
 `arpa export` and gives it to the other.
+
+* `its-build/`: not overlays but recipes for `tools/its-build`
+  (doc/its-build.md), the lines typed to an ITS to build the MIT PDP-6
+  system's programs (github.com/PDP-6/nts).  `midas-d256`, `midas-d40`,
+  `midas-u35`, `teco-d256` and `lisp-u256` are its owner's own, as kept on
+  his ITS (`NTS;XX MIDAS`, `YY MIDAS`, `ZZ MIDAS`, `XX TECO`, `XX LISP`);
+  `teco-parts` and `ddt` are ours.

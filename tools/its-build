@@ -1,0 +1,678 @@
+#!/usr/bin/env python3
+"""its-build: assemble PDP-6/PDP-10 sources on an ITS host of the network,
+over the network: the sources go to ITS by FTP (36-bit words), the build
+runs in a TELNET session (DDT, MIDAS, STINK, as a person types them), and
+the products come back by FTP.  All of it from the Linux NCP host, with
+linux-ncp's ncp-ftp and ncp-telnet (arpa ftp, arpa telnet).  doc/its-build.md.
+
+    tools/its-build [options] RECIPE...        a recipe: what you would type to DDT
+    tools/its-build [options] -m SOURCE...     each SOURCE assembled alone by MIDAS
+    tools/its-build [options] --put FILE... / --get "FN1 FN2"...   only transfers
+
+A recipe is the lines one types at ITS, one per line, `$` for altmode:
+DDT commands (`:midas;73`) and the lines the program they start reads
+(MIDAS's `NTS;AIO REL_AIO R25`, STINK's `MNTS;AIO REL$L$$...MIDAS D256$Y$$`).
+Most files of examples/its-build/ are the owner's own.  From the recipe
+the tool works out what to send (each MIDAS input, found in the -s
+directories: `AIO R25` is aio.r25, case ignored) and what to fetch (each
+file STINK writes with $Y; without STINK, what MIDAS writes).
+
+Files on Linux are in the ITS "evacuate" format of the nts tools
+(_tools/pdp6common.c, Lars Brinkhoff's -Wits): text as 7-bit ASCII with
+LF for CR LF, binary words as five octets 0360+...; on the net they are
+36-bit words (TYPE I, BYTE 36: nine octets for two words).  A fetched file
+is written as FN1.FN2 in lower case (`MIDAS D256` -> midas.d256).
+
+Exit status: 0 built (and fetched), 1 assembly errors (MIDAS or STINK
+complained: their messages are printed), 2 anything else (ITS down, a
+transfer failed, a file missing)."""
+
+import argparse
+import os
+import pty
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ARPA = os.path.join(os.path.dirname(HERE), 'arpa')
+M36 = 0o777777777777
+
+
+class Failure(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Word formats.  read_wits/write_wits are _tools/pdp6common.c's readwits and
+# writewits of the nts repository, octet for octet: the same words give the
+# same file as the owner's tools write.
+
+def read_wits(b):
+    """Evacuate-format octets -> 36-bit words (a final partial word is
+    padded as readwits pads it, with 0177)."""
+    words = []
+    i, n = 0, len(b)
+    eof = False
+    leftover = None
+    while not eof:
+        w, bits = 0, 0
+        if leftover is not None:
+            w, bits, leftover = leftover, 7, None
+        while bits < 36:
+            if i < n:
+                o = b[i]
+                i += 1
+            else:
+                o = -1
+                eof = True
+                if bits == 0:
+                    return words
+            seq = ()
+            if o == 0o12:
+                seq = (0o15, 0o12)
+            elif o == 0o15:
+                seq = (0o12,)
+            elif o <= 0o176:
+                seq = (o & 0o177,)
+            elif o == 0o177:
+                seq = (0o177, 7)
+            elif o == 0o207:
+                seq = (0o177, 0o177)
+            elif o == 0o212:
+                seq = (0o177, 0o15)
+            elif o == 0o215:
+                seq = (0o177, 0o12)
+            elif o <= 0o355:
+                seq = (0o177, o - 0o200)
+            elif o == 0o356:
+                seq = (0o15,)
+            elif o == 0o357:
+                seq = (0o177,)
+            else:
+                if bits:
+                    raise ValueError('not a 36-bit file (evacuate format): octet %d' % (i - 1))
+                w = o & 0o17
+                for k in range(4):
+                    w = (w << 8) | (b[i + k] if i + k < n else 0)
+                i += 4
+                bits = 36
+            for x in seq:
+                w = (w << 7) | x
+                bits += 7
+            if bits == 35:
+                w <<= 1
+                bits += 1
+            elif bits == 42:
+                leftover = w & 0o177
+                w = (w >> 7) << 1
+        words.append(w & M36)
+    return words
+
+
+def write_wits(words, text=False):
+    """36-bit words -> evacuate-format octets (writewits).  TEXT: the
+    padding of the last word (rubouts, as readwits pads, or ^C or ^@ as ITS
+    pads) is left out, so that a text file comes back as it went."""
+    items = []
+    for w in words:
+        if w & 1:
+            items.append(('w', w))
+        else:
+            items += [('c', (w >> sh) & 0o177) for sh in (29, 22, 15, 8, 1)]
+    if text and words and not words[-1] & 1:
+        n = 0
+        while n < 5 and items and items[-1][0] == 'c' and items[-1][1] in (0o177, 0o3, 0):
+            items.pop()
+            n += 1
+    out = bytearray()
+    prev = -1
+
+    def flush():
+        nonlocal prev
+        if prev == 0o15:
+            out.append(0o356)
+        elif prev == 0o177:
+            out.append(0o357)
+        prev = -1
+
+    for kind, v in items:
+        if kind == 'w':
+            flush()
+            out += bytes([0o360 | (v >> 32) & 0o17, (v >> 24) & 0o377, (v >> 16) & 0o377,
+                          (v >> 8) & 0o377, v & 0o377])
+            continue
+        b = v
+        while True:
+            if prev == 0o15:
+                prev = -1
+                if b == 0o12:
+                    out.append(0o12)
+                else:
+                    out.append(0o356)
+                    continue
+            elif prev == 0o177:
+                prev = -1
+                if b == 7:
+                    out.append(0o177)
+                elif b == 0o12:
+                    out.append(0o215)
+                elif b == 0o15:
+                    out.append(0o212)
+                elif b == 0o177:
+                    out.append(0o207)
+                elif b <= 0o155:
+                    out.append(b + 0o200)
+                else:
+                    out.append(0o357)
+                    continue
+            elif b in (0o15, 0o177):
+                prev = b
+            elif b == 0o12:
+                out.append(0o15)
+            else:
+                out.append(b)
+            break
+    flush()
+    return bytes(out)
+
+
+def words_to_net(words):
+    """36-bit words -> the octets of a BYTE 36 transfer: nine for two words,
+    an odd last word in five (its last four bits zero)."""
+    out = bytearray()
+    for k in range(0, len(words), 2):
+        if k + 1 < len(words):
+            out += ((words[k] << 36) | words[k + 1]).to_bytes(9, 'big')
+        else:
+            out += (words[k] << 4).to_bytes(5, 'big')
+    return bytes(out)
+
+
+def net_to_words(b):
+    words = []
+    for k in range(0, len(b) - len(b) % 9, 9):
+        v = int.from_bytes(b[k:k + 9], 'big')
+        words += [v >> 36, v & M36]
+    if len(b) % 9 >= 5:
+        words.append(int.from_bytes(b[len(b) - len(b) % 9:][:5], 'big') >> 4)
+    return words
+
+
+# ---------------------------------------------------------------------------
+# File names
+
+def its_name(s):
+    """'aio.r25' or 'AIO R25' or 'NTS;AIO R25' -> (dir or None, 'AIO', 'R25')."""
+    s = s.strip()
+    d = None
+    if ';' in s:
+        d, s = s.split(';', 1)
+        d = d.strip().upper() or None
+    s = s.strip()
+    if ' ' in s:
+        a, b = s.split(None, 1)
+    elif '.' in os.path.basename(s):
+        a, b = os.path.basename(s).split('.', 1)
+    else:
+        a, b = os.path.basename(s), '>'
+    return d, a.upper()[:6], b.upper()[:6]
+
+
+def unix_name(fn1, fn2):
+    return ('%s.%s' % (fn1, fn2)).lower()
+
+
+def find_source(fn1, fn2, dirs):
+    """The file FN1.FN2 (case ignored) in the first of DIRS that has it.
+    Two that differ only in case and content in one directory (the nts
+    repository has LPT.11 and lpt.11) are an error: give -s a directory
+    with the one meant."""
+    want = unix_name(fn1, fn2)
+    for d in dirs:
+        try:
+            found = sorted(os.path.join(d, f) for f in os.listdir(d)
+                           if f.lower() == want and os.path.isfile(os.path.join(d, f)))
+        except OSError:
+            continue
+        if len(found) > 1 and len({open(f, 'rb').read() for f in found}) > 1:
+            raise Failure('%s: %s differ; which one? (put it in a directory of its own, first with -s)' % (
+                want, ' and '.join(found)))
+        if found:
+            return found[0]
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Recipes
+
+class Step:
+    def __init__(self, kind, text):
+        self.kind = kind            # 'ddt' (a line to DDT) or 'input' (a line to the program)
+        self.text = text
+
+
+def parse_recipe(text, default_dir):
+    """-> (steps, sources [(dir, fn1, fn2)], products [(dir, fn1, fn2)])."""
+    steps, sources, outputs, loaded, written = [], [], [], set(), []
+    prog = None
+    for raw in text.replace('\x1b', '$').splitlines():
+        line = raw.rstrip()
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        if line.startswith(':'):
+            steps.append(Step('ddt', line))
+            prog = line[1:].split()[0].lower() if len(line) > 1 else ''
+            continue
+        steps.append(Step('input', line))
+        if prog and 'midas' in prog and '_' in line:
+            out, src = line.split('_', 1)
+            od, o1, o2 = its_name(out)
+            od = od or default_dir
+            sd, s1, s2 = its_name(src.replace('$', ' ').split('\x1b')[0])
+            sources.append((sd or od, s1, s2))
+            outputs.append((od, o1, o2))
+        elif prog and 'stink' in prog:
+            # M<file>$L loads, M<file>$Y writes (doc/its-build.md, STINK)
+            for m in re.finditer(r'M([^$]+)\$([LY])', line):
+                d, a, b = its_name(m.group(1))
+                f = (d or default_dir, a, b)
+                (loaded.add(f) if m.group(2) == 'L' else written.append(f))
+    # what STINK writes; without STINK, what MIDAS writes
+    products = written or [f for f in outputs if f not in loaded]
+    return steps, sources, products
+
+
+# ---------------------------------------------------------------------------
+# The TELNET session
+
+class Telnet:
+    def __init__(self, host, log, verbose=False):
+        self.log = open(log, 'w')
+        self.host = host
+        self.verbose = verbose
+        self.buf = ''
+        self.mark = 0
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.execv(ARPA, [ARPA, 'telnet', host])
+
+    def pump(self, t=0.2):
+        r, _, _ = select.select([self.fd], [], [], t)
+        if not r:
+            return ''
+        try:
+            b = os.read(self.fd, 4096)
+        except OSError:
+            b = b''
+        if not b:
+            last = [l for l in self.buf.replace('\r', '').split('\n') if l.strip()][-1:]
+            raise Failure('the TELNET connection has closed%s (is %s up and on the net? arpa status)' % (
+                ': ' + last[0].strip() if last else '', self.host))
+        s = re.sub(rb'\xff[\xfb-\xfe].|\xff[\xf0-\xfa]', b'', b).decode('latin-1')
+        s = s.replace('\0', '').replace('\177', '')
+        self.buf += s
+        self.log.write(s.replace('\r', ''))
+        self.log.flush()
+        if self.verbose:
+            sys.stdout.write(s.replace('\r', ''))
+            sys.stdout.flush()
+        return s
+
+    def expect(self, rx, timeout, what=None):
+        r = re.compile(rx)
+        end = time.time() + timeout
+        while True:
+            m = r.search(self.buf, self.mark)
+            if m:
+                self.mark = m.end()
+                return m
+            if time.time() > end:
+                raise Failure('no %s from ITS within %d s (log: %s)' % (what or repr(rx), timeout, self.log.name))
+            self.pump(0.5)
+
+    def quiet(self, secs=1.0, limit=10):
+        end = time.time() + limit
+        last = time.time()
+        while time.time() < end and time.time() - last < secs:
+            if self.pump(0.2):
+                last = time.time()
+
+    def type(self, text):
+        """Type TEXT ($ is altmode) as a person would, a character at a time."""
+        for c in text.replace('$', '\x1b'):
+            os.write(self.fd, c.encode('latin-1'))
+            time.sleep(0.04)
+            self.pump(0)
+
+    # DDT's complaints, after which it does not print another '*'
+    DDT_ERROR = re.compile(r'(FILE NOT FOUND|NON-EXISTENT|NO SUCH|NOT AVAILABLE|\?U\?|\?\?|'
+                           r'OP\?|QUIT\?)[^\n]*\n?$')
+
+    def at_prompt(self, timeout, what):
+        """Wait for a prompt: '*' at the start of a line (DDT's), with
+        nothing after it for a second; or one of DDT's complaints, after
+        which it waits without a '*'."""
+        end = time.time() + timeout
+        while True:
+            tail = self.buf[self.mark:].replace('\r', '').rstrip(' ')
+            if re.search(r'(^|\n)\*$', tail) or self.DDT_ERROR.search(tail):
+                self.quiet(1.0, 3)
+                tail = self.buf[self.mark:].replace('\r', '').rstrip(' ')
+                if re.search(r'(^|\n)\*$', tail) or self.DDT_ERROR.search(tail):
+                    return
+            if time.time() > end:
+                raise Failure('ITS did not come back to a prompt within %d s after %s (log: %s)' % (
+                    timeout, what, self.log.name))
+            self.pump(0.5)
+
+    def close(self):
+        try:
+            os.write(self.fd, b'\x1d')          # ^]: ncp-telnet closes the connection
+        except OSError:
+            pass
+        end = time.time() + 15
+        while time.time() < end:
+            try:
+                pid, _ = os.waitpid(self.pid, os.WNOHANG)
+            except ChildProcessError:
+                break
+            if pid:
+                break
+            try:
+                self.pump(0.3)
+            except Failure:
+                pass
+        else:
+            os.kill(self.pid, signal.SIGTERM)
+            os.waitpid(self.pid, 0)
+        self.log.close()
+
+
+def login(t, user, directory):
+    t.expect(r'ITS\.\d+\.\s+DDT\.\d+\.', 120, 'herald (is ITS up and on the net? arpa status)')
+    t.quiet(2, 10)
+    for attempt in range(10):
+        t.mark = len(t.buf)
+        t.type(':LOGIN %s\r' % user)
+        t.quiet(2, 20)
+        if 'Detached Tree' not in t.buf[t.mark:]:
+            break
+        # a session that ended without :LOGOUT (cut off, interrupted) left
+        # its jobs: take them over (space), stop what runs there (^Z: a
+        # program waiting for terminal input takes ^G as input), log out;
+        # then a fresh DDT (^Z) for the next :LOGIN
+        t.type(' ')
+        t.quiet(2, 20)
+        t.type('\x1a')
+        t.quiet(2, 10)
+        t.mark = len(t.buf)
+        t.type(':LOGOUT\r')
+        t.expect(r'Console \d+ Free|Culpa', 30, 'the logout of a detached tree')
+        t.quiet(2, 10)
+        t.type('\x1a')
+        t.quiet(3, 20)
+        print('its-build: logged out jobs that an earlier session of %s left' % user)
+    t.type(':TCTYP NOMORE\r')
+    t.at_prompt(30, ':TCTYP')
+    t.mark = len(t.buf)
+    t.type(':LISTF %s;\r' % directory)
+    t.at_prompt(60, ':LISTF')
+    if 'NON-EXISTENT DIRECTORY' in t.buf[t.mark:]:
+        # ITS makes a directory when a file named ..NEW. (UDIR) is opened in it
+        t.mark = len(t.buf)
+        t.type(':PRINT %s;..NEW. (UDIR)\r' % directory)
+        t.at_prompt(30, ':PRINT ..NEW. (UDIR)')
+        t.mark = len(t.buf)
+        t.type(':LISTF %s;\r' % directory)
+        t.at_prompt(60, ':LISTF')
+        if 'NON-EXISTENT DIRECTORY' in t.buf[t.mark:]:
+            raise Failure('could not make the directory %s; on ITS' % directory)
+        print('its-build: made the directory %s; on ITS' % directory)
+    t.mark = len(t.buf)
+    t.type(':CWD %s\r' % directory)
+    t.at_prompt(30, ':CWD')
+
+
+def logout(t):
+    t.quiet(1, 5)
+    if not re.search(r'(^|\n)\*$', t.buf[-200:].replace('\r', '').rstrip(' ')):
+        t.type('\x1a')              # ^Z: whatever runs, back to DDT
+        t.quiet(2, 10)
+    for attempt in range(2):
+        t.mark = len(t.buf)
+        t.type(':LOGOUT\r')
+        try:
+            # (not the echo of :LOGOUT: leaving before ITS has logged the
+            # job out leaves a detached tree)
+            t.expect(r'Console \d+ Free|Culpa', 30, 'logout')
+            return
+        except Failure as e:
+            if 'closed' in str(e):
+                return
+            t.quiet(2, 10)
+
+
+# MIDAS's and STINK's messages that mean the build did not work: MIDAS's
+# error lines (LOC  ADDR  PAGE.  LINE  ... text) and its words; STINK's
+# three-letter errors (SYSEN2;STINK 121T: UGA undefined global, MDG
+# multiply defined, UND undefined, CKS checksum, NEM no memory, TMX, POV,
+# PTC, IBF, SCE, NJN)
+ERRORS = re.compile(r'^(\S+\s+\d+\s+\d+\.\s+\d+-\d+\s.*|.*\b(undefined|Undefined|UNDEFINED|'
+                    r'MULTIPLY DEFINED|Multiply defined|ERRORS? DETECTED|FILE NOT FOUND|NON-EXISTENT|'
+                    r'NO SUCH|BAD FORMAT|ERROR|Error)\b.*|.*\?\?.*|'
+                    r'(.*\s)?(UGA|MDG|UND|CKS|NEM|TMX|POV|PTC|IBF|SCE|NJN)\s+\S.*)$')
+
+
+def run_steps(t, steps, timeout):
+    """Type the steps; return (transcript of what ITS printed, error lines).
+    After a line that a program will answer by reading more lines (the next
+    step is input to it), wait until ITS has been quiet for two seconds:
+    MIDAS 73 and STINK ask without a '*'.  Otherwise wait for the '*' of DDT
+    (a program that ends returns to DDT, which says :KILL and '*')."""
+    out, errs = [], []
+    for i, st in enumerate(steps):
+        t.mark = len(t.buf)
+        start = t.mark
+        t.type(st.text + '\r')
+        nxt = steps[i + 1] if i + 1 < len(steps) else None
+        if nxt is not None and nxt.kind == 'input':
+            t.quiet(2.0, 60)
+        else:
+            t.at_prompt(timeout, repr(st.text))
+        text = t.buf[start:].replace('\r', '')
+        out.append(text)
+        for l in text.split('\n')[1:]:
+            if ERRORS.match(l.strip()):
+                errs.append(l.strip())
+    return ''.join(out), errs
+
+
+# ---------------------------------------------------------------------------
+# FTP
+
+def ftp(host, commands, workdir, timeout=600):
+    """Run ncp-ftp with COMMANDS in WORKDIR; -> (ok, transcript)."""
+    script = 'user %s\ntype i\nbyte 36\n' % commands[0] + '\n'.join(commands[1:]) + '\nbye\n'
+    try:
+        r = subprocess.run([ARPA, 'ftp', '-t', str(timeout), host], input=script, cwd=workdir,
+                           capture_output=True, text=True, timeout=timeout * 4)
+    except subprocess.TimeoutExpired:
+        return False, 'ncp-ftp did not end'
+    txt = r.stdout + r.stderr
+    return r.returncode == 0, txt
+
+
+def put_files(host, user, files, workdir, verify=True, tries=3):
+    """FILES: [(local path, dir, fn1, fn2)].  Each is sent as 36-bit words
+    and, with VERIFY, fetched back and compared."""
+    for path, d, a, b in files:
+        words = read_wits(open(path, 'rb').read())
+        net = os.path.join(workdir, 'put-%s.%s' % (a, b))
+        open(net, 'wb').write(words_to_net(words))
+        remote = '%s;%s %s' % (d, a, b)
+        for attempt in range(tries):
+            ok, txt = ftp(host, [user, 'put %s "%s"' % (os.path.basename(net), remote)]
+                          + (['get "%s" %s.back' % (remote, os.path.basename(net))] if verify else []), workdir)
+            if not ok or not re.search(r'^< 252', txt, re.M):
+                why = 'FTP of %s failed' % path
+            elif verify:
+                back = net_to_words(open(net + '.back', 'rb').read())
+                why = None if back[:len(words)] == words and len(back) - len(words) in (0, 1) else \
+                    'the copy on ITS differs (%d words sent, %d back)' % (len(words), len(back))
+            else:
+                why = None
+            if not why:
+                print('its-build: sent %s as %s (%d words)' % (path, remote, len(words)))
+                break
+            print('its-build: %s%s' % (why, ', again' if attempt + 1 < tries else ''))
+        else:
+            raise Failure('%s: %s\n%s' % (path, why, txt))
+
+
+def get_files(host, user, files, outdir, workdir, tries=3):
+    got = []
+    for d, a, b in files:
+        remote = '%s;%s %s' % (d, a, b)
+        local = os.path.join(workdir, 'get-%s.%s' % (a, b))
+        prev = None
+        for attempt in range(tries + 1):
+            ok, txt = ftp(host, [user, 'get "%s" %s' % (remote, os.path.basename(local))], workdir)
+            if not ok or not re.search(r'^< 252', txt, re.M):
+                raise Failure('FTP of %s from ITS failed:\n%s' % (remote, txt))
+            data = open(local, 'rb').read()
+            # with TRIES: two transfers that agree
+            if prev == data or not tries:
+                break
+            prev = data
+        else:
+            raise Failure('%s: no two transfers agreed' % remote)
+        words = net_to_words(data)
+        out = os.path.join(outdir, unix_name(a, b))
+        open(out, 'wb').write(write_wits(words))
+        print('its-build: fetched %s as %s (%d words)' % (remote, out, len(words)))
+        got.append(out)
+    return got
+
+
+# ---------------------------------------------------------------------------
+
+def main():
+    sys.stdout.reconfigure(line_buffering=True)
+    p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('files', nargs='*', help='recipes (or sources with -m)')
+    p.add_argument('-H', '--host', default='mit-ai', help='the ITS host (default mit-ai)')
+    p.add_argument('-d', '--dir', default='NTS', help='the directory on ITS (default NTS; made if missing)')
+    p.add_argument('-u', '--user', help='the name to log in with (default: the directory)')
+    p.add_argument('-s', '--src', action='append', default=[], help='where the sources are (default .; repeatable)')
+    p.add_argument('-o', '--out', default='.', help='where the products go (default .)')
+    p.add_argument('-m', '--midas', action='store_true', help='FILES are sources: assemble each with MIDAS')
+    p.add_argument('--with', dest='midas_prog', default=':MIDAS', help='the MIDAS for -m (default :MIDAS; :MIDAS;73 ...)')
+    p.add_argument('--put', action='append', default=[], help='also send this file (repeatable)')
+    p.add_argument('--get', action='append', default=[], help='also fetch this ITS file, "FN1 FN2" (repeatable)')
+    p.add_argument('--verify', action='store_true',
+                   help='fetch each sent file back and compare, fetch each product twice (slower)')
+    p.add_argument('-t', '--timeout', type=int, default=900, help='seconds one step may take (default 900)')
+    p.add_argument('-v', '--verbose', action='store_true', help='show the TELNET session')
+    p.add_argument('--keep', action='store_true', help='keep the work directory (transfers, the TELNET log)')
+    a = p.parse_args()
+    d = a.dir.upper().rstrip(';')
+    user = (a.user or d).upper()
+    srcdirs = a.src or ['.']
+    t0 = time.time()
+
+    steps, sources, products = [], [], []
+    if a.midas:
+        for f in a.files:
+            _, s1, s2 = its_name(f)
+            steps.append(Step('ddt', '%s %s;%s BIN_%s %s' % (a.midas_prog, d, s1, s1, s2)))
+            sources.append((d, s1, s2))
+            products.append((d, s1, 'BIN'))
+            if os.path.dirname(f):
+                srcdirs.append(os.path.dirname(f))
+    else:
+        # several recipes: one after the other, as one
+        steps, sources, products = parse_recipe('\n'.join(
+            open(f, encoding='latin-1').read() for f in a.files), d)
+        for f in a.files:
+            srcdirs.append(os.path.dirname(os.path.abspath(f)))
+    puts = []
+    for sd, s1, s2 in sources:
+        try:
+            path = find_source(s1, s2, srcdirs)
+        except Failure as e:
+            raise SystemExit('its-build: %s' % e)
+        if not path:
+            raise SystemExit('its-build: no %s in %s' % (unix_name(s1, s2), ' '.join(srcdirs)))
+        if (path, sd, s1, s2) not in puts:
+            puts.append((path, sd, s1, s2))
+    for f in a.put:
+        _, s1, s2 = its_name(f)
+        puts.append((f, d, s1, s2))
+    for g in a.get:
+        gd, g1, g2 = its_name(g)
+        products.append((gd or d, g1, g2))
+
+    os.makedirs(a.out, exist_ok=True)
+    work = tempfile.mkdtemp(prefix='its-build-', dir=os.environ.get('TMPDIR', '/var/tmp'))
+    t = None
+    status = 0
+    try:
+        log = os.path.join(work, 'telnet.log')
+        if steps or puts:
+            t = Telnet(a.host, log, a.verbose)
+            login(t, user, d)
+        if puts:
+            put_files(a.host, user, puts, work, verify=a.verify)
+        errs = []
+        if steps:
+            print('its-build: building (%d lines typed to ITS)' % len(steps))
+            transcript, errs = run_steps(t, steps, a.timeout)
+            open(os.path.join(a.out, 'its-build.log'), 'w').write(transcript)
+            if errs:
+                print('its-build: messages from the build:')
+                for l in errs:
+                    print('    ' + l)
+                status = 1
+        if t:
+            logout(t)
+            t.close()
+            t = None
+        if products:
+            try:
+                get_files(a.host, user, products, a.out, work, tries=3 if a.verify else 0)
+            except Failure as e:
+                if not status:
+                    raise
+                # after errors a product may well be missing
+                print('its-build: %s' % str(e).split('\n')[0])
+        print('its-build: %s in %.0f s; the session: %s' % (
+            'errors' if status else 'done', time.time() - t0, os.path.join(a.out, 'its-build.log') if steps else '-'))
+    except Failure as e:
+        print('its-build: %s' % e, file=sys.stderr)
+        status = 2
+    except KeyboardInterrupt:
+        print('its-build: interrupted', file=sys.stderr)
+        status = 2
+    finally:
+        if t:
+            try:
+                logout(t)
+            except (Failure, OSError):
+                pass
+            t.close()
+        if a.keep or status == 2:
+            print('its-build: the work directory: %s' % work, file=sys.stderr if status else sys.stdout)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+    return status
+
+
+if __name__ == '__main__':
+    sys.exit(main())

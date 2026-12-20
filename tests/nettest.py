@@ -1111,6 +1111,66 @@ class Test:
         ok = token in back and 'ZOOTEST' in r.stdout.upper()
         self.result(name, ok, '' if ok else 'file did not come back (%s)' % self.log(name))
 
+    def t_linux_ftp_its(self, dst):
+        """FTP from Linux to an ITS (its FTP server, patched by cages/its):
+        a text file (TYPE A) and 36-bit words (TYPE I, BYTE 36, an odd
+        number of them, with every bit pattern of a word's last octet) put
+        into .TEMP.; and fetched back, compared; then deleted."""
+        name = 'linux-ftp-' + dst.id
+        if not self.linux:
+            return self.result(name, False, 'no Linux host')
+        d = os.path.join(self.out, 'ftp-' + dst.id)
+        os.makedirs(d, exist_ok=True)
+        token = 'ARPANET-ZOO FTP TEST %d' % int(time.time())
+        text = token + '\nSECOND LINE\twith a tab\f\nTHIRD\n'
+        open(os.path.join(d, 'up.txt'), 'w').write(text)
+        words = [(k * 0o1234567 + (k << 27)) & 0o777777777777 for k in range(301)]
+        net = bytearray()
+        for k in range(0, len(words) - 1, 2):
+            net += ((words[k] << 36) | words[k + 1]).to_bytes(9, 'big')
+        net += (words[-1] << 4).to_bytes(5, 'big')
+        open(os.path.join(d, 'up.bin'), 'wb').write(net)
+        for f in ('back.txt', 'back.bin'):
+            if os.path.exists(os.path.join(d, f)):
+                os.unlink(os.path.join(d, f))
+        cmds = ('user ARPA\ncwd .TEMP.\nput up.txt "ZOOTST TXT"\nget "ZOOTST TXT" back.txt\n'
+                'type i\nbyte 36\nput up.bin "ZOOTST BIN"\nget "ZOOTST BIN" back.bin\n'
+                'delete "ZOOTST TXT"\ndelete "ZOOTST BIN"\nbye\n')
+        c = self.net.cage(self.linux)
+        argv = c.client(self.linux, 'ncp-ftp', dst, ['-t', '120'])
+        r = subprocess.run(argv, input=cmds, cwd=d, capture_output=True, text=True, timeout=600,
+                           env=dict(os.environ, NCP=c.socket(self.linux)))
+        open(self.log(name), 'w').write(cmds + '----\n' + r.stdout + r.stderr)
+        rd = lambda f: open(os.path.join(d, f), 'rb').read() if os.path.exists(os.path.join(d, f)) else b''
+        why = []
+        # (ITS pads a text file to a whole word with ^C: they come back)
+        if rd('back.txt').rstrip(b'\003') != text.encode():
+            why.append('the text did not come back as it went')
+        if rd('back.bin') != bytes(net):
+            why.append('the words did not come back as they went')
+        self.result(name, not why, '; '.join(why) + ' (%s)' % self.log(name) if why else '')
+
+    def t_its_midas(self, dst):
+        """tools/its-build on a small program (tests/its-build/zoo.mid): sent
+        to ITS by FTP, assembled by :MIDAS;73 in a TELNET session, the binary
+        fetched back and compared with tests/its-build/zoo.bin word for word."""
+        name = 'its-midas-build'
+        d = os.path.join(self.out, 'its-build')
+        os.makedirs(d, exist_ok=True)
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'its-build')
+        tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools', 'its-build')
+        if os.path.exists(os.path.join(d, 'zoo.bin')):
+            os.unlink(os.path.join(d, 'zoo.bin'))
+        r = subprocess.run([tool, '-H', dst.id, '-d', 'ZOOTST', '-m', '--with', ':MIDAS;73', '-o', d,
+                            os.path.join(here, 'zoo.mid')], capture_output=True, text=True, timeout=900)
+        open(self.log(name), 'w').write(r.stdout + r.stderr)
+        got = open(os.path.join(d, 'zoo.bin'), 'rb').read() if os.path.exists(os.path.join(d, 'zoo.bin')) else None
+        want = open(os.path.join(here, 'zoo.bin'), 'rb').read()
+        ok = r.returncode == 0 and got == want
+        self.result(name, ok, '' if ok else 'status %d, %s (%s)' % (
+            r.returncode, 'no binary' if got is None else 'binary differs' if got != want else 'binary same',
+            self.log(name)))
+
     def t_mail(self, src, dst):
         """SNDMSG on a TENEX's terminal line to GUEST at another TENEX; then
         the mailbox there, fetched with FTP from Linux."""
@@ -1317,6 +1377,9 @@ def main(net, args):
     if elf and its:
         checks.append(('telnet-%s-%s' % (elf.id, its[0].id), lambda: t.t_elf_telnet_other(
             elf, its[0], ':LOGIN ELF', (':USERS', r'ELF'), (':LOGOUT', r'Console \d+ Free'))))
+    if its and t.linux and t.linux.here:
+        checks.append(('linux-ftp-' + its[0].id, lambda: t.t_linux_ftp_its(its[0])))
+        checks.append(('its-midas-build', lambda: t.t_its_midas(its[0])))
     if h('utah-20'):
         checks.append(('linux-ftp-utah-20', lambda: t.t_linux_ftp(h('utah-20'), 'GUEST', 'SECRET')))
     if h('sri-ai'):

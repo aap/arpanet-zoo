@@ -201,6 +201,23 @@ works unpatched.  Names would need our hosts in ITS's host table
 (SYSBIN;HOSTS3 >, built by H3MAKE from SYSHST;HOSTS >), which this cage
 does not write yet.
 
+### Building PDP-6/PDP-10 programs on an ITS
+
+`tools/its-build` sends MIDAS sources from Linux to an ITS by FTP,
+assembles and links them there in a TELNET session (the lines one would
+type to DDT, MIDAS and STINK: a "recipe") and fetches the binaries back,
+all over the net; files on Linux in the ITS evacuate format of the nts
+tools.  `examples/its-build/` has the recipes of the MIT PDP-6 system
+(github.com/PDP-6/nts): MIDAS, TECO, DDT, LISP.  doc/its-build.md.
+
+    tools/its-build -s ~/src/nts/syseng examples/its-build/midas-d256   # MIDAS D256: 2 minutes
+    tools/its-build -m --with ':MIDAS;73' hello.1                        # one file: hello.bin
+
+By hand: `arpa ftp mit-ai`, `user NTS`, `type i`, `byte 36`, `put f "NTS;FOO
+BAR"` (names with blanks in double quotes), `get ...`.  ITS's FTP server
+works over NCP with the patch `arpa install` and `arpa images fetch`
+apply (cages/its).
+
 | Command | |
 |---|---|
 | `arpa list [--json]` | the nodes, addresses, ports (static) |
@@ -817,6 +834,8 @@ lost) or running.  `--keep` keeps the downloaded file.
   reconstruction** (github.com/obsolescence/arpanet, `mini/host70`,
   `host134`, `host198`), with SYS;TS TELNET patched for NCP ("From an
   ITS").  ITS has no passwords; its host table is on the packs (theirs).
+  Images packed before the FTP server patch (SYSBIN;FTPS BIN, doc/its-build.md)
+  get it at `arpa images fetch`, on a private boot of a minute or two.
 * **SU-AI**: the three 3330 packs and the monitor, as `arpa install su-ai`
   leaves them: the WAITS image of Oscar Vermeulen's reconstruction
   (`waits.zip`, `mini/host11.sh`) with WAITS's network programs
@@ -1022,5 +1041,9 @@ local copies, an overlay can point each source at one (`"sources":
 | `0006`, `0007` | ka10-simh | the WAITS IMP interface as IMPSER drives it (interrupt channels, the STRIN/CLRWT handshake, host ready), and host ready repeated each second so a restarted IMP learns that WAITS is up; both build for the KS10 too |
 | `linux-ncp.patch` | linux-ncp | the Linux-host work's changes (branch `tenex`, 2cf13ca) |
 | `its-telnet-ncp.patch` | ITS (PDP-10/its, upstream candidate) | SYSNET;TELNET: over NCP read only the bytes that are there; before, TELNET's SIOT for 800 bytes with the "don't hang" bit, which only ITS's TCP honours, hung until 800 bytes had come, so `:NCPTN` showed nothing.  Not assembled here; cages/its applies the same change as a binary patch to SYS;TS TELNET. |
+| `h316-repeat.patch` | the H316 | the ready line's once-a-second repeat to a host only between messages: sent between two packets of a message, its flag-only datagram (end of message) cut the message there, and the host filled the rest from an old buffer (a big FTP transfer lost about one packet in a hundred messages) |
+| `linux-ncp-quote.patch` | linux-ncp | ncp-ftp: a name in double quotes may have blanks (ITS's `"NTS;MIDAS X50"`) |
+| `linux-ncp-36.patch` | linux-ncp | ncpd sends the five octets of an odd last 36-bit word (a `STOR` of an odd number of words hung); ncp-ftp sends 954 octets a message instead of 198 |
+| `its-ftps-ncp.patch` | ITS (PDP-10/its, upstream candidate) | SYSNET;FTPS over NCP: started by NETRFC it listened on the wrong socket (516 octal), and its data connections went to net 2 (`TLZ A,777000` on ITS 1652's host numbers).  cages/its applies the same as a binary patch to SYSBIN;FTPS BIN (doc/its-build.md). |
 | `linux-ncp-ready.patch` | linux-ncp | ncpd takes the IMP's ready line also from a datagram that carries nothing else.  Needed with the fixed eom patch: before, the IMP's error replies to ncpd's NOPs were what told ncpd that the IMP was up. |
 | `linux-ncp-stale.patch` | linux-ncp | ncpd closes a connection whose applications have all gone (it probes their sockets every 5 s), so the remote learns of it; a link the remote gives for a new connection drops an older connection on that link (one the remote has forgotten, after its NCP was restarted), and the send-link lookup passes over closing connections; ncp-telnet's reader and writer end with their parent.  Before, an abandoned TELNET session stayed open at both ends, and after a restart of the remote ncpd a new connection on the same link never got its allocation ("Timeout sending data": the lost input of PR #1's review) |
