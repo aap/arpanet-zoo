@@ -1,0 +1,37 @@
+# MACRO 50(334)-1, DEC's MACRO-10 with the TENEX changes of 1975, built on
+# TENEX as IMSSS built it (their MACRO.SAV is the same program, word for
+# word, but for the symbol table: doc/tenex-build.md).  Sources: the tenex
+# repository (tenex-zoo's ext/tenex): cusps/macro.mac, and DEC's subroutine
+# for /H, HELPER, deccusps/helper.mac with deccusps/c.mac.
+#
+#   tools/tenex-build -s run/ext/tenex-zoo/ext/tenex/cusps \
+#       -s run/ext/tenex-zoo/ext/tenex/deccusps examples/tenex-build/macro
+#
+# HELPER.MAC as it is looks for LINK10's help file when it finds none
+# under the caller's name; MACRO's says MACRO there.  TECO 1.29 (one
+# altmode ends a command; N searches on through the pages):
+@TECO
+*ERHELPER.MAC$
+*EWHELPER.MAC$
+*Y$
+*NLINK10$
+*-6D$
+*IMACRO$
+*EX$
+# Assembled by MACRO 50 itself (MACRO50.SAV; MACRO, 53A, makes the same
+# but for one word of the name block).  MACRO.MAC alone, as IMSSS did:
+# with cusps/macro.par (TEMP==0) first, it is MACRO without TMPCOR.
+@MACRO50
+*MACRO_MACRO.MAC
+*HELPER_C,HELPER
+# LINK10, not LOADER: LOADER 57 stops at MACRO's .REQUEST REL:HELPER
+# ("?REL UNAVAILABLE"); the symbols go with the high segment, as IMSSS's.
+@RESET
+@LINK10
+*MACRO,HELPER/SYMSEG:HIGH/G
+# SAVE takes addresses: everything that is not zero below PA1050 (700000)
+@SAVE 20 677777 MACRO.SAV
+# and the new MACRO assembles itself: MACRO2.REL must be MACRO.REL
+@RESET
+@RUN MACRO.SAV
+*MACRO2_MACRO.MAC

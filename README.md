@@ -218,6 +218,24 @@ BAR"` (names with blanks in double quotes), `get ...`.  ITS's FTP server
 works over NCP with the patch `arpa install` and `arpa images fetch`
 apply (cages/its).
 
+### Building PDP-10 programs on a TENEX
+
+`tools/tenex-build` does the same with a TENEX: the sources go to
+BBN-TENEX (or SRI-AI) by FTP as 36-bit words, the recipe -- the lines one
+types at the EXEC's `@` and at the `*` of MACRO, LINK10, LOADER or TECO --
+runs in a TELNET session as GUEST, and the `.REL` and `.SAV` files come
+back.  `examples/tenex-build/macro` builds MACRO-10, 50(334)-1 as IMSSS ran
+it on TENEX, from the tenex repository's sources, and has it assemble
+itself; the result is IMSSS's MACRO.SAV word for word but for the symbol
+table.  doc/tenex-build.md.
+
+    tools/tenex-build -s run/ext/tenex-zoo/ext/tenex/cusps \
+        -s run/ext/tenex-zoo/ext/tenex/deccusps examples/tenex-build/macro   # 2 minutes
+    tools/tenex-build -m hello.mac                                           # one file: hello.rel
+
+By hand: `arpa ftp bbn-tenex`, `login GUEST SECRET 1`, `type i`, `byte 36`,
+`put f FOO.BAR`, `get ...`.
+
 | Command | |
 |---|---|
 | `arpa list [--json]` | the nodes, addresses, ports (static) |
@@ -276,6 +294,8 @@ whatever state the console is in.
     networks/               the ARPANET of 1973 and of 1975, complete (doc/historical.md); tools/historical.py made them
     tests/natlink.py        the same through real NAT (netfilter in a user namespace, no root)
     tools/rendezvous.py     the rendezvous server: one file, copied alone to a public machine
+    tools/its-build         PDP-6/PDP-10 programs built on ITS over the net (doc/its-build.md)
+    tools/tenex-build       PDP-10 programs built on TENEX over the net (doc/tenex-build.md); lib/netbuild.py: what the two share
     links.local.json        (gitignored) the secrets of joining lines through bridges (arpa link)
     doc/design.md           decisions, states, the --json schema for a web view
     doc/cages.md            how to write a cage

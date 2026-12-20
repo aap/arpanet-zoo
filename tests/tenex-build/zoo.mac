@@ -1,0 +1,10 @@
+	TITLE	ZOO	A TEST OF TOOLS/TENEX-BUILD
+; assembled by MACRO 50 on TENEX, loaded by LOADER, saved, run (arpa test
+; tenex-macro-build); zoo.rel and zoo.sav are what came back the first time
+
+START:	RESET
+	OUTSTR	[ASCIZ /HELLO FROM THE ZOO
+/]
+	EXIT
+
+	END	START

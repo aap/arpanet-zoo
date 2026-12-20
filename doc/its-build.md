@@ -121,8 +121,9 @@ On Linux the files are in the ITS "evacuate" format of the nts tools
 -Wits`): a word whose low bit is clear is five 7-bit characters, with LF
 standing for CR LF and 0356 for a lone CR, 0200+c for rubout-c; a word
 with the low bit set is five octets, 0360 + its top four bits and four
-octets.  `its-build` reads and writes exactly that (its own copy of the two
-functions): the same words give the same file as the owner's tools.
+octets.  `its-build` reads and writes exactly that (`lib/netbuild.py` has
+a copy of the two functions): the same words give the same file as the
+owner's tools.
 
 On the net a file goes as 36-bit words: FTP `TYPE I`, `BYTE 36`, which
 linux-ncp's `ncp-ftp` keeps as nine octets for two words (an odd last word
@@ -209,3 +210,6 @@ control-Z, `telnet -e '^]'`, leaves it to ITS.)
 * The published images of MIT-DMS, MIT-AI and MIT-ML do not have the FTP
   server patch yet: `arpa images fetch` patches it on the fetched packs (a
   private boot, a minute or two); `arpa images pack` then carries it.
+
+TENEX: `tools/tenex-build`, doc/tenex-build.md (the formats, the TELNET
+session and FTP are shared, in `lib/netbuild.py`).

@@ -1150,6 +1150,73 @@ class Test:
             why.append('the words did not come back as they went')
         self.result(name, not why, '; '.join(why) + ' (%s)' % self.log(name) if why else '')
 
+    def t_linux_ftp_tenex(self, dst):
+        """FTP from Linux to a TENEX (FTPSRV 1.43) as GUEST: a text file (TYPE
+        A) and 36-bit words (TYPE I, BYTE 36, an odd number of them, with
+        every bit pattern of a word's last octet) put, fetched back,
+        compared; then deleted."""
+        name = 'linux-ftp-' + dst.id
+        if not self.linux:
+            return self.result(name, False, 'no Linux host')
+        d = os.path.join(self.out, 'ftp-' + dst.id)
+        os.makedirs(d, exist_ok=True)
+        token = 'ARPANET-ZOO FTP TEST %d' % int(time.time())
+        text = token + '\nSECOND LINE\twith a tab\f\nTHIRD\n'
+        open(os.path.join(d, 'up.txt'), 'w').write(text)
+        words = [(k * 0o1234567 + (k << 27)) & 0o777777777777 for k in range(301)]
+        net = bytearray()
+        for k in range(0, len(words) - 1, 2):
+            net += ((words[k] << 36) | words[k + 1]).to_bytes(9, 'big')
+        net += (words[-1] << 4).to_bytes(5, 'big')
+        open(os.path.join(d, 'up.bin'), 'wb').write(net)
+        for f in ('back.txt', 'back.bin'):
+            if os.path.exists(os.path.join(d, f)):
+                os.unlink(os.path.join(d, f))
+        cmds = ('login GUEST SECRET 1\nput up.txt ZOOTST.TXT\nget ZOOTST.TXT back.txt\n'
+                'type i\nbyte 36\nput up.bin ZOOTST.BIN\nget ZOOTST.BIN back.bin\n'
+                'delete ZOOTST.TXT\ndelete ZOOTST.BIN\nbye\n')
+        c = self.net.cage(self.linux)
+        argv = c.client(self.linux, 'ncp-ftp', dst, ['-t', '120'])
+        r = subprocess.run(argv, input=cmds, cwd=d, capture_output=True, text=True, timeout=600,
+                           env=dict(os.environ, NCP=c.socket(self.linux)))
+        open(self.log(name), 'w').write(cmds + '----\n' + r.stdout + r.stderr)
+        rd = lambda f: open(os.path.join(d, f), 'rb').read() if os.path.exists(os.path.join(d, f)) else b''
+        why = []
+        if rd('back.txt') != text.encode():
+            why.append('the text did not come back as it went')
+        if rd('back.bin') != bytes(net):
+            why.append('the words did not come back as they went')
+        self.result(name, not why, '; '.join(why) + ' (%s)' % self.log(name) if why else '')
+
+    def t_tenex_macro(self, dst):
+        """tools/tenex-build on a small program (tests/tenex-build/zoo.mac,
+        recipe tests/tenex-build/zoo): sent to TENEX by FTP, assembled by
+        MACRO 50, loaded by LOADER, saved and run in a TELNET session as
+        GUEST; the REL and the SAV fetched back and compared with
+        tests/tenex-build/zoo.rel and zoo.sav word for word."""
+        name = 'tenex-macro-build'
+        d = os.path.join(self.out, 'tenex-build')
+        os.makedirs(d, exist_ok=True)
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tenex-build')
+        tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools', 'tenex-build')
+        for f in ('zoo.rel', 'zoo.sav', 'tenex-build.log'):
+            if os.path.exists(os.path.join(d, f)):
+                os.unlink(os.path.join(d, f))
+        r = subprocess.run([tool, '-H', dst.id, '-o', d, os.path.join(here, 'zoo')],
+                           capture_output=True, text=True, timeout=900)
+        open(self.log(name), 'w').write(r.stdout + r.stderr)
+        why = [] if r.returncode == 0 else ['status %d' % r.returncode]
+        for f in ('zoo.rel', 'zoo.sav'):
+            got = open(os.path.join(d, f), 'rb').read() if os.path.exists(os.path.join(d, f)) else None
+            if got is None:
+                why.append('no ' + f)
+            elif got != open(os.path.join(here, f), 'rb').read():
+                why.append(f + ' differs')
+        logf = os.path.join(d, 'tenex-build.log')
+        if not why and 'HELLO FROM THE ZOO' not in (open(logf).read() if os.path.exists(logf) else ''):
+            why.append('ZOO.SAV did not greet')
+        self.result(name, not why, '; '.join(why) + ' (%s)' % self.log(name) if why else '')
+
     def t_its_midas(self, dst):
         """tools/its-build on a small program (tests/its-build/zoo.mid): sent
         to ITS by FTP, assembled by :MIDAS;73 in a TELNET session, the binary
@@ -1384,6 +1451,9 @@ def main(net, args):
         checks.append(('linux-ftp-utah-20', lambda: t.t_linux_ftp(h('utah-20'), 'GUEST', 'SECRET')))
     if h('sri-ai'):
         checks.append(('linux-ftp-sri-ai', lambda: t.t_linux_ftp(h('sri-ai'), 'GUEST', 'SECRET', '1')))
+    if h('bbn-tenex') and t.linux and t.linux.here:
+        checks.append(('linux-ftp-bbn-tenex', lambda: t.t_linux_ftp_tenex(h('bbn-tenex'))))
+        checks.append(('tenex-macro-build', lambda: t.t_tenex_macro(h('bbn-tenex'))))
     if h('bbn-tenex') and h('sri-ai'):
         checks.append(('mail-bbn-tenex-sri-ai', lambda: t.t_mail(h('bbn-tenex'), h('sri-ai'))))
     checks.append(('dummy-cage', t.t_dummy))

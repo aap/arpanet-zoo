@@ -1,0 +1,636 @@
+#!/usr/bin/env python3
+"""tenex-build: assemble, load and save PDP-10 programs on a TENEX host of the
+network, over the network: the sources go to TENEX by FTP (36-bit words), the
+build runs in a TELNET session (the EXEC, MACRO, LINK10 or LOADER, SAVE, as a
+person types them), and the products come back by FTP.  All of it from the
+Linux NCP host, with linux-ncp's ncp-ftp and ncp-telnet (arpa ftp, arpa
+telnet).  doc/tenex-build.md; tools/its-build does the same for ITS.
+
+    tools/tenex-build [options] RECIPE...        a recipe: what you would type
+    tools/tenex-build [options] -m SOURCE...     each SOURCE assembled alone by MACRO
+    tools/tenex-build [options] --put FILE... / --get NAME.EXT...   only transfers
+
+A recipe is the lines one types at TENEX, one per line, each after the
+prompt it is typed at: `@` for the EXEC, `*` for the program the EXEC runs
+(MACRO, LINK10, LOADER, TECO ...), `$` for altmode:
+
+    @MACRO50
+    *MACRO_MACRO.MAC
+    @LINK10
+    *MACRO,HELPER/SYMSEG:HIGH/G
+    @SAVE 20 677777 MACRO.SAV
+
+Before an `@` line the program still waiting at its `*` gets a control-C.
+From the recipe the tool works out what to send (each input of an assembly,
+each file loaded or read, that no line before makes; found in the -s
+directories, case ignored: MACRO.MAC is macro.mac) and what to fetch (what
+SAVE and SSAVE write, and each binary an assembly writes).
+
+Files on Linux: text as it is (LF or CR LF; on TENEX it becomes CR LF,
+five characters a word, the last word filled with NULs); binary files and
+what comes back in the "evacuate" format of the nts tools and its-build
+(-f for others: a5, oct, net).  On the net they are 36-bit words (TYPE I,
+BYTE 36: nine octets for two words).  A fetched file is written as
+name.ext in lower case.
+
+Exit status: 0 built (and fetched), 1 the build complained (MACRO's, LINK10's,
+LOADER's or the EXEC's messages are printed), 2 anything else (TENEX down,
+a transfer failed, a file missing)."""
+
+import argparse
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'lib'))
+from netbuild import (Failure, FORMATS, read_wits, text_to_words, words_to_net,  # noqa: E402
+                      net_to_words, Telnet, ftp)
+
+ME = 'tenex-build'
+
+
+class Stop(Exception):
+    """The EXEC refused a line: nothing more is typed."""
+
+
+def say(*a):
+    print('%s:' % ME, *a)
+
+
+def fail(msg):
+    """Before a session: the reason, and exit status 2."""
+    print('%s: %s' % (ME, msg), file=sys.stderr)
+    sys.exit(2)
+
+
+# ---------------------------------------------------------------------------
+# File names
+
+def tenex_name(s, ext=''):
+    """'macro.mac', 'MACRO', 'DSK:MACRO.MAC;3' -> 'MACRO.MAC' (EXT if it has
+    none); None if it names another device or directory than DSK: and ours."""
+    s = s.strip()
+    if re.search(r'<[^>]*>|\[[^\]]*\]', s) or (':' in s and not s.upper().startswith('DSK:')):
+        return None
+    s = s.split(':', 1)[-1]
+    s = os.path.basename(s).split(';')[0].upper()
+    if not s or not re.match(r'^[A-Z0-9$%&-]+(\.[A-Z0-9$%&-]*)?$', s):
+        return None
+    if '.' not in s and ext:
+        s += '.' + ext
+    return s
+
+
+def unix_name(name):
+    return name.lower()
+
+
+def find_source(name, dirs):
+    """The file NAME (case ignored) in the first of DIRS that has it."""
+    want = unix_name(name)
+    for d in dirs:
+        try:
+            found = sorted(os.path.join(d, f) for f in os.listdir(d)
+                           if f.lower() == want and os.path.isfile(os.path.join(d, f)))
+        except OSError:
+            continue
+        if len(found) > 1 and len({open(f, 'rb').read() for f in found}) > 1:
+            raise Failure('%s: %s differ; which one? (put it in a directory of its own, first with -s)' % (
+                want, ' and '.join(found)))
+        if found:
+            return found[0]
+    return None
+
+
+def file_words(path):
+    """A file on Linux -> its words on TENEX: plain 7-bit text as TENEX keeps
+    text, anything else as 36-bit words in the evacuate format."""
+    b = open(path, 'rb').read()
+    if all(c < 0o200 for c in b):
+        return text_to_words(b), 'text'
+    return read_wits(b), 'words'
+
+
+# ---------------------------------------------------------------------------
+# Recipes
+
+class Step:
+    def __init__(self, kind, text, prog=None):
+        self.kind = kind            # 'exec' (a line to the EXEC) or 'input' (a line to the program)
+        self.text = text
+        self.prog = prog            # the program an input line goes to
+
+
+def program_kind(name):
+    n = (name or '').upper()
+    for k in ('MACRO', 'FAIL', 'LINK', 'LOAD', 'TECO'):
+        if k in n:
+            return k
+    return None
+
+
+def split_specs(s, words=False):
+    """'A,B/X,C(Q)' -> ['A', 'B', 'C']: file specs without their switches:
+    one letter, perhaps after a number (MACRO's /C, LOADER's /S and /700000H),
+    or with WORDS a word and perhaps a value (LINK10's /SYMSEG:HIGH)."""
+    s = re.sub(r'\([^)]*\)', '', s.upper())
+    s = re.sub(r'/[A-Z0-9]+(:[A-Z0-9.]+)?' if words else r'/[0-7]*[A-Z]', '', s)
+    return [x.strip() for x in s.split(',') if x.strip()]
+
+
+def parse_recipe(text):
+    """-> (steps, sources, products, names): what to send, what to fetch,
+    and every name of ours the recipe reads or writes (they are deleted on
+    TENEX before a build, so that each build starts afresh)."""
+    steps, made, sources, products, names = [], set(), [], [], []
+    prog = None
+
+    def need(n):
+        if n and n not in made and n not in sources:
+            sources.append(n)
+        if n and n not in names:
+            names.append(n)
+
+    def make(n, fetch):
+        if not n:
+            return
+        made.add(n)
+        if n not in names:
+            names.append(n)
+        if fetch and n not in products:
+            products.append(n)
+
+    for raw in text.replace('\x1b', '$').splitlines():
+        line = raw.rstrip()
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        if line[0] not in '@*':
+            raise Failure('a recipe line begins with @ (for the EXEC) or * (for the program): %r' % line)
+        body = line[1:]
+        if line[0] == '@':
+            steps.append(Step('exec', body))
+            w = body.split()
+            cmd = w[0].upper() if w else ''
+            if cmd in ('SAVE', 'SSAVE') and len(w) >= 2:
+                make(tenex_name(w[-1], 'SAV'), True)
+                prog = None
+            elif cmd in ('RUN', 'R') and len(w) >= 2:
+                n = tenex_name(w[1], 'SAV')
+                need(n)
+                prog = n.split('.')[0] if n else w[1]
+            elif cmd and re.match(r'^[A-Z0-9]+$', cmd) and program_kind(cmd):
+                prog = cmd
+            elif cmd in ('RESET',):
+                prog = None
+            continue
+        steps.append(Step('input', body, prog))
+        kind = program_kind(prog)
+        cmdline = body.replace('$', ' ').strip()
+        if kind in ('MACRO', 'FAIL') and re.search(r'[_=]', cmdline):
+            out, src = re.split(r'[_=]', cmdline, maxsplit=1)
+            outs = [split_specs(o) for o in out.split(',')]
+            for x in split_specs(src):
+                need(tenex_name(x, 'MAC' if kind == 'MACRO' else 'FAI'))
+            if outs and outs[0]:
+                make(tenex_name(outs[0][0], 'REL'), True)
+            if len(outs) > 1 and outs[1]:
+                make(tenex_name(outs[1][0], 'LST'), False)
+        elif kind == 'LINK':
+            for x in split_specs(cmdline.split('=', 1)[-1], words=True):
+                need(tenex_name(x, 'REL'))
+        elif kind == 'LOAD':
+            for x in split_specs(cmdline.split('_', 1)[-1]):
+                need(tenex_name(x, 'REL'))
+        elif kind == 'TECO':
+            m = re.match(r'^E([RWB])([^$]+)\$', body.upper())
+            if m:
+                n = tenex_name(m.group(2))
+                if m.group(1) in 'RB':
+                    need(n)
+                if m.group(1) in 'WB':
+                    make(n, False)
+    return steps, sources, products, names
+
+
+# ---------------------------------------------------------------------------
+# The TELNET session
+
+PROMPT = re.compile(r'(^|\n)([@!*])$')
+CONFIRM = re.compile(r'\[(New|Old) (file|version)\]$|\[[Cc]onfirm\]$|\[CONFIRM\]$')
+
+# What MACRO, FAIL, LINK10, LOADER and the EXEC say when something is
+# wrong: DEC's ?... and %... messages (MACRO's ?n ERRORS DETECTED, LINK10's
+# ?LNKUGS, LOADER's ?CANNOT FIND FILE), MACRO's error lines (flags, then the
+# location: "U  000000' 201 01 ..."), its undefined symbols, and the EXEC's
+# few words of complaint
+ERRORS = re.compile(r"^(\?.*|%.*|[A-Z]{1,6}\s+[0-7]{6}['\"*]?\s.*|.*\b(UNASSIGNED|MULTIPLY DEFINED|"
+                    r"UNDEFINED|NO PROGRAM|NO SUCH|NOT FOUND|CANNOT FIND|UNAVAILABLE|QUOTA|"
+                    r"BAD USE OF)\b.*|.*\d+ ERRORS? DETECTED.*)$")
+
+
+class Session:
+    def __init__(self, host, log, verbose):
+        self.t = Telnet(host, log, verbose, peer='TENEX')
+        self.at = None              # the prompt last seen: '@' or '!' (EXEC), '*' (a program)
+        self.job = None
+
+    def wait(self, timeout, what):
+        """Wait for a prompt with a second of quiet after it; answer the
+        EXEC's [New file] and [Confirm] with a RETURN on the way."""
+        t = self.t
+        end = time.time() + timeout
+        while True:
+            tail = t.buf[t.mark:].replace('\r', '').rstrip(' ')
+            m = PROMPT.search(tail)
+            if m or CONFIRM.search(tail):
+                t.quiet(1.0, 3)
+                tail = t.buf[t.mark:].replace('\r', '').rstrip(' ')
+                m = PROMPT.search(tail)
+                if m:
+                    self.at = m.group(2)
+                    return self.at
+                if CONFIRM.search(tail):
+                    t.type('\r')
+                    continue
+            if time.time() > end:
+                raise Failure('TENEX did not come back to a prompt within %d s after %s (log: %s)' % (
+                    timeout, what, t.log.name))
+            t.pump(0.5)
+
+    def exec_line(self, text, timeout, what=None):
+        """Type a line to the EXEC (a program waiting at its * gets a
+        control-C first).  The EXEC acts on each field as it is typed, and
+        after a '?' it takes what follows as new commands: so typing stops
+        at the first '?' the EXEC prints, and Stop is raised."""
+        t = self.t
+        first = len(t.buf)
+        if self.at == '*':
+            t.mark = len(t.buf)
+            t.type('\x03')
+            self.wait(30, 'control-C')
+        t.mark = len(t.buf)
+        start = t.mark
+        line = text + '\r'
+        for i, c in enumerate(line):
+            t.type(c)
+            if t.buf[start:].count('?') > line[:i + 1].count('?'):
+                break
+        else:
+            self.wait(timeout, what or repr(text))
+            return t.buf[first:].replace('\r', '')
+        t.quiet(2, 10)
+        out = t.buf[first:].replace('\r', '')
+        m = PROMPT.search(out.rstrip(' '))
+        self.at = m.group(2) if m else None
+        raise Stop(out)
+
+    def input_line(self, text, timeout):
+        t = self.t
+        t.mark = len(t.buf)
+        start = t.mark
+        # a line that ends in altmode is complete (LOADER, TECO); else RETURN
+        t.type(text if text.endswith('$') else text + '\r')
+        self.wait(timeout, repr(text))
+        return t.buf[start:].replace('\r', '')
+
+    def login(self, user, password, account):
+        t = self.t
+        t.expect(r'EXEC \d+\.\d+', 120, 'herald (is TENEX up and on the net? arpa status)')
+        t.quiet(2, 10)
+        t.mark = len(t.buf)
+        t.type('LOGIN %s %s %s\r' % (user, password, account))
+        m = t.expect(r'JOB (\d+) ON TTY\d+|\?[^\n]*|INCORRECT[^\n]*|NOT A VALID[^\n]*', 60, 'login')
+        if not m.group(0).startswith('JOB'):
+            raise Failure('TENEX refused the login of %s: %s' % (user, m.group(0).strip()))
+        self.job = int(m.group(1))
+        self.wait(30, 'LOGIN')
+        said = t.buf[m.start():]
+        det = re.search(r'\[JOBS? ([^\]]*) ALSO LOGGED IN UNDER', said)
+        others = det.group(1) if det else ''
+        # -> (the jobs of the user that are detached, those that are not)
+        return ([int(x) for x in re.findall(r'(\d+)\(DET\)', others)],
+                [int(x) for x in re.findall(r'(\d+)(?![\d(])', others)])
+
+    def logout(self):
+        t = self.t
+        try:
+            t.quiet(1, 5)
+        except Failure:
+            return False
+        for attempt in range(2):
+            try:
+                if self.at != '@':
+                    t.type('\x03')
+                    t.quiet(2, 10)
+                t.mark = len(t.buf)
+                t.type('LOGOUT\r')
+                t.expect(r'KILLED JOB', 30, 'logout')
+                return True
+            except Failure as e:
+                if 'closed' in str(e):
+                    return False
+                self.at = None
+        return False
+
+
+# The jobs of our sessions are noted in the runtime directory while they
+# last.  A session that was cut off (the tool interrupted, the connection
+# lost) leaves its job detached on TENEX, logged in; the next run logs out
+# those of them that are still there -- and no other job of the user.
+
+def jobs_file(host, user):
+    try:
+        import arpazoo
+        run = arpazoo.base_runtime()
+    except Exception:
+        run = os.environ.get('TMPDIR', '/var/tmp')
+    d = os.path.join(run, 'tenex-build')
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, 'jobs-%s-%s' % (host.lower(), user.lower()))
+
+
+def jobs_read(path):
+    try:
+        return [int(x) for x in open(path).read().split()]
+    except (OSError, ValueError):
+        return []
+
+
+def jobs_write(path, jobs):
+    if jobs:
+        open(path, 'w').write(''.join('%d\n' % j for j in sorted(set(jobs))))
+    elif os.path.exists(path):
+        os.unlink(path)
+
+
+def directory(s):
+    """The EXEC's DIRECTORY of the connected directory -> names (NAME.EXT)."""
+    out = s.exec_line('DIRECTORY', 60)
+    names, last = [], None
+    for l in out.split('\n')[1:]:
+        m = re.match(r'^ (\S[^.;]*?)\s*\.([^;\s]*);', l)
+        if m:
+            last = m.group(1)
+            names.append('%s.%s' % (last, m.group(2)))
+            continue
+        m = re.match(r'^\s{2,}\.([^;\s]*);', l)
+        if m and last:
+            names.append('%s.%s' % (last, m.group(1)))
+    return names
+
+
+def clear_names(s, names):
+    """Delete every version of NAMES that exists, and expunge: each build
+    starts afresh, and old versions do not fill the directory."""
+    have = set(directory(s))
+    gone = [n for n in names if n in have]
+    line = ''
+    for n in gone:
+        item = '%s;*' % n
+        if line and len(line) + len(item) > 60:
+            s.exec_line('DELETE ' + line, 60)
+            line = ''
+        line = line + ',' + item if line else item
+    if line:
+        s.exec_line('DELETE ' + line, 60)
+    if gone:
+        s.exec_line('EXPUNGE', 60)
+    return gone
+
+
+def run_steps(s, steps, timeout):
+    """Type the steps; -> (transcript, complaints)."""
+    out, errs = [], []
+    for st in steps:
+        if st.kind == 'exec':
+            try:
+                text = s.exec_line(st.text, timeout)
+            except Stop as e:
+                out.append(str(e))
+                errs.append('the EXEC refused %r: %s' % (st.text, str(e).split('\n')[0].strip()))
+                break
+        else:
+            if s.at != '*':
+                errs.append('no program was waiting for %r (the EXEC was)' % st.text)
+                break
+            text = s.input_line(st.text, timeout)
+        out.append(text)
+        for l in text.split('\n')[1:]:
+            l = l.strip()
+            if ERRORS.match(l) and not re.match(r'^NO ERRORS DETECTED', l) and not l.startswith('^C'):
+                errs.append(l)
+    return ''.join(out), errs
+
+
+# ---------------------------------------------------------------------------
+# FTP
+
+def put_files(host, login, files, workdir, verify=True, tries=3):
+    """FILES: [(local path, TENEX name)].  Each is sent as 36-bit words and,
+    with VERIFY, fetched back and compared."""
+    for path, name in files:
+        words, kind = file_words(path)
+        net = os.path.join(workdir, 'put-%s' % name)
+        open(net, 'wb').write(words_to_net(words))
+        for attempt in range(tries):
+            ok, txt = ftp(host, login, ['put %s %s' % (os.path.basename(net), name)]
+                          + (['get %s %s.back' % (name, os.path.basename(net))] if verify else []), workdir)
+            if not ok or not re.search(r'^< 252', txt, re.M):
+                why = 'FTP of %s failed' % path
+            elif verify:
+                back = net_to_words(open(net + '.back', 'rb').read())
+                why = None if back == words else 'the copy on TENEX differs (%d words sent, %d back)' % (
+                    len(words), len(back))
+            else:
+                why = None
+            if not why:
+                say('sent %s as %s (%d words, %s)' % (path, name, len(words), kind))
+                break
+            say('%s%s' % (why, ', again' if attempt + 1 < tries else ''))
+        else:
+            raise Failure('%s: %s\n%s' % (path, why, txt))
+
+
+def write_formats(words, out, formats):
+    """The words in each of FORMATS: the first under the name OUT, the
+    others with the format's name added (macro.sav.a5)."""
+    paths = []
+    for i, f in enumerate(formats):
+        p = out if i == 0 else '%s.%s' % (out, f)
+        open(p, 'wb').write(FORMATS[f][1](words))
+        paths.append(p)
+    return paths
+
+
+def get_files(host, login, names, outdir, workdir, formats, tries=3):
+    got = []
+    for name in names:
+        local = os.path.join(workdir, 'get-%s' % name)
+        prev = None
+        for attempt in range(tries + 1):
+            ok, txt = ftp(host, login, ['get %s %s' % (name, os.path.basename(local))], workdir)
+            if not ok or not re.search(r'^< 252', txt, re.M):
+                raise Failure('FTP of %s from TENEX failed:\n%s' % (name, txt))
+            data = open(local, 'rb').read()
+            # with TRIES: two transfers that agree
+            if prev == data or not tries:
+                break
+            prev = data
+        else:
+            raise Failure('%s: no two transfers agreed' % name)
+        words = net_to_words(data)
+        paths = write_formats(words, os.path.join(outdir, unix_name(name)), formats)
+        say('fetched %s as %s (%d words)' % (name, ' '.join(paths), len(words)))
+        got.append(paths[0])
+    return got
+
+
+# ---------------------------------------------------------------------------
+
+def main():
+    sys.stdout.reconfigure(line_buffering=True)
+    p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('files', nargs='*', help='recipes (or sources with -m)')
+    p.add_argument('-H', '--host', default='bbn-tenex', help='the TENEX host (default bbn-tenex)')
+    p.add_argument('-u', '--user', default='GUEST', help='the name to log in with (default GUEST); '
+                   'the build happens in its directory')
+    p.add_argument('-p', '--password', default='SECRET', help='its password (default SECRET)')
+    p.add_argument('-a', '--account', default='1', help='the account (default 1)')
+    p.add_argument('-s', '--src', action='append', default=[], help='where the sources are (default .; repeatable)')
+    p.add_argument('-o', '--out', default='.', help='where the products go (default .)')
+    p.add_argument('-f', '--format', default='its',
+                   help='format(s) of the fetched files, comma-separated, the first under the plain name: '
+                   + '; '.join('%s: %s' % (k, v[0]) for k, v in FORMATS.items()) + ' (default its)')
+    p.add_argument('-m', '--macro', action='store_true', help='FILES are sources: assemble each with MACRO')
+    p.add_argument('--with', dest='macro_prog', default='MACRO',
+                   help='the assembler for -m, as typed to the EXEC (default MACRO: MACRO 53A; MACRO50 ...)')
+    p.add_argument('--put', action='append', default=[], help='also send this file (repeatable)')
+    p.add_argument('--get', action='append', default=[], help='also fetch this TENEX file, NAME.EXT (repeatable)')
+    p.add_argument('--verify', action='store_true',
+                   help='fetch each sent file back and compare, fetch each product twice (slower)')
+    p.add_argument('-t', '--timeout', type=int, default=900, help='seconds one step may take (default 900)')
+    p.add_argument('-v', '--verbose', action='store_true', help='show the TELNET session')
+    p.add_argument('--keep', action='store_true', help='keep the work directory (transfers, the TELNET log)')
+    a = p.parse_args()
+    formats = [f.strip() for f in a.format.split(',') if f.strip()]
+    for f in formats:
+        if f not in FORMATS:
+            fail('no format %r (%s)' % (f, ', '.join(FORMATS)))
+    user = a.user.upper()
+    login_ftp = ['login %s %s %s' % (user, a.password, a.account)]
+    srcdirs = a.src or ['.']
+    t0 = time.time()
+
+    if a.macro:
+        text = '@%s\n' % a.macro_prog
+        for f in a.files:
+            n = tenex_name(f, 'MAC')
+            text += '*%s_%s\n' % (n.split('.')[0], n)
+            if os.path.dirname(f):
+                srcdirs.append(os.path.dirname(f))
+    else:
+        # several recipes: one after the other, as one
+        text = '\n'.join(open(f, encoding='latin-1').read() for f in a.files)
+        for f in a.files:
+            srcdirs.append(os.path.dirname(os.path.abspath(f)))
+    try:
+        steps, sources, products, names = parse_recipe(text)
+    except Failure as e:
+        fail(str(e))
+    puts = []
+    for n in sources:
+        try:
+            path = find_source(n, srcdirs)
+        except Failure as e:
+            fail(str(e))
+        if not path:
+            fail('no %s in %s' % (unix_name(n), ' '.join(srcdirs)))
+        puts.append((path, n))
+    for f in a.put:
+        n = tenex_name(f)
+        if not n:
+            fail('%s is no TENEX file name' % f)
+        puts.append((f, n))
+        if n not in names:
+            names.append(n)
+    for g in a.get:
+        n = tenex_name(g)
+        if not n:
+            fail('%s is no TENEX file name of the directory' % g)
+        products.append(n)
+
+    os.makedirs(a.out, exist_ok=True)
+    work = tempfile.mkdtemp(prefix='tenex-build-', dir=os.environ.get('TMPDIR', '/var/tmp'))
+    s = None
+    status = 0
+    jobs = jobs_file(a.host, user)
+    try:
+        log = os.path.join(work, 'telnet.log')
+        if steps or puts:
+            s = Session(a.host, log, a.verbose)
+            noted = jobs_read(jobs)
+            detached, attached = s.login(user, a.password, a.account)
+            for j in detached:
+                if j in noted:
+                    s.exec_line('LOGOUT %d' % j, 60)
+                    say('logged out job %d, which an earlier run left detached' % j)
+            # (a job noted that is attached may be another run's, going on)
+            jobs_write(jobs, [s.job] + [j for j in noted if j in attached])
+            gone = clear_names(s, names)
+            if gone:
+                say('deleted the earlier %s on TENEX' % ', '.join(gone))
+        if puts:
+            put_files(a.host, login_ftp, puts, work, verify=a.verify)
+        errs = []
+        if steps:
+            say('building (%d lines typed to TENEX)' % len(steps))
+            transcript, errs = run_steps(s, steps, a.timeout)
+            open(os.path.join(a.out, 'tenex-build.log'), 'w').write(transcript)
+            if errs:
+                say('messages from the build:')
+                for l in errs:
+                    print('    ' + l)
+                status = 1
+        if s:
+            if s.logout():
+                jobs_write(jobs, [j for j in jobs_read(jobs) if j != s.job])
+            s.t.close()
+            s = None
+        if products:
+            try:
+                get_files(a.host, login_ftp, products, a.out, work, formats, tries=3 if a.verify else 0)
+            except Failure as e:
+                if not status:
+                    raise
+                # after errors a product may well be missing
+                say(str(e).split('\n')[0])
+        say('%s in %.0f s; the session: %s' % (
+            'errors' if status else 'done', time.time() - t0,
+            os.path.join(a.out, 'tenex-build.log') if steps else '-'))
+    except Failure as e:
+        print('%s: %s' % (ME, e), file=sys.stderr)
+        status = 2
+    except KeyboardInterrupt:
+        print('%s: interrupted' % ME, file=sys.stderr)
+        status = 2
+    finally:
+        if s:
+            try:
+                if s.logout():
+                    jobs_write(jobs, [j for j in jobs_read(jobs) if j != s.job])
+            except (Failure, OSError):
+                pass
+            s.t.close()
+        if a.keep or status == 2:
+            print('%s: the work directory: %s' % (ME, work), file=sys.stderr if status else sys.stdout)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+    return status
+
+
+if __name__ == '__main__':
+    sys.exit(main())
