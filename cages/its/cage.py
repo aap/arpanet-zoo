@@ -412,7 +412,32 @@ class Cage(CageBase):
             out.append(l)
         return '\n'.join(out) + '\n'
 
+    def patch_missing(self, node):
+        """Packs installed before one of the PATCHES existed get it at the
+        next start (a private boot of about two minutes first): otherwise an
+        ITS installed in November has no FTP server on the net, and only a
+        new install would give it one.  installed.json records what was done."""
+        j = os.path.join(self.media(node), 'installed.json')
+        try:
+            info = json.load(open(j))
+        except (OSError, ValueError):
+            return
+        which = [w for w in self.PATCHES
+                 if not info.get(w) and self.net.setting('its', 'patch_' + w) is not False]
+        if not which:
+            return
+        print('%s: its packs are from before the patch of the %s: patching them now, on a private boot '
+              '(about two minutes)' % (node, ' and the '.join(self.PATCHES[w]['what'] for w in which)), flush=True)
+        res = self.patch_programs(node, self.media(node), which)
+        for w in which:
+            ok, why = res[w]
+            print('%s: %s: %s' % (node, self.PATCHES[w]['what'], why), flush=True)
+            if ok:
+                info[w] = why
+        json.dump(info, open(j, 'w'), indent=1)
+
     def command(self, node):
+        self.patch_missing(node)
         p = os.path.join(node.dir, 'its.do')
         open(p, 'w').write(self.do_file(node))
         return 'exec %s %s' % (self.sim(), p)
