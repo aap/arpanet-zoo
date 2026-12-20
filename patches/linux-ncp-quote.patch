@@ -1,0 +1,28 @@
+--- a/apps/ftp.c
++++ b/apps/ftp.c
+@@ -20,6 +20,8 @@
+      cwd DIRECTORY, type a|i|l, byte 8|32|36, mail USER (the text follows
+      on the next lines, ended by a line with only a "."), quote COMMAND,
+      help, bye (or quit, or end of input).
++   A name with blanks goes in double quotes: put midas.x50 "MIDAS X50"
++   (ITS file names are two words).
+    Text (type a) goes as NVT ASCII: a line ends with CR LF on the net
+    and with LF in the local file.  Other types and byte sizes are kept
+    as they come off the net: with byte 36, 9 octets for two words.  */
+@@ -444,6 +446,16 @@
+           p++;
+         if (*p == 0)
+           break;
++        if (*p == '"' && strcmp (word[0] ? word[0] : "", "quote") != 0) {
++          /* A word in double quotes may have blanks: an ITS file name
++             is two names, "MIDAS X50", or "NTS;MIDAS X50". */
++          word[k] = ++p;
++          while (*p && *p != '"')
++            p++;
++          if (*p)
++            *p++ = 0;
++          continue;
++        }
+         word[k] = p;
+         if (k == 3 && strcmp (word[0], "quote") != 0)
+           break;

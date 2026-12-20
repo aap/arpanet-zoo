@@ -19,7 +19,7 @@
     },
     "open-simh": {
       "git": "https://github.com/open-simh/simh", "ref": "87eb7d5e",
-      "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/h316-status.patch", "patches/h316-idle.patch", "patches/h316-ready.patch",
+      "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/h316-status.patch", "patches/h316-idle.patch", "patches/h316-ready.patch", "patches/h316-repeat.patch",
                 "patches/pdp11-ii.patch"],
       "make": ["h316", "pdp11"], "makeargs": ["TESTS=0"],
       "note": "H316 (the IMPs, idling in their background loop) and PDP-11 (ELF, with the ISI/ANTS IMP interface II)"
@@ -31,7 +31,7 @@
     },
     "linux-ncp": {
       "git": "https://github.com/larsbrinkhoff/linux-ncp", "ref": "f76665b",
-      "apply": ["patches/linux-ncp.patch", "patches/linux-ncp-ready.patch", "patches/linux-ncp-stale.patch"],
+      "apply": ["patches/linux-ncp.patch", "patches/linux-ncp-ready.patch", "patches/linux-ncp-stale.patch", "patches/linux-ncp-quote.patch", "patches/linux-ncp-36.patch"],
       "note": "Lars Brinkhoff's NCP daemon for Linux, with the TENEX fixes, FTP client and mail server; connections whose applications have gone are closed, and one the remote has forgotten no longer shadows a new one on its link"
     },
     "dps8m": {

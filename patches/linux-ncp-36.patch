@@ -1,0 +1,36 @@
+--- a/src/ncp.c
++++ b/src/ncp.c
+@@ -685,7 +685,12 @@
+     /* Whole bytes only: for 36 bits, two words in 9 octets. */
+     int unit = connection[i].snd.size % 8 == 0 ? connection[i].snd.size / 8
+       : connection[i].snd.size == 36 ? 9 : 1;
+-    length -= length % unit;
++    /* An odd number of 36-bit words ends in five octets, the last four
++       bits of them padding: that rest of the application's write goes
++       as one byte (it waited for more octets before, forever). */
++    if (!(connection[i].snd.size == 36 && length == connection[i].remaining
++          && length % 9 == 5))
++      length -= length % unit;
+     if (length == 0)
+       return;
+   }
+--- a/apps/ftp.c
++++ b/apps/ftp.c
+@@ -244,12 +244,14 @@
+ /* Send file f.  Returns octets from the file. */
+ static long transmit (int connection, FILE *f)
+ {
+-  unsigned char in[200], out[420];
++  unsigned char in[954], out[420];
+   int n, i, m;
+   long total = 0;
+   static int last = 0;
+-  /* 198 octets: whole bytes of 8, 32 and 36 bits (9 octets, two words). */
+-  while ((n = fread (in, 1, ascii && byte_size == 8 ? sizeof in : 198, f)) > 0) {
++  /* Text 200 octets at a time (420 with a CR before each LF); else 954:
++     whole bytes of 8, 32 and 36 bits (9 octets, two words), and one
++     message of less than ncpd's 960 octets (five times as fast as 198). */
++  while ((n = fread (in, 1, ascii && byte_size == 8 ? 200 : sizeof in, f)) > 0) {
+     total += n;
+     if (!ascii || byte_size != 8) {
+       data_write (connection, in, n);
