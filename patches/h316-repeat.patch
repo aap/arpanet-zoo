@@ -1,0 +1,21 @@
+--- a/H316/h316_hi.c
++++ b/H316/h316_hi.c
+@@ -825,7 +825,17 @@
+   if (status_timer >= 1000000UL / (rtc_interval ? rtc_interval : 1)) {
+     status_timer = 0;
+     for (i = 1;  i <= HI_NUM;  ++i) {
+-      if ((PHIDB(i)->link != NOLINK) && (PHIDB(i)->txdelay == 0) && !PHIDB(i)->iloop) {
++      //   Only between messages: a message of several packets goes out as
++      // several datagrams, and between two of them the link is idle too
++      // (txdelay 0).  A flag-only datagram there carries PFLG_FINAL and ends
++      // the message early at the host (linux-ncp's imp.c, the KA10's MIT
++      // interface); the rest of the message then comes as a message of its
++      // own, and the host fills the missing packet from a stale buffer.  With
++      // the repeat once a second, a large FTP transfer lost about one packet
++      // in a hundred messages that way.  TXFIRST is false from a packet
++      // without PFLG_FINAL until the message's last.
++      if ((PHIDB(i)->link != NOLINK) && (PHIDB(i)->txdelay == 0) && !PHIDB(i)->iloop
++          && PHIDB(i)->txfirst) {
+         uint16 tmp = PFLG_FINAL | (PHIDB(i)->enabled ? PFLG_READY : 0);
+         udp_send(PDEVICE(i), PHIDB(i)->link, &tmp, 1);
+       }
