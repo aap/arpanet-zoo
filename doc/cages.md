@@ -30,7 +30,8 @@ lines; its `build_needs` tells `arpa build` what the machine lacks before
 anything is fetched, and its `image_pack`/`image_install` change the
 passwords on a private boot, so that a published image carries only
 throw-away ones and each fetched copy gets its own.  The NCC cage
-(`cages/ncc`, BBN-NCC, Oscar Vermeulen's reconstruction of NCC 52) has
+(`cages/ncc`, BBN-NCC, Oscar Vermeulen's reconstruction of NCC 52, on by
+default) has
 nothing to install: its `command` writes the simulator's configuration
 from the network (the lines NCC 52 should know, the IMPs it should not
 miss) and its window runs `run.sh`, a converter between IMP 5 and the

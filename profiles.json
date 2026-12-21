@@ -49,8 +49,8 @@
       "overlays": ["networks/arpanet-1975.json", "examples/arpanet-1975-all.json"]
     },
     "ncc": {
-      "description": "the default network with BBN-NCC on: NCC 52 of 1971 as host 0 of IMP 5, receiving the IMPs' reports (cages/ncc, examples/ncc.json)",
-      "overlays": ["examples/ncc.json"]
+      "alias": "single",
+      "description": "BBN-NCC is on in network.json now (Dec 2026): profile ncc became the default, single"
     },
     "arpanet-1975-every-imp": {
       "description": "arpanet-1975 with all its 60 IMPs live (too many for one machine: for splitting into segments)",

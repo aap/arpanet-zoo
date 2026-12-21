@@ -15,7 +15,7 @@ MIT and BBN, carry nine hosts of six kinds:
 | MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (his packs, in the release with credit) | KA10, ITS options, MIT IMP interface |
 | MIT-MULTICS | IMP 6 host 0 = 6 = 6 octal | Multics MR12.8 (2023), the public QuickStart, standing in for MIT's 1972 Multics; behind a Linux NCP front end (Multics speaks no NCP here) | DPS8M (a Honeywell DPS-8/M), linux-ncp's ncpd |
 | SU-AI (SAIL) | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (in the release with credit to both) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
-| BBN-NCC (off by default) | IMP 5 host 0 = 5 = 5 octal | NCC 52 (BBN, 5 Nov 1971), the Network Control Center's program, from [Oscar Vermeulen's reconstruction](https://github.com/obsolescence/BBN-NCC): every IMP's reports, its lamp panel and its "ARPA NETWORK LOG" | Honeywell 316, 12K, the NCC's lamp panel and log Teletype; a converter from IMP 3050's reports to 1971's |
+| BBN-NCC | IMP 5 host 0 = 5 = 5 octal | NCC 52 (BBN, 5 Nov 1971), the Network Control Center's program, from [Oscar Vermeulen's reconstruction](https://github.com/obsolescence/BBN-NCC): every IMP's reports, its lamp panel and its "ARPA NETWORK LOG" | Honeywell 316, 12K, the NCC's lamp panel and log Teletype; a converter from IMP 3050's reports to 1971's |
 
 The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
 Oscar's project): SRI (2) - LBL (34) - UTAH (4) - ILLINOIS (12) - MIT (6) -
@@ -45,8 +45,9 @@ IMP's reports: NCC 52 on a Honeywell 316 of its own, with its lamps (one
 per IMP), its alarm and its log Teletype, which prints the "ARPA NETWORK
 LOG" pages (`arpa log bbn-ncc`, and a row of its own lamps in the web
 page's Lamps tab beside arpa's view, which can differ).  It costs next to
-nothing (0.2% of a core) but is off by default: `arpa use ncc`, or
-`examples/ncc.json` in a profile of yours (`cages/ncc/README.md`).
+nothing (0.2% of a core, nothing to install) and is on by default since
+December 2026, wherever IMP 5 runs (`cages/ncc/README.md`);
+`examples/no-ncc.json` turns it off.
 `network.json` is the description: IMPs, the lines between them, hosts with
 their addresses and what they are, where their software comes from.  `arpa`
 derives everything else from it — ports, IMP configurations, host tables in
@@ -137,11 +138,19 @@ release served from the same machine; from GitHub add the time of about
     ./arpa images fetch          # every host's disks, 300 MB: 1.5 minutes (MIT-MULTICS then boots once by itself)
     ./arpa up                    # IMPs first, then the hosts
     ./arpa status                # about half a minute until the hosts say "net on"
+    ./arpa log bbn-ncc           # the NCC of 1971: its ARPA NETWORK LOG, every IMP UP
     ./arpa telnet bbn-tenex      # from the Linux host over the ARPANET (^] leaves); LOGIN GUEST SECRET 1
     ./arpa telnet utah-20        # LOGIN GUEST SECRET; LOGOUT
     ./arpa telnet mit-ai         # ITS: :LOGIN name, :USERS, :LOGOUT
     ./arpa telnet mit-multics    # enter Guest; help visitor; logout
     ./arpa telnet su-ai          # WAITS: LOGIN NET,GUE, a name; KJOB
+
+After a `git pull` with a network running, `arpa status` marks an IMP whose
+configuration the description now gives differently from the one it was
+started with ("RESTART: ..."; the page's alarm line says it too): `arpa
+down impN; arpa up impN` picks it up.  (An IMP started before December
+2026's change of this kind cannot tell; restart IMP 5 once when BBN-NCC
+is new to you.)
 
 `arpa images fetch` puts every disk image of the release that this
 configuration can use in place, checked by size and SHA-256 (section
@@ -338,11 +347,10 @@ in the runtime directory (`run/profile`).
 | `segment-mit` | standalone: the MIT segment alone, as Oscar runs it (examples/segment-mit.json) |
 | `arpanet-1973`, `arpanet-1975` | standalone: the whole ARPANET of September 1973 (42 IMPs, 77 hosts) or October 1975 (60 IMPs, 85 hosts), our systems on their historical addresses, SRI-UTAH-MIT-BBN live and the rest dark (networks/*.json, doc/historical.md) |
 | `arpanet-19xx-all`, `arpanet-19xx-every-imp` | the same with every IMP live that has a system of ours (13 / 15 IMPs), or with all IMPs live (for splitting into segments) |
-| `ncc` | `single` with BBN-NCC on (examples/ncc.json; add that overlay to a historical profile of yours for the NCC there) |
 
-Old names (an `"alias"` in profiles.json): `multics` is `single` and
-`segment-mit-multics` is `segment-mit` now that MIT-MULTICS is on by
-default; `arpa use` takes them and a runtime that has one recorded goes on
+Old names (an `"alias"` in profiles.json): `multics`, `su-ai` and `ncc`
+are `single`, `segment-mit-multics` is `segment-mit`, now that MIT-MULTICS,
+SU-AI and BBN-NCC are on by default; `arpa use` takes them and a runtime that has one recorded goes on
 working.  `examples/multics.json` is kept, empty, for profiles of yours
 that name it; `examples/no-multics.json` turns MIT-MULTICS off.  In
 `mit-foreign` MIT-MULTICS is the MIT segment's like the ITS hosts (the

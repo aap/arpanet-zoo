@@ -1290,11 +1290,14 @@ class Test:
                 why = 'delivered, but not in <GUEST>MESSAGE.TXT on %s' % dst.name
         self.result(name, not why, why)
 
-    def t_ncc_sees_imps(self, ncc):
+    def t_ncc_sees_imps(self, ncc, stop=True):
         """BBN-NCC (cages/ncc): NCC 52 believes every running IMP 1-31 up (its
         log Teletype says "IMP n: UP", its lamp n is lit); one of them stopped
         (one without running hosts whose going leaves the others joined to
         IMP 5; if there is none, only the first part) is declared "IMP n: DN" and its lamp goes out
+        (the stop takes NCC 52's timeout, two to three minutes: only when the
+        check is asked for by name, arpa test ncc-sees-imps; in a plain arpa
+        test only the first part)
         within NCC 52's timeout (three minutes without a report, checked once a
         minute); started again, "IMP n: UP" and the lamp come back."""
         c = self.net.cage(ncc)
@@ -1348,6 +1351,12 @@ class Test:
         hosts_on = lambda n: [h for h in self.net.hosts if h.imp == n and h.active and h.here and Z.Proc(h).alive()]
         # (an IMP with a running host is not stopped: SU-AI, for one, must be rebooted after its IMP was)
         cand = sorted((n for n in want if n != ncc.imp and joined_without(n) and not hosts_on(n)), reverse=True)
+        if not stop:
+            log.close()
+            self.result('ncc-sees-imps', True, '')
+            print('     (NCC 52 believes IMP %s up after %.0f s; arpa test ncc-sees-imps also stops one and waits for '
+                  'its DN, about 3 minutes)' % (', '.join(map(str, want)), time.time() - t0), flush=True)
+            return
         if not cand:
             say('no IMP 1-31 without running hosts whose stop leaves the others joined to IMP %d' % ncc.imp)
             log.close()
@@ -1526,12 +1535,12 @@ def main(net, args):
             checks.append(('telnet-bbn-tenex-' + x.id, lambda x=x: t.t_tenex_telnet_multics(h('bbn-tenex'), x)))
         if its:
             checks.append(('its-telnet-%s-%s' % (its[0].id, x.id), lambda x=x: t.t_its_telnet(its[0], x)))
-    # BBN-NCC (cages/ncc, off by default: examples/ncc.json) when it runs here
+    # BBN-NCC (cages/ncc, on by default) when it runs here
     for x in H.values():
         if x.get('cage') == 'ncc':
             ok, why = up_anywhere(net, x, args) if x.here else (False, 'on machine %s' % x.machine)
             if ok:
-                checks.append(('ncc-sees-imps', lambda x=x: t.t_ncc_sees_imps(x)))
+                checks.append(('ncc-sees-imps', lambda x=x: t.t_ncc_sees_imps(x, 'ncc-sees-imps' in args)))
             elif '--list' not in args:
                 print('(no BBN-NCC check: %s is %s)' % (x.name, why))
     # ELF (in the historical networks ISI-SPEECH11, elf an alias)

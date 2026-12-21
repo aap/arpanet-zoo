@@ -1,0 +1,6 @@
+{
+  "note": "BBN-NCC off (planned, as before Dec 2026): IMP 5's host interface 0 stays unused, the IMPs' reports are thrown away there.  Works on network.json and the historical networks.  BBN-NCC is in no host table of network.json either way (\"table\": false).  Add this overlay to a profile of yours in profiles.local.json.",
+  "hosts": [
+    {"name": "BBN-NCC", "state": "planned"}
+  ]
+}

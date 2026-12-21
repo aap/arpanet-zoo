@@ -94,7 +94,7 @@ GUNTER) only 1975 listings count.
 | BBN-TENEXA, BBN-TENEXB (TENEX 1.29 of 1972, private) | 5/1 = 69, 5/2 = 133, earlier, planned | 5/1, 5/2 (history: 197 and 49), earlier, planned |
 | UTAH-10 | 4/0, described | 4/0, described |
 | SUMEX-AIM | (no IMP 56 in 1973) | 56/0, described |
-| BBN-NCC (NCC 52 of Nov 1971, cages/ncc; off by default: examples/ncc.json) | 5/0 = 5, earlier (BBN-11X, RFC 597's "for #69, 12/73", left out) | 5/0, earlier (history: BBN-NCC, host 40, IMP 40/0; BBN-11X left out) |
+| BBN-NCC (NCC 52 of Nov 1971, cages/ncc; on where IMP 5 runs, examples/no-ncc.json turns it off) | 5/0 = 5, earlier (BBN-11X, RFC 597's "for #69, 12/73", left out) | 5/0, earlier (history: BBN-NCC, host 40, IMP 40/0; BBN-11X left out) |
 
 The private systems of fable-run are turned on the same way as on the
 default network, with a local overlay naming them (the one of

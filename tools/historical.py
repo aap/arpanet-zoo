@@ -164,10 +164,11 @@ ZOO = {
         dict(name='UTAH-10', imp=4, host=0, state='planned', cage=None, type='TENEX', server=True, user=True, new=True,
              os='UTAH TENEX 1.28.03 (1972), from the 1.28 sources', authenticity=None,
              note='described, no cage yet (network.json has it the same way)'),
-        dict(NCC, name='BBN-NCC', imp=5, host=0, state='planned', authenticity='earlier',
+        dict(NCC, name='BBN-NCC', imp=5, host=0, state='active', authenticity='earlier',
              note='the NCC program of November 1971 on host 0 of IMP 5, where the IMP program of September 1973 '
                   'sends every IMP\'s reports (BBNIMP); RFC 597 (December 1973) has BBN-NCC on IMP 40 (not on the '
-                  'September map) and BBN-11X here "for #69, 12/73".  Off by default: examples/ncc.json'),
+                  'September map) and BBN-11X here "for #69, 12/73".  It runs where IMP 5 runs (examples/no-ncc.json '
+                  'turns it off)'),
     ],
     '1975': [
         dict(SYSC, name='BBN-TENEX', imp=49, host=3, state='active', authenticity='real',
@@ -204,10 +205,10 @@ ZOO = {
              new=True, os='SUMEX-AIM TENEX 1.31.82 (1977)', authenticity=None,
              hardware='KI10, 512K, RP10 with seven RP03, two RES-10 drums (pdp10-ki)',
              note='described: tenex-zoo runs it (sumex/run.sh) without the network; RFC 703: SUMEX-AIM, host 56'),
-        dict(NCC, name='BBN-NCC', imp=5, host=0, state='planned', authenticity='earlier',
+        dict(NCC, name='BBN-NCC', imp=5, host=0, state='active', authenticity='earlier',
              note='the NCC program of November 1971 on host 0 of IMP 5, where the IMP program sends every IMP\'s '
                   'reports (BBNIMP); in 1975 BBN-NCC was host 0 of IMP 40 (history.address), and host 0 of IMP 5 '
-                  'BBN-11X.  Off by default: examples/ncc.json'),
+                  'BBN-11X.  It runs where IMP 5 runs (examples/no-ncc.json turns it off)'),
     ],
 }
 

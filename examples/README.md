@@ -37,6 +37,16 @@ says what to type.
   profile of yours in `profiles.local.json`.  Not needed with
   `mit-foreign`: there MIT-MULTICS belongs to the MIT segment, like the
   ITS hosts.
+* `no-ncc.json`: turns BBN-NCC (NCC 52 of 1971 on host 0 of IMP 5,
+  `cages/ncc/README.md`) off; it is on by default since December 2026,
+  in `network.json` and in the historical networks, wherever IMP 5 runs.
+  In the two-machine overlays it runs with IMP 5 on vishnu; in a segment
+  without IMP 5 (`segment-mit`, the 1975 examples of aap and Oscar) it is
+  IMP 5's owner's (Lars's side in the 1975 example), a placeholder like
+  their other hosts, never started here.
+* `ncc.json`: empty now, kept for profiles that name it (it turned
+  BBN-NCC on when it was off by default).  The profile `ncc` is an old
+  name of `single`.
 * `multics.json`: empty now, kept for profiles that name it (it turned
   MIT-MULTICS on when it was off by default).  The profiles `multics` and
   `segment-mit-multics` are old names of `single` and `segment-mit`.

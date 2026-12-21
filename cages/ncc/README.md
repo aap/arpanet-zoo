@@ -19,20 +19,24 @@ code, [walden-family.com/impcode](https://www.walden-family.com/impcode/)
 (`ncc52.txt`, its concordance, BBN's TIR-90 on the later NCC software, the
 1972 ICCC paper); the BBN documents are not in this repository.
 
-BBN-NCC is **off by default**; `examples/ncc.json` turns it on (add it to a
-profile of yours in `profiles.local.json`; it works on `network.json` and on
-both historical networks):
+BBN-NCC is **on by default** since December 2026, in `network.json` and
+in the historical networks, wherever IMP 5 runs (a segment without IMP 5
+leaves it to IMP 5's owner: a placeholder there, never started).
+`examples/no-ncc.json` turns it off; `examples/ncc.json` (which turned it
+on) is empty now, and the profile `ncc` is an old name of `single`.  What
+changed for a running network: IMP 5's configuration gets host interface
+0, so IMP 5 must be restarted once (`arpa status` says so: "RESTART"); the
+host tables do not change (`"table": false` in network.json; in the
+historical ones BBN-NCC already stood where BBN-11X was).
 
-    "ncc": {"description": "with BBN-NCC", "overlays": ["examples/ncc.json"]}
-
-    ./arpa use ncc
     ./arpa build                   # the H316 with the NCC devices (patches/h316-ncc.patch)
     ./arpa up imp5 imp31 imp49 imp6 bbn-ncc
     ./arpa status bbn-ncc          # NCC believes 3 IMPs up: 5, 6, 31; lamps 5, 6, 31; ...
     ./arpa log bbn-ncc             # its console and its log Teletype ("printer")
     ./arpa tty bbn-ncc             # the log Teletype live (telnet)
     ./arpa console bbn-ncc         # the NCC's console Teletype (its DDT; ^E for sim>)
-    ./arpa test ncc-sees-imps      # stops an IMP, waits for its DN, starts it again
+    ./arpa test ncc-sees-imps      # stops an IMP, waits for its DN, starts it again (3 minutes;
+                                   # a plain arpa test only checks that it sees every IMP up)
     ./arpa down bbn-ncc
 
 ## What runs

@@ -1,6 +1,3 @@
 {
-  "note": "BBN-NCC on: the NCC 52 program of 1971 as host 0 of IMP 5, receiving the IMPs' reports (cages/ncc).  Add this overlay to a profile of yours in profiles.local.json; it works on network.json and on the historical networks (arpanet-1973, arpanet-1975).",
-  "hosts": [
-    {"name": "BBN-NCC", "state": "active"}
-  ]
+  "note": "Obsolete, kept so that profiles naming it go on working: BBN-NCC is on in network.json and the historical networks since Dec 2026 (where IMP 5 runs), so this overlay changes nothing.  examples/no-ncc.json turns it off."
 }
