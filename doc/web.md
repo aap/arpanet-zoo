@@ -215,7 +215,15 @@ The second round of the mock-ups of wip/ui/fullnet (A, D and E), for 42 and
   route to a live IMP of its island, islands, other segments' hosts SILENT,
   stale host tables (`host_tables` of the status), machines that do not
   answer, and (dim) the active nodes that are not installed.  A click on a
-  row, a lamp or an alarm selects the node.
+  row, a lamp or an alarm selects the node.  When BBN-NCC is in the
+  description (cages/ncc), a row above the IMPs has **the NCC's own lamps**:
+  NCC 52's panel as its simulator writes it (`ncc` in its status), 32
+  lamps, lamp n for IMP n, lit for the IMPs it believes up from their
+  reports, and its ALARM.  That is the NCC's belief, not arpa's: a lamp
+  that differs from arpa's status of the same IMP has an amber ring (an IMP
+  it has not timed out yet, one that runs but does not reach IMP 5), and
+  the row names the running IMPs above 31, which NCC 52 cannot see.  Its
+  alarm is also in the alarm line.
 * **Console tiles** — everything that runs, grouped by IMP (in the map's
   order): our running hosts as small tiles with the last three lines of
   their console; another segment's hosts as a tile with the screen of a
@@ -235,6 +243,7 @@ The second round of the mock-ups of wip/ui/fullnet (A, D and E), for 42 and
 | ![](screenshots/34-lamps-1975-segments.png) | the lamp panel of the 1975 segments example: the alarm line (IMPs 12 and 47 on soma UNREACHABLE, MIT-ML SILENT, two islands) |
 | ![](screenshots/35-logical-1975-segments-1280x800.png) | the same on the logical map at 1280x800 (tiles off: the panel is narrow): IMP 12 and 47 with the amber ring of IMPs that would join the islands |
 | ![](screenshots/36-logical-1973-telnet-route.png) | TELNET LINUX → SRI-AI opened from the card: its route 49-5-31-6-12-4-34-21-2 in the accent colour |
+| ![](screenshots/37-lamps-1973-ncc.png) | arpanet-1973 with every IMP live and BBN-NCC (cages/ncc): the row of NCC 52's own lamps, 1-31 lit from the reports, lamp 32 ringed (IMP 32 runs, NCC 52 cannot name it); its log Teletype in the operator log |
 
 The page stays light at 60 IMPs: the placement is made once per text
 level and set of live hosts (30-35 ms for 1975), a refresh rebuilds the map's

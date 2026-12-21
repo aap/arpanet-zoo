@@ -11,7 +11,9 @@ The states: our active nodes on this machine UP (IMPs with every line
 receiving, hosts on the net and ready at their IMP), on another machine
 UNREACHABLE (that machine does not answer); other segments' IMPs and hosts
 SEEN; dark ones historical; --booting/--down/--silent NAME change one node
-(a host BOOTING, one of ours DOWN, a foreign host SILENT).  Lines: up between
+(a host BOOTING, one of ours DOWN, a foreign host SILENT); --ncc gives a
+running BBN-NCC its own view (lamps of the running IMPs 1-31 but the highest,
+which it calls DN, and its alarm).  Lines: up between
 two that run, unreachable to a machine that does not answer, up from ours to
 another segment's (our end receives), dark (inactive) to a dark IMP.
 """
@@ -30,6 +32,8 @@ def main(argv):
     for a in it:
         if a in ('--booting', '--down', '--silent'):
             mods[next(it).upper()] = a[2:]
+        elif a == '--ncc':
+            mods['--ncc'] = True
         else:
             out = a
     if not out:
@@ -99,6 +103,23 @@ def main(argv):
     for i in d['imps']:
         if imp[i['number']].get('pid'):
             imp[i['number']]['routes'] = {str(n): 0 for n in live}
+    if mods.get('--ncc'):
+        # BBN-NCC (cages/ncc) running: its lamps lit for the running IMPs 1-31 but the highest,
+        # which it has declared DN (so one lamp differs from our status), its alarm on
+        for h in d['hosts']:
+            x = st[h['id']]
+            if h.get('cage') == 'ncc' and x.get('pid'):
+                run = sorted(n for n in live if n <= 31)
+                lit, dn = run[:-1], run[-1:]
+                lamps = 0
+                for n in lit:
+                    lamps |= 1 << ((16 - n) if n <= 16 else 16 + (32 - n))
+                x['ncc'] = {'panel': {'age': 0.4, 'lamps': lamps, 'imps': lit, 'alarm': True, 'switches': 0o177777,
+                                      'scans': 1000},
+                            'log': dict({str(n): 'UP' for n in lit}, **{str(n): 'DN' for n in dn}),
+                            'up': lit, 'down': dn, 'printed': True,
+                            'converter': {'imp_ready': True, 'counts': {'reports': 40}, 'imps': live, 'time': 0}}
+                x['evidence'] = ['NCC believes %d IMPs up (fixture)' % len(lit)]
     machines = {m: {'reachable': h, 'error': None if h else 'fixture: does not answer', 'took': 0.1}
                 for m, h in here.items()}
     status = {'network': d['name'], 'time': now, 'portoffset': d['portoffset'], 'runtime': d['runtime'],

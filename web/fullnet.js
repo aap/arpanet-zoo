@@ -683,6 +683,8 @@ function fnAlarms() {
     const miss = [...isl.live].filter((n) => n !== i.number && !(String(n) in s.routes) && isl.comp[n] === isl.comp[i.number]);
     if (miss.length) out.push({ id: i.id, cls: 'warn', text: `IMP ${i.number}: no route to ${miss.length > 3 ? miss.length + ' IMPs' : 'IMP ' + miss.join(', ')}`, why: (s.evidence || []).filter((e) => /^routes/.test(e)).join('; ') });
   });
+  const N = fnNcc();
+  if (N && N.n && N.n.panel && N.n.panel.alarm) out.push({ id: N.h.id, cls: 'warn', text: `${N.h.name}: ALARM`, why: `NCC 52's own alarm${(N.n.down || []).length ? ': its log has IMP ' + N.n.down.join(', ') + ' DN' : ''}` });
   if (isl && isl.islands.length > 1) out.push({ id: null, cls: 'warn', text: `${isl.islands.length} islands`, why: 'running IMPs that cannot reach each other (the map\'s foot line says what would join them)' });
   (st.host_tables || []).filter((t) => t.state === 'stale').forEach((t) => {
     out.push({ id: t.id, cls: 'warn', text: `${t.name}: host table stale`, why: `${t.why}${t.action ? ' — ' + t.action : ''}` });
@@ -692,6 +694,53 @@ function fnAlarms() {
   const ms = (S.st && S.st.machines) || {};
   Object.keys(ms).filter((m) => !ms[m].reachable).forEach((m) => out.push({ id: null, cls: 'unreachable', text: `machine ${m} unreachable`, why: ms[m].error || '' }));
   return out;
+}
+
+// The NCC's own lamps (cages/ncc, BBN-NCC running NCC 52): its 32 lamps are IMPs 1-32 as NCC 52
+// believes them (lit: up, from the reports it got), and its alarm; beside them what arpa's
+// status says of the same IMPs.  The two can differ (an IMP above 31 it cannot name, one it has
+// not timed out yet, one that runs but cannot reach IMP 5): the difference is marked.
+function fnNcc() {
+  const T = S.topo;
+  const I = fnIndex();
+  const h = (T.hosts || []).find((x) => x.cage === 'ncc' && x.config === 'active');
+  if (!h) return null;
+  const s = I.stat[h.id];
+  return { h, s, n: s && s.pid ? s.ncc : null };
+}
+function nccRow() {
+  const N = fnNcc();
+  if (!N) return '';
+  const { h, n } = N;
+  const label = `<span class="ncc-l" data-id="${esc(h.id)}" title="${esc(`${h.name}: NCC 52 (5 Nov 1971) on host 0 of IMP ${h.address.imp}, the reports of every IMP through cages/ncc's converter`)}">${esc(h.name)}<small>its own lamps</small></span>`;
+  if (!n || !n.panel) {
+    return `<div class="nccrow dim">${label}<span class="muted">${N.s && N.s.pid ? 'starting: no panel yet' : 'not running (arpa up ' + esc(h.id) + '): its lamps show here when it runs'}</span></div>`;
+  }
+  const lit = new Set(n.panel.imps || []);
+  const cells = [];
+  let diff = 0;
+  for (let k = 1; k <= 32; k++) {
+    const imp = fnIndex().imp[k];
+    const ours = imp ? fnCls(imp.id) : null;
+    const running = ours === 'up' || ours === 'warn' || ours === 'starting';
+    const on = lit.has(k);
+    const d = imp && imp.config !== 'historical' && on !== running;
+    if (d) diff++;
+    const word = on ? 'lit: NCC 52 believes it up' : 'dark';
+    const ar = imp ? `arpa: IMP ${k} ${imp.config === 'active' ? (running ? 'running' : 'not running') : imp.config}` : `no IMP ${k} in this network`;
+    cells.push(`<i class="nl${on ? ' on' : ''}${d ? ' diff' : ''}${imp ? '' : ' none'}"${imp ? ` data-id="${esc(imp.id)}"` : ''} title="${esc(`lamp ${k}: ${word}; ${ar}${d ? ' — they differ' : ''}`)}"></i>`);
+    if (k === 16) cells.push('<span class="nsep"></span>');
+  }
+  const big = (T) => (T.imps || []).filter((i) => i.number > 31 && (fnCls(i.id) === 'up' || fnCls(i.id) === 'warn')).map((i) => i.number);
+  const above = big(S.topo);
+  const al = n.panel.alarm;
+  const believes = (n.up || []).length;
+  const foot = [`log: ${believes} up${(n.down || []).length ? ', DN ' + n.down.join(' ') : ''}`];
+  if (diff) foot.push(`<span class="lt-warn">${diff} differ from arpa's status</span>`);
+  if (above.length) foot.push(`<span class="muted" title="NCC 52 takes IMP numbers 1-31 only (its report check: 040300 under mask 177740)">cannot see IMP ${above.join(', ')}</span>`);
+  return `<div class="nccrow">${label}<span class="nlamps" title="NCC 52's lamp panel, 1-16 and 17-32 (lamp n: IMP n)">${cells.join('')}</span>`
+    + `<span class="nalarm${al ? ' on' : ''}" title="${al ? 'NCC 52 sounds its alarm (an IMP or line went down; CLEAR on its panel silences it)' : 'the alarm is quiet'}">ALARM</span>`
+    + `<span class="nfoot">${foot.join(' · ')}</span></div>`;
 }
 
 function drawLamps() {
@@ -719,7 +768,7 @@ function drawLamps() {
   const head = `<div class="lhead"><span class="cnt">IMPs <span class="lt-up">${up} up</span> of ${imps.length}${fo ? ` · <span class="lt-foreign">${fo} foreign</span>` : ''}${dark ? ` · <span class="lt-historical">${dark} dark</span>` : ''} · lines ${lruns} up / ${T.lines.length}</span>`
     + `<span class="sortb"><span class="muted">sort</span>${['number', 'live', 'region'].map((s) => `<button type="button" class="small${s === FN.sort ? ' on' : ''}" data-sort="${s}">${s.toUpperCase()}</button>`).join('')}</span></div>`
     + `<div class="alarm">${alarm}</div>`;
-  const rows = `<div class="lcols">${L.map(lampRow).join('')}</div>`
+  const rows = nccRow() + `<div class="lcols">${L.map(lampRow).join('')}</div>`
     + '<div class="lfoot muted">lamps per line: left = this IMP hears the neighbour, right = the neighbour hears this IMP (from each IMP\'s status file: words received since the last look); ~ satellite, + ours. Click a row or a lamp: select it.</div>';
   const keep = box.querySelector('.lcols');
   const top = keep ? keep.scrollTop : 0;

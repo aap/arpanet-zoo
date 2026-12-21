@@ -778,6 +778,20 @@ dialog p { font-size: 13px; line-height: 19px; margin: 0 0 16px; white-space: pr
 .lp-seen { border-color: var(--foreign); background: #3a3158; border-style: dashed; }
 .lp-unreachable { border-color: var(--red); border-style: dashed; }
 .lfoot { padding: 4px 10px; font-size: 10.5px; border-top: 1px solid var(--line2); }
+/* the NCC's own lamp panel (cages/ncc), above the rows */
+.nccrow { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: 11.5px; flex-wrap: wrap; }
+.nccrow.dim { color: var(--muted); }
+.nccrow .ncc-l { cursor: pointer; white-space: nowrap; }
+.nccrow .ncc-l small { color: var(--muted); margin-left: 6px; font-size: 10px; }
+.nccrow .nlamps { display: inline-flex; gap: 3px; align-items: center; }
+.nccrow .nl { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid #6f6a4a; background: #1d1b12; cursor: pointer; }
+.nccrow .nl.on { background: #f2d36b; border-color: #f2d36b; box-shadow: 0 0 6px rgba(242, 211, 107, .55); }
+.nccrow .nl.none { border-style: dotted; opacity: .5; cursor: default; }
+.nccrow .nl.diff { outline: 1px solid var(--amber); outline-offset: 1px; }
+.nccrow .nsep { width: 6px; }
+.nccrow .nalarm { padding: 0 5px; border: 1px solid #4a564e; color: var(--muted); font-size: 10px; letter-spacing: .05em; }
+.nccrow .nalarm.on { border-color: var(--red); color: var(--red); background: #2a1616; }
+.nccrow .nfoot { color: var(--muted); font-size: 10.5px; }
 
 /* the console tiles beside the map */
 .tiles { flex: 0 0 268px; min-width: 0; border-left: 1px solid var(--line); overflow: auto; padding: 0 6px 6px; background: #0e1311; }

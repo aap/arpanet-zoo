@@ -749,6 +749,7 @@ FULLNET = [
     ('1975', ['networks/arpanet-1975.json'], ['--booting', 'MIT-DMS', '--down', 'MIT-ML']),
     ('1975-segments', ['networks/arpanet-1975.json', 'examples/arpanet-1975-segment-aap.json'],
      ['--booting', 'UTAH-20', '--silent', 'MIT-ML']),
+    ('1973-ncc', ['networks/arpanet-1973.json', 'examples/ncc.json'], ['--ncc']),
 ]
 
 
@@ -886,6 +887,20 @@ def fullnet_page(webshot, url, name, size, st, shots):
             why.append('lamp panel: %s rows for %s IMPs' % (rows, n_imps))
         if not js("!!document.querySelector('#lamps .alarm')"):
             why.append('lamp panel: no alarm line')
+        # BBN-NCC's own lamps (cages/ncc), when it runs: 32, lit as its status says, the alarm
+        nccs = [h for h in st['hosts'] if h.get('ncc') and h.get('pid')]
+        if nccs:
+            nv = nccs[0]['ncc']
+            got = json.loads(js("JSON.stringify({n: document.querySelectorAll('#lamps .nccrow .nl').length, "
+                                "on: [...document.querySelectorAll('#lamps .nccrow .nl.on')].map((e) => S.topo.imps.find((i) => i.id === e.dataset.id).number), "
+                                "diff: document.querySelectorAll('#lamps .nccrow .nl.diff').length, "
+                                "alarm: !!document.querySelector('#lamps .nccrow .nalarm.on'), "
+                                "al: [...document.querySelectorAll('#lamps .alarm .al')].some((e) => /NCC: ALARM/.test(e.textContent))})"))
+            if got['n'] != 32 or sorted(got['on']) != sorted(nv['panel']['imps']) or got['diff'] != len(nv['down']) \
+                    or not got['alarm'] or not got['al']:
+                why.append('NCC lamps: %s, want lit %s, %d differing, the alarm' % (got, nv['panel']['imps'], len(nv['down'])))
+        elif js("!!document.querySelector('#lamps .nccrow .nl')"):
+            why.append('NCC lamps without a running BBN-NCC')
         rid = js("(() => { const r = document.querySelectorAll('#lamps .lrow')[3]; return r && r.dataset.id; })()")
         if rid:
             cc = b.centre('#lamps .lrow[data-id="%s"] .num' % rid)
