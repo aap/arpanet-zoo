@@ -662,6 +662,7 @@ function fnAlarms() {
       else if (v.cls === 'halted' || v.cls === 'unknown') out.push({ id: n.id, cls: v.cls, text: `${nm(n)} ${v.word}`, why: s.evidence.join('; ') });
       else if (!s.pid && s.state === 'down' && s.installed !== false) out.push({ id: n.id, cls: 'down', text: `${nm(n)} DOWN`, why: 'active in the description, not running' });
       else if (v.cls === 'warn') out.push({ id: n.id, cls: 'warn', text: `${nm(n)} NET OFF`, why: s.evidence.join('; ') });
+      else if (s.pid && s.restart) out.push({ id: n.id, cls: 'warn', text: `${nm(n)}: restart for its new configuration`, why: s.restart });
       else if (n.address && s.pid && s.state === 'up' && s.imp_sees_ready === false) out.push({ id: n.id, cls: 'warn', text: `${nm(n)} not ready at IMP ${n.address.imp}`, why: s.evidence.join('; ') });
     } else if (n.config === 'foreign' && s.state === 'silent') {
       out.push({ id: n.id, cls: 'silent', text: `${nm(n)} SILENT`, why: s.evidence.join('; ') });

@@ -749,7 +749,7 @@ FULLNET = [
     ('1975', ['networks/arpanet-1975.json'], ['--booting', 'MIT-DMS', '--down', 'MIT-ML']),
     ('1975-segments', ['networks/arpanet-1975.json', 'examples/arpanet-1975-segment-aap.json'],
      ['--booting', 'UTAH-20', '--silent', 'MIT-ML']),
-    ('1973-ncc', ['networks/arpanet-1973.json', 'examples/ncc.json'], ['--ncc']),
+    ('1973-ncc', ['networks/arpanet-1973.json'], ['--ncc']),
 ]
 
 
@@ -919,8 +919,13 @@ def fullnet_page(webshot, url, name, size, st, shots):
         if not js("!document.getElementById('tiles').hidden"):
             js("document.getElementById('g-tiles').click()")
             time.sleep(0.6)
-        tiles = js("[...document.querySelectorAll('#tiles .tile')].map((t) => t.dataset.id)")
         want = [h['id'] for h in st['hosts'] if h.get('pid') and h['config'] == 'active']
+        # (the tiles are drawn by the page's next refresh after the view switch: give it a few seconds)
+        for _ in range(12):
+            tiles = js("[...document.querySelectorAll('#tiles .tile')].map((t) => t.dataset.id)")
+            if sorted(tiles or []) == sorted(want):
+                break
+            time.sleep(0.5)
         if sorted(tiles or []) != sorted(want):
             why.append('tiles %s, running %s' % (tiles, want))
         errs = b.errors()

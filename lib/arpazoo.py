@@ -2204,7 +2204,7 @@ def node_status(net, n):
         r['imp_sees_ready'] = v
         if v is not None:
             r['evidence'].append('IMP %d hi%d: host %sready' % (n.imp, n.index + 1, '' if v else 'not '))
-    for k in ('lines', 'interfaces', 'notes', 'routes', 'ncc'):
+    for k in ('lines', 'interfaces', 'notes', 'routes', 'ncc', 'restart'):
         if k in s:
             r[k] = s[k]
     if n.kind == 'imp':

@@ -10,7 +10,7 @@ import re
 import socket
 import time
 
-from arpazoo import CageBase
+from arpazoo import CageBase, imp_config
 
 # IMP 3050's route use table RUT (location 165, one word per IMP 0-63;
 # listing c-listing-ps.txt): RUTDED (100000) set when that IMP is down or
@@ -58,7 +58,30 @@ class Cage(CageBase):
         return os.access(self.h316(), os.X_OK) and os.path.exists(os.path.join(self.code_dir(), 'impcode.simh'))
 
     def command(self, node):
-        return 'exec %s %s' % (self.h316(), os.path.join(self.net.gen, 'imp%d.simh' % node.number))
+        gen = os.path.join(self.net.gen, 'imp%d.simh' % node.number)
+        # what it is started with (status compares it with the description's configuration now)
+        try:
+            os.makedirs(node.dir, exist_ok=True)
+            open(os.path.join(node.dir, 'started.simh'), 'w').write(open(gen).read())
+        except OSError:
+            pass
+        return 'exec %s %s' % (self.h316(), gen)
+
+    def config_changed(self, node):
+        """True when the configuration the description gives the IMP now (lines,
+        hosts, deposits; comments aside) is not the one it was started with
+        (started.simh): a pull or an overlay changed it, a restart picks it up.
+        None when that is not known (started before this was recorded)."""
+        try:
+            old = open(os.path.join(node.dir, 'started.simh')).read()
+        except OSError:
+            return None
+        body = lambda t: [l.strip() for l in t.splitlines() if l.strip() and not l.lstrip().startswith(';')]
+        try:
+            new = imp_config(self.net, node, self.code_dir())
+        except SystemExit:
+            return None
+        return body(old) != body(new)
 
     def stop(self, node, con):
         if not con.simh_prompt(self.wru, tries=2):
@@ -153,6 +176,11 @@ class Cage(CageBase):
             miss = [n for n in want if n not in rt]
             ev.append('routes to IMP %s%s' % (', '.join(map(str, got)) or 'none',
                                                '; none to IMP %s' % ', '.join(map(str, miss)) if miss else ''))
-        return {'state': 'up', 'net': None, 'lines': lines, 'interfaces': ifs,
-                'routes': {str(k): v for k, v in sorted(rt.items())} if rt is not None else None,
-                'evidence': ['status file %.0f s old' % age] + ev}
+        out = {'state': 'up', 'net': None, 'lines': lines, 'interfaces': ifs,
+               'routes': {str(k): v for k, v in sorted(rt.items())} if rt is not None else None,
+               'evidence': ['status file %.0f s old' % age] + ev}
+        if self.config_changed(node):
+            out['restart'] = 'its configuration changed since it started: restart it to pick that up ' \
+                             '(arpa down %s; arpa up %s)' % (node.id, node.id)
+            out['evidence'].insert(0, 'RESTART: ' + out['restart'])
+        return out
