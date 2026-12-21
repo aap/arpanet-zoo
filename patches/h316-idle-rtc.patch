@@ -1,0 +1,69 @@
+diff --git a/H316/h316_imp.c b/H316/h316_imp.c
+index da963834..37c8d2b9 100644
+--- a/H316/h316_imp.c
++++ b/H316/h316_imp.c
+@@ -279,7 +279,7 @@ t_stat imp_idle (void)
+     j = (0400 - (rtc_count & 0377) + rtc_quantum - 1) / rtc_quantum;
+     if (j < k) k = j;
+     if (sim_is_active(&rtc_unit))
+-      dist = sim_activate_time_usecs(&rtc_unit) * sim_timer_inst_per_sec() / 1000000.0
++      dist = (double) (sim_activate_time(&rtc_unit) - 1)
+              + (double) (k - 1) * imp_rtc_wait();
+     else
+       dist = sim_interval;
+diff --git a/H316/h316_rtc.c b/H316/h316_rtc.c
+index 9e621d7c..a6ed94ed 100644
+--- a/H316/h316_rtc.c
++++ b/H316/h316_rtc.c
+@@ -196,6 +196,28 @@ DEVICE wdt_dev = {
+ #define CLR_RTC_IRQ()  CLR_EXT_INT((1u << (rtc_dib.inum - INT_V_EXTD)))
+ #define CLR_RTC_IEN()  CLR_EXT_ENB((1u << (rtc_dib.inum - INT_V_EXTD)))
+ 
++// The RTC as a plain unit ...
++static void rtc_plain (void)
++{
++  //   With SET CPU IDLE the RTC counts instructions at the fixed rate of
++  // IDLEIPS (h316_imp.c), so it must not be simh's calibrated clock unit
++  // (rtc_reset registers it as one, for the calibrated time without idling):
++  // a clock unit's sim_activate() is converted to microseconds and back with
++  // the calibrated rate.  A clock slower than the host's tick (the NCC's,
++  // INTERVAL=100: 312 updates a second; the IMP's 1562 are faster) becomes
++  // simh's calibrated timer, which is never calibrated here: its rate stays
++  // 0, the delay overflows, simulated time runs backwards and the program
++  // never gets past CLKON.  So the RTC leaves the timer, which stops (rate
++  // 0), and simh's own internal timer, which calibrates itself, takes over
++  // the wall clock activations (sim_activate_after).  (Oscar Vermeulen found
++  // the same under SET THROTTLE and made the RTC instruction-driven:
++  // BBN-NCC's h316-rtc.patch.)
++  if (rtc_unit.dynflags & UNIT_TMR_UNIT) {
++    sim_register_clock_unit (NULL);
++    sim_rtcn_calb (0, 0);
++  }
++}
++
+ // RTC IO routine ...
+ int32 rtc_io (int32 inst, int32 fnc, int32 dat, int32 dev)
+ {
+@@ -209,8 +231,12 @@ int32 rtc_io (int32 inst, int32 fnc, int32 dat, int32 dev)
+       } else if (fnc == 000) {
+         // CLKON - turn the RTC on ...
+         rtc_enabled = 1;  CLR_RTC_IRQ();
+-        if (sim_is_active(&rtc_unit) == 0)
+-          sim_activate (&rtc_unit, cpu_idle_on() ? imp_rtc_wait() : sim_rtc_init (rtc_unit.wait));
++        if (sim_is_active(&rtc_unit) == 0) {
++          if (cpu_idle_on()) {
++            rtc_plain();  sim_activate (&rtc_unit, imp_rtc_wait());
++          } else
++            sim_activate (&rtc_unit, sim_rtc_init (rtc_unit.wait));
++        }
+         sim_debug(IMP_DBG_IOT, &rtc_dev, "enabled (PC=%06o)\n", PC-1);
+         return dat;
+       }
+@@ -250,6 +276,7 @@ t_stat rtc_service (UNIT *uptr)
+     //   With SET CPU IDLE the CPU runs at a fixed rate tied to the wall clock
+     // (h316_imp.c), and so does the RTC ...
+     imp_pace();
++    rtc_plain();
+     sim_activate(uptr, imp_rtc_wait());
+     return SCPE_OK;
+   }
