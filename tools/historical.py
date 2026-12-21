@@ -107,6 +107,12 @@ MULTICS = dict(cage='multics', type='MULTICS', server=True, user=True, new=True,
                needs='DPS8M (libuv\'s development package to build it) and the disk: arpa images fetch mit-multics, '
                      'or arpa install mit-multics (cages/multics/README.md)')
 
+NCC = dict(aliases=['ncc', 'ncc52'], ncc=True, cage='ncc', type='NCC', server=False, user=False, new=False,
+           os='NCC 52 (BBN, 5 Nov 1971), the ARPA Network Control Center\'s program: Oscar Vermeulen\'s '
+              'reconstruction (cages/ncc)',
+           hardware='Honeywell 316, 12K, the NCC\'s lamp panel and log Teletype (Open SIMH h316 with '
+                    'patches/h316-ncc.patch)')
+
 
 def its(name, nick, mini):
     return dict(nicknames=nick, cage='its', system=name.lower(), type='ITS', server=True, user=True, new=True,
@@ -158,6 +164,10 @@ ZOO = {
         dict(name='UTAH-10', imp=4, host=0, state='planned', cage=None, type='TENEX', server=True, user=True, new=True,
              os='UTAH TENEX 1.28.03 (1972), from the 1.28 sources', authenticity=None,
              note='described, no cage yet (network.json has it the same way)'),
+        dict(NCC, name='BBN-NCC', imp=5, host=0, state='planned', authenticity='earlier',
+             note='the NCC program of November 1971 on host 0 of IMP 5, where the IMP program of September 1973 '
+                  'sends every IMP\'s reports (BBNIMP); RFC 597 (December 1973) has BBN-NCC on IMP 40 (not on the '
+                  'September map) and BBN-11X here "for #69, 12/73".  Off by default: examples/ncc.json'),
     ],
     '1975': [
         dict(SYSC, name='BBN-TENEX', imp=49, host=3, state='active', authenticity='real',
@@ -194,6 +204,10 @@ ZOO = {
              new=True, os='SUMEX-AIM TENEX 1.31.82 (1977)', authenticity=None,
              hardware='KI10, 512K, RP10 with seven RP03, two RES-10 drums (pdp10-ki)',
              note='described: tenex-zoo runs it (sumex/run.sh) without the network; RFC 703: SUMEX-AIM, host 56'),
+        dict(NCC, name='BBN-NCC', imp=5, host=0, state='planned', authenticity='earlier',
+             note='the NCC program of November 1971 on host 0 of IMP 5, where the IMP program sends every IMP\'s '
+                  'reports (BBNIMP); in 1975 BBN-NCC was host 0 of IMP 40 (history.address), and host 0 of IMP 5 '
+                  'BBN-11X.  Off by default: examples/ncc.json'),
     ],
 }
 
@@ -204,7 +218,7 @@ IMP_NOTES = {
     ('1975', 45): 'the map\'s MOFFETT, numbered 45 as on the 1982 map; arpanet_history\'s imps.tsv calls 45 SCI (Palo '
                   'Alto) and RFC 703 lists host 45 SCI-TENEX: SCI-TENEX is on it, as RFC 703 says (followed: the map)',
     ('1975', 40): 'the NCC\'s IMP (BBN-NCC, host 40); the IMP program here sends the status reports to IMP 5 '
-                  '(BBNIMP), not here',
+                  '(BBNIMP), not here: our BBN-NCC (cages/ncc) is host 0 of IMP 5',
 }
 
 # Hosts of the sources that are left out, and why (doc/historical.md lists them).
@@ -220,7 +234,7 @@ FIXNAME = {'UCLA-CCn': 'UCLA-CCN'}
 TYPES = [('TENEX', 'TENEX'), ('ITS', 'ITS'), ('MULTICS', 'MULTICS'), ('ANTS', 'ANTS'), ('SAIL', None)]
 
 
-HOSTKEYS = ['name', 'nicknames', 'aliases', 'imp', 'host', 'state', 'authenticity', 'uncertain', 'cage', 'system',
+HOSTKEYS = ['name', 'nicknames', 'aliases', 'imp', 'host', 'ncc', 'state', 'authenticity', 'uncertain', 'cage', 'system',
             'type', 'server', 'user', 'new', 'os', 'hardware', 'needs', 'note', 'history']
 
 

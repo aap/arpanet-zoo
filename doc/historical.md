@@ -8,7 +8,7 @@ addresses and everything we cannot run in place as history:
 | Profile | File | Date | IMPs | Lines | Hosts |
 |---|---|---|---|---|---|
 | `arpanet-1973` | `networks/arpanet-1973.json` | the logical map of September 1973; hosts of RFC 597 (10 Dec 1973) | 42 (41 of the map and our IMP 49) | 46 (2 satellite) | 77 |
-| `arpanet-1975` | `networks/arpanet-1975.json` | the logical map of 1 October 1975; hosts of RFC 597 and the TELNET surveys of 1974-75 | 60 | 69 (2 satellite) | 86 |
+| `arpanet-1975` | `networks/arpanet-1975.json` | the logical map of 1 October 1975; hosts of RFC 597 and the TELNET surveys of 1974-75 | 60 | 69 (2 satellite) | 85 |
 
     arpa use arpanet-1975       # or arpanet-1973; arpa use single goes back
     arpa list                   # what runs; the dark rest: arpa list --all
@@ -94,6 +94,7 @@ GUNTER) only 1975 listings count.
 | BBN-TENEXA, BBN-TENEXB (TENEX 1.29 of 1972, private) | 5/1 = 69, 5/2 = 133, earlier, planned | 5/1, 5/2 (history: 197 and 49), earlier, planned |
 | UTAH-10 | 4/0, described | 4/0, described |
 | SUMEX-AIM | (no IMP 56 in 1973) | 56/0, described |
+| BBN-NCC (NCC 52 of Nov 1971, cages/ncc; off by default: examples/ncc.json) | 5/0 = 5, earlier (BBN-11X, RFC 597's "for #69, 12/73", left out) | 5/0, earlier (history: BBN-NCC, host 40, IMP 40/0; BBN-11X left out) |
 
 The private systems of fable-run are turned on the same way as on the
 default network, with a local overlay naming them (the one of
@@ -152,7 +153,10 @@ Each is resolved with the least change; the decision is in the data
    SCI-TENEX on it as RFC 703 says.
 9. **Host 0 and the IMPs' status reports.**  The generated IMP configuration
    sends each IMP's status reports to host 0 of IMP 5 while IMP 5 runs (the
-   IMP program's BBNIMP; historically the NCC was IMP 40 host 0, BBN-NCC),
+   IMP program's BBNIMP; in RFC 597 and 1975 the NCC was IMP 40 host 0,
+   BBN-NCC; our BBN-NCC, NCC 52 of 1971, is host 0 of IMP 5, where the
+   reports come: it takes BBN-11X's place there, and in 1975 BBN-NCC's name
+   and history),
    else to host 0 of the lowest-numbered other IMP that runs.  Real host
    0s abound here: UCLA-NMC 1, SRI-ARC 2, UTAH-10 4, BBN-11X 5, MIT-MULTICS 6
    (1973), SU-AI 11, ISI-SPEECH11 22, MIT-MULTICS 44 (1975)...  A dark host 0
@@ -173,8 +177,8 @@ Each is resolved with the least change; the decision is in the data
 11. **TIP ports.**  A TIP's terminal handler is its host 2 (here a
     historical host, `...-TIP`): no runnable host is on host 2 of a TIP.
 12. **Host tables.**  Every table gets every host, historical ones too
-    (they answer nothing, like a host that is down): 1975 is 93 names
-    (with nicknames) in 190 words; TENEX 1.34 takes 256 names in 384 words,
+    (they answer nothing, like a host that is down): 1975 is 92 names
+    (with nicknames) in about 190 words; TENEX 1.34 takes 256 names in 384 words,
     1.33 (SRI-AI) 512 words; TOPS-20AN of 1980 was made for the much longer
     NIC table.  ELF takes names of at most 12 letters; all fit
     (ISI-SPEECH11 is 12).  WAITS and ITS have their tables built in.
