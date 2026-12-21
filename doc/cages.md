@@ -3,8 +3,8 @@
 A *cage* is a directory that knows how to build, install, start, stop and
 judge one family of systems.  `arpa` knows nothing about TENEX, TOPS-20 or
 ELF itself: every system-specific step is in a cage.  The repository has
-eight (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`, `its`,
-`waits`, `multics`); a cage can also live
+nine (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`, `its`,
+`waits`, `multics`, `ncc`); a cage can also live
 anywhere on disk, which is how machines that cannot be published (BBN's 1972
 systems A and B) join a local network (README, "Local machines").  The ITS
 cage (`cages/its`) is the example of a cage around somebody else's systems:
@@ -29,7 +29,16 @@ boot (`PtyConsole` for the console), and checks the result from terminal
 lines; its `build_needs` tells `arpa build` what the machine lacks before
 anything is fetched, and its `image_pack`/`image_install` change the
 passwords on a private boot, so that a published image carries only
-throw-away ones and each fetched copy gets its own.
+throw-away ones and each fetched copy gets its own.  The NCC cage
+(`cages/ncc`, BBN-NCC, Oscar Vermeulen's reconstruction of NCC 52) has
+nothing to install: its `command` writes the simulator's configuration
+from the network (the lines NCC 52 should know, the IMPs it should not
+miss) and its window runs `run.sh`, a converter between IMP 5 and the
+simulator in the background (recorded in `procs` like Multics's helpers)
+and the H316 in the foreground; its operator's log (`oplogs`) is the log
+Teletype, its `status` is NCC 52's own belief (its log, its lamps), with
+an `ncc` field the web page draws, and it uses two UDP ports of its own
+(port class `aux`).
 
 ## Where a host's cage is found
 

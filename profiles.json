@@ -29,7 +29,7 @@
       "overlays": ["networks/arpanet-1973.json"]
     },
     "arpanet-1975": {
-      "description": "the ARPANET of October 1975, complete (60 IMPs, 86 hosts; doc/historical.md): SRI-UTAH-MIT-BBN live with our systems on their historical addresses, everything else dark",
+      "description": "the ARPANET of October 1975, complete (60 IMPs, 85 hosts; doc/historical.md): SRI-UTAH-MIT-BBN live with our systems on their historical addresses, everything else dark",
       "standalone": true,
       "overlays": ["networks/arpanet-1975.json"]
     },
@@ -47,6 +47,10 @@
       "description": "arpanet-1975 with every IMP live that has a system of ours, and the transit IMPs between them (15 IMPs)",
       "standalone": true,
       "overlays": ["networks/arpanet-1975.json", "examples/arpanet-1975-all.json"]
+    },
+    "ncc": {
+      "description": "the default network with BBN-NCC on: NCC 52 of 1971 as host 0 of IMP 5, receiving the IMPs' reports (cages/ncc, examples/ncc.json)",
+      "overlays": ["examples/ncc.json"]
     },
     "arpanet-1975-every-imp": {
       "description": "arpanet-1975 with all its 60 IMPs live (too many for one machine: for splitting into segments)",

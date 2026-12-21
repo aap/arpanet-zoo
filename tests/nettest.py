@@ -1290,6 +1290,100 @@ class Test:
                 why = 'delivered, but not in <GUEST>MESSAGE.TXT on %s' % dst.name
         self.result(name, not why, why)
 
+    def t_ncc_sees_imps(self, ncc):
+        """BBN-NCC (cages/ncc): NCC 52 believes every running IMP 1-31 up (its
+        log Teletype says "IMP n: UP", its lamp n is lit); one of them stopped
+        (one without running hosts whose going leaves the others joined to
+        IMP 5; if there is none, only the first part) is declared "IMP n: DN" and its lamp goes out
+        within NCC 52's timeout (three minutes without a report, checked once a
+        minute); started again, "IMP n: UP" and the lamp come back."""
+        c = self.net.cage(ncc)
+        log = open(self.log('ncc-sees-imps'), 'w')
+
+        def say(m):
+            log.write('%s %s\n' % (time.strftime('%H:%M:%S'), m))
+            log.flush()
+
+        def running(i):
+            return i.active and not i.foreign and i.here and Z.Proc(i).alive()
+        imps = [i for i in self.net.imps if running(i)]
+        want = sorted(i.number for i in imps if i.number <= 31)
+
+        def view():
+            return c.view(ncc)
+
+        def wait(pred, secs, what):
+            end = time.time() + secs
+            while time.time() < end:
+                v = view()
+                if pred(v):
+                    return v
+                time.sleep(2)
+            say('no %s after %d s: %s' % (what, secs, json.dumps(view())))
+            return None
+        t0 = time.time()
+        v = wait(lambda v: v['panel'] and set(want) <= set(v['up']) and set(want) <= set(v['panel']['imps']), 240,
+                 'all of IMP %s up' % want)
+        if v is None:
+            log.close()
+            return self.result('ncc-sees-imps', False, 'NCC 52 does not believe IMP %s up' % ', '.join(
+                map(str, sorted(set(want) - set(view()['up'])))))
+        say('NCC 52 believes IMP %s up (lamps %s) after %.0f s' % (v['up'], v['panel']['imps'], time.time() - t0))
+        # an IMP to stop: not the NCC's, the others still joined to it without it
+        nums = {i.number for i in imps}
+        adj = {n: set() for n in nums}
+        for ln in self.net.lines:
+            if ln['a'] in nums and ln['b'] in nums and self.net.line_active(ln):
+                adj[ln['a']].add(ln['b'])
+                adj[ln['b']].add(ln['a'])
+
+        def joined_without(x):
+            seen, todo = {ncc.imp}, [ncc.imp]
+            while todo:
+                for y in adj[todo.pop()]:
+                    if y != x and y not in seen:
+                        seen.add(y)
+                        todo.append(y)
+            return seen == nums - {x}
+        hosts_on = lambda n: [h for h in self.net.hosts if h.imp == n and h.active and h.here and Z.Proc(h).alive()]
+        # (an IMP with a running host is not stopped: SU-AI, for one, must be rebooted after its IMP was)
+        cand = sorted((n for n in want if n != ncc.imp and joined_without(n) and not hosts_on(n)), reverse=True)
+        if not cand:
+            say('no IMP 1-31 without running hosts whose stop leaves the others joined to IMP %d' % ncc.imp)
+            log.close()
+            return self.result('ncc-sees-imps', True, 'IMP %s up; no IMP to stop (each one 1-31 has a running '
+                                                       'host or joins others to IMP %d)' % (want, ncc.imp))
+        x = self.net.impnum[cand[0]]
+        say('stopping IMP %d (running hosts on it: %s)' % (x.number, [h.name for h in hosts_on(x.number)] or 'none'))
+        mark = len(c.printed(ncc))
+        ok, msg = Z.stop_node(self.net, x)
+        say('arpa down imp%d: %s' % (x.number, msg))
+        t1 = time.time()
+        dn = re.compile(r'IMP\s+%d:\s+DN' % x.number)
+        v = wait(lambda v: dn.search(c.printed(ncc)[mark:]) and x.number not in v['panel']['imps'], 330,
+                 'DN for IMP %d' % x.number)
+        t_dn = time.time() - t1
+        say('NCC 52: %s after %.0f s; lamps %s' % ('IMP %d DN' % x.number if v else 'nothing', t_dn,
+                                                    (view()['panel'] or {}).get('imps')))
+        mark2 = len(c.printed(ncc))
+        ok2, msg2 = Z.start_node(self.net, x)
+        say('arpa up imp%d: %s' % (x.number, msg2))
+        t2 = time.time()
+        up = re.compile(r'IMP\s+%d:\s+UP' % x.number)
+        w = wait(lambda w: up.search(c.printed(ncc)[mark2:]) and x.number in w['panel']['imps'], 180,
+                 'UP for IMP %d' % x.number)
+        t_up = time.time() - t2
+        txt = c.printed(ncc)[mark:]
+        say('the log from the stop on:\n' + txt.replace('\x7f', '').replace('\f', '').replace('\r', ''))
+        log.close()
+        self.result('ncc-sees-imps', bool(v and w),
+                    'IMP %d stopped: %s; started again: %s' % (
+                        x.number, 'DN after %.0f s' % t_dn if v else 'no DN in %.0f s' % t_dn,
+                        'UP after %.0f s' % t_up if w else 'no UP in %.0f s' % t_up))
+        if v and w:
+            print('     (NCC 52 saw IMP %s up; IMP %d DN %.0f s after its stop, UP %.0f s after its start)' % (
+                ', '.join(map(str, want)), x.number, t_dn, t_up), flush=True)
+
     def t_dummy(self):
         """The cage mechanism with a cage from outside the repository: a
         dummy host as in tests/dummy-overlay.json (but on a free host port of
@@ -1432,6 +1526,14 @@ def main(net, args):
             checks.append(('telnet-bbn-tenex-' + x.id, lambda x=x: t.t_tenex_telnet_multics(h('bbn-tenex'), x)))
         if its:
             checks.append(('its-telnet-%s-%s' % (its[0].id, x.id), lambda x=x: t.t_its_telnet(its[0], x)))
+    # BBN-NCC (cages/ncc, off by default: examples/ncc.json) when it runs here
+    for x in H.values():
+        if x.get('cage') == 'ncc':
+            ok, why = up_anywhere(net, x, args) if x.here else (False, 'on machine %s' % x.machine)
+            if ok:
+                checks.append(('ncc-sees-imps', lambda x=x: t.t_ncc_sees_imps(x)))
+            elif '--list' not in args:
+                print('(no BBN-NCC check: %s is %s)' % (x.name, why))
     # ELF (in the historical networks ISI-SPEECH11, elf an alias)
     elf = h('elf') or next((x for x in H.values() if x.get('cage') == 'elf'), None)
     if elf and h('bbn-tenex'):

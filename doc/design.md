@@ -35,6 +35,7 @@ state.
   | web | 18000 | TCP, `arpa web` (one per network, n = k = 0) |
   | bridge | 15000 | UDP on loopback, the line bridge's end toward IMP n's line k (a line with `via`) |
   | link | 16000 | UDP, that bridge's outward socket (unless `via` gives `listen` or `port`) |
+  | aux | 17000 | UDP on loopback, a link between two of a host's own processes (BBN-NCC: the converter at k, the simulator at k + 4) |
 
   The host links do not keep tenex-zoo's numbers (23051, 24051 ...): those
   were picked one by one and follow no rule; a rule that reproduced them

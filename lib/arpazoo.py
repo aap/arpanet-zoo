@@ -46,6 +46,7 @@ PORTS = {
     'web':         18000,   # TCP, arpa web (n = k = 0: one per network)
     'bridge':      15000,   # UDP (loopback), the line bridge's end toward IMP n's line k ("via", lib/arpalink.py)
     'link':        16000,   # UDP, that bridge's outward socket (unless "via" gives "listen"/"port")
+    'aux':         17000,   # UDP (loopback), a host's link between two of its own processes (cages/ncc: k+4 too)
 }
 
 STATES = ('planned', 'historical', 'offline', 'down', 'starting', 'up', 'halted', 'stopping', 'unknown', 'unreachable')
@@ -2203,7 +2204,7 @@ def node_status(net, n):
         r['imp_sees_ready'] = v
         if v is not None:
             r['evidence'].append('IMP %d hi%d: host %sready' % (n.imp, n.index + 1, '' if v else 'not '))
-    for k in ('lines', 'interfaces', 'notes', 'routes'):
+    for k in ('lines', 'interfaces', 'notes', 'routes', 'ncc'):
         if k in s:
             r[k] = s[k]
     if n.kind == 'imp':

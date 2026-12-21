@@ -28,6 +28,7 @@
   arpa test --view                 the shared view's import rules, offline (tests/view.py)
   arpa test --historical           the historical networks: limits, ports, islands, segments, offline (tests/historical.py)
   arpa test --images               the image mechanism: manifest, archives, downloads, offline (tests/images.py)
+  arpa test --ncc                  BBN-NCC's converter on captured reports, NCC 52 taking them, offline (tests/ncc.py)
   arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md); --stop ends it
   arpa profiles [--json]           the named configurations (profiles.json), which one is current
   arpa use NAME [--down]           make profile NAME current (for the CLI and the web page);
@@ -812,6 +813,10 @@ def c_test(net, args):
     if '--historical' in args:
         # the historical networks (networks/*.json) and their overlays, offline (doc/historical.md)
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'historical.py')]))
+    if '--ncc' in args:
+        # BBN-NCC's converter (cages/ncc) on captured reports, and NCC 52 taking them, offline
+        sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'ncc.py'),
+                                  os.path.join(net.ext, 'open-simh', 'BIN', 'h316')]))
     if '--view' in args:
         # the shared view's import rules, offline (no simulator, no bridge)
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'view.py')]))

@@ -15,6 +15,7 @@ MIT and BBN, carry nine hosts of six kinds:
 | MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (his packs, in the release with credit) | KA10, ITS options, MIT IMP interface |
 | MIT-MULTICS | IMP 6 host 0 = 6 = 6 octal | Multics MR12.8 (2023), the public QuickStart, standing in for MIT's 1972 Multics; behind a Linux NCP front end (Multics speaks no NCP here) | DPS8M (a Honeywell DPS-8/M), linux-ncp's ncpd |
 | SU-AI (SAIL) | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (in the release with credit to both) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
+| BBN-NCC (off by default) | IMP 5 host 0 = 5 = 5 octal | NCC 52 (BBN, 5 Nov 1971), the Network Control Center's program, from [Oscar Vermeulen's reconstruction](https://github.com/obsolescence/BBN-NCC): every IMP's reports, its lamp panel and its "ARPA NETWORK LOG" | Honeywell 316, 12K, the NCC's lamp panel and log Teletype; a converter from IMP 3050's reports to 1971's |
 
 The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
 Oscar's project): SRI (2) - LBL (34) - UTAH (4) - ILLINOIS (12) - MIT (6) -
@@ -38,7 +39,14 @@ front end that takes each TELNET visitor to a Multics terminal line;
 visitors type `enter Guest` (`cages/multics/README.md`).  It is on by
 default since December 2026; a machine that cannot build DPS8M (it needs
 libuv's development package) simply goes without it, and
-`examples/no-multics.json` turns it off.
+`examples/no-multics.json` turns it off.  BBN-NCC, the Network Control
+Center of 1971, is host 0 of IMP 5, where the IMP program sends every
+IMP's reports: NCC 52 on a Honeywell 316 of its own, with its lamps (one
+per IMP), its alarm and its log Teletype, which prints the "ARPA NETWORK
+LOG" pages (`arpa log bbn-ncc`, and a row of its own lamps in the web
+page's Lamps tab beside arpa's view, which can differ).  It costs next to
+nothing (0.2% of a core) but is off by default: `arpa use ncc`, or
+`examples/ncc.json` in a profile of yours (`cages/ncc/README.md`).
 `network.json` is the description: IMPs, the lines between them, hosts with
 their addresses and what they are, where their software comes from.  `arpa`
 derives everything else from it — ports, IMP configurations, host tables in
@@ -284,6 +292,7 @@ whatever state the console is in.
     cages/its               ITS from Oscar Vermeulen's ARPANET reconstruction (the release's packs, or his from you)
     cages/waits             WAITS (SU-AI): Oscar's image + SAILDART's [NET,SYS] (the release's packs, or the files from you)
     cages/multics           Multics MR12.8 (MIT-MULTICS) on DPS8M behind ncpd and a TELNET front end
+    cages/ncc               NCC 52 (BBN-NCC, 1971) on the H316, with Oscar Vermeulen's converter, image and panel
     patches/                to the simulators, tenex-zoo, linux-ncp (below)
     tests/nettest.py        arpa test; tests/dummy-cage + dummy-overlay.json: the cage interface's test
     tests/web.py            arpa test --web; tests/webshot.py: headless Chromium for screenshots
@@ -291,6 +300,7 @@ whatever state the console is in.
     tests/view.py           arpa test --view: the shared view's import rules, offline
     tests/images.py         arpa test --images: manifest, archives, sparse unpacking, downloads, offline
     tests/historical.py     arpa test --historical: the historical networks (limits, ports, islands, segments), offline
+    tests/ncc.py            arpa test --ncc: BBN-NCC's converter on captured reports, and NCC 52 taking them, offline
     networks/               the ARPANET of 1973 and of 1975, complete (doc/historical.md); tools/historical.py made them
     tests/natlink.py        the same through real NAT (netfilter in a user namespace, no root)
     tools/rendezvous.py     the rendezvous server: one file, copied alone to a public machine
@@ -326,8 +336,9 @@ in the runtime directory (`run/profile`).
 | `two-machines` | IMP 2 and SRI-AI on soma (examples/two-machines.json) |
 | `west-on-soma` | the western IMPs 2, 34, 4, 12 and SRI-AI on soma (examples/west-on-soma.json) |
 | `segment-mit` | standalone: the MIT segment alone, as Oscar runs it (examples/segment-mit.json) |
-| `arpanet-1973`, `arpanet-1975` | standalone: the whole ARPANET of September 1973 (42 IMPs, 77 hosts) or October 1975 (60 IMPs, 86 hosts), our systems on their historical addresses, SRI-UTAH-MIT-BBN live and the rest dark (networks/*.json, doc/historical.md) |
+| `arpanet-1973`, `arpanet-1975` | standalone: the whole ARPANET of September 1973 (42 IMPs, 77 hosts) or October 1975 (60 IMPs, 85 hosts), our systems on their historical addresses, SRI-UTAH-MIT-BBN live and the rest dark (networks/*.json, doc/historical.md) |
 | `arpanet-19xx-all`, `arpanet-19xx-every-imp` | the same with every IMP live that has a system of ours (13 / 15 IMPs), or with all IMPs live (for splitting into segments) |
+| `ncc` | `single` with BBN-NCC on (examples/ncc.json; add that overlay to a historical profile of yours for the NCC there) |
 
 Old names (an `"alias"` in profiles.json): `multics` is `single` and
 `segment-mit-multics` is `segment-mit` now that MIT-MULTICS is on by
@@ -1027,6 +1038,14 @@ fetch` (or, before the upload, with `ARPA_IMAGES_URL` at a local
   always runs throttled (about 3% of a core); it has no shutdown command,
   so `arpa down` logs out the console and waits for the disks to go quiet.
 
+* **ncc** — the IMPs' H316 (`open-simh`) with `patches/h316-ncc.patch`
+  (the NCC's lamp panel and log Teletype, disabled unless a configuration
+  enables them) and `h316-idle-rtc.patch`; nothing to install: NCC 52 is
+  in the cage (`ncc52.simh`, extracted by Oscar Vermeulen from BBN's
+  listing in Dave Walden's archive), its configuration is written at each
+  start.  Python 3 for the converter.  The optional panel window
+  (`cages/ncc/panel.sh`) needs Python's tkinter.  `cages/ncc/README.md`.
+
 * **multics** — DPS8M R3.1.0 (`dps8m`, gitlab.com/dps8m/dps8m, fetched and
   built when MIT-MULTICS is on, as it is by default; it needs libuv's
   development files, which `arpa build` checks for first: without them it
@@ -1056,6 +1075,8 @@ local copies, an overlay can point each source at one (`"sources":
 | `h316-udp.patch` | the H316 | tenex-zoo's, unchanged |
 | `h316-idle.patch` | the H316 (upstream candidate) | `SET CPU IDLE=addr` and register `IDLEIPS`: at that address of the IMP program's background loop, once round it since the last interrupt and nothing pending, the simulator sleeps (select on the UDP sockets) until the next RTC update the program can notice or a message, and counts the time as instructions at the fixed rate IDLEIPS, which the RTC then also uses; a busy CPU is held to that rate too |
 | `pdp11-ii.patch` | the PDP-11 | ELF's IMP interface (findings 27) |
+| `h316-ncc.patch` | the H316 | Oscar Vermeulen's NCC devices (github.com/obsolescence/BBN-NCC): the NCC's lamp panel at 030/031 (switches, 32 lamps, alarm; its state in `NCC_PANEL_STATUS`) and its log Teletype TTY1 at 010 (telnet viewers, `SET TTY1 COPY=file`), the TTY interrupt shared with the console; both disabled by default, so an IMP is unchanged |
+| `h316-idle-rtc.patch` | the H316 | with `SET CPU IDLE` the RTC leaves simh's calibrated timer: at the NCC's RTC interval (312 updates a second, slower than the host's tick) simh made it its calibrated timer, never calibrated in idle mode, and simulated time ran backwards at the first CLKON.  The IMPs' (1562 a second) never were; their CPU is unchanged |
 | `0001`-`0004` | ka10-simh | the TOPS-20 work's KL10 fixes and the AN20 (findings 28) |
 | `0005` | ka10-simh (all PDP-10 hosts) | IMP device in NCP mode: only the device unit reads messages from the IMP; before, the Ethernet unit, started by the first send, polled as well and read a new message over the one the host was still reading (WAITS lost 70 of 256 at boot).  `arpa test` with TENEX, ITS, TOPS-20, ELF and Linux passes with it as without |
 | `0006`, `0007` | ka10-simh | the WAITS IMP interface as IMPSER drives it (interrupt channels, the STRIN/CLRWT handshake, host ready), and host ready repeated each second so a restarted IMP learns that WAITS is up; both build for the KS10 too |

@@ -1,0 +1,6 @@
+{
+  "note": "BBN-NCC on: the NCC 52 program of 1971 as host 0 of IMP 5, receiving the IMPs' reports (cages/ncc).  Add this overlay to a profile of yours in profiles.local.json; it works on network.json and on the historical networks (arpanet-1973, arpanet-1975).",
+  "hosts": [
+    {"name": "BBN-NCC", "state": "active"}
+  ]
+}
