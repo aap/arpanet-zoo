@@ -13,7 +13,8 @@ December 2026): he extracted the program from BBN's listing, built the two
 devices for the H316 simulator, worked out the report formats of 1971 and
 1973 and wrote the first converter between them, and the virtual panel.
 This cage runs his work as a node of the zoo; what is changed and why is
-below.  The listing itself is in **Dave Walden's archive** of IMP and NCC
+below.  His `first-plan.md` there is the design record: the NCC's hardware
+map, the report formats of 1971 and 1973, what he tried and measured.  The listing itself is in **Dave Walden's archive** of IMP and NCC
 code, [walden-family.com/impcode](https://www.walden-family.com/impcode/)
 (`ncc52.txt`, its concordance, BBN's TIR-90 on the later NCC software, the
 1972 ICCC paper); the BBN documents are not in this repository.
