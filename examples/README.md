@@ -55,6 +55,15 @@ says what to type.
   MIT-MULTICS and the ITS hosts, the lines to our IMPs 12 and 31, our export imported from
   `../peers/zoo.json`.  Its own machine's settings (where the ITS packs are,
   port offset, address) go into that machine's network.local.json.
+* `playground-server.json` (profile `playground-server`), with
+  `playground-server-small.json` (profile `playground-server-small`), and
+  `playground-laptop.json` (profile `playground-laptop`): an always-on
+  segment on a small machine (MIT-AI and BBN-TENEX, IMPs 6-31-5-49 with
+  BBN-NCC, or only IMPs 6 and 49 with a line 6-49 of their own) and a
+  laptop's IMP 12 with its Linux NCP host that joins it over the line 12-6
+  through a bridge (README, "A small always-on segment and a laptop that
+  joins it").  Generic: the machines' addresses, the runtime and the line's
+  secret go into each machine's network.local.json and links.local.json.
 * `segment-vishnu.json`, `segment-soma.json` (mode B): the descriptions of
   the two-segment test of Nov 2026, from before the backbone of 1972-73
   (soma's segment was IMP 2 and SRI-AI, joined by lines 2-49 and 2-4):

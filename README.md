@@ -121,7 +121,8 @@ around [tenex-zoo](https://github.com/aap/tenex-zoo).
 
 ## Quick start
 
-Needs Linux, Python 3.7 or newer, git, a C compiler and make, tmux (not
+Needs Linux, Python 3.6 or newer (3.6 with `lib/compat.py`: Ubuntu 18.04;
+`arpa test --compat`), git, a C compiler and make, tmux 2.6 or newer (not
 screen: arpa runs every node in a window of its own tmux server); telnet
 for `arpa tty`; libpcre2, libpng, zlib, SDL2 for the simulators (optional);
 for MIT-MULTICS libuv's development package (Debian/Ubuntu `libuv1-dev`,
@@ -286,6 +287,7 @@ whatever state the console is in.
     lib/arpaweb.py          arpa web: the HTTP server and its JSON API (doc/web.md)
     lib/arpaview.py         the shared view: descriptions over the joining lines (arpa peers)
     lib/arpaimages.py       arpa images: ready-to-run disks of a release (pack, fetch, unpack)
+    lib/compat.py           Python 3.6: what arpa uses of 3.7 (subprocess keywords, a UTF-8 locale)
     images.json             the release's images: file, size, SHA-256, what built them (arpa images)
     web/                    the page: index.html, style.css, app.js (no libraries)
     network.json            the network
@@ -310,6 +312,7 @@ whatever state the console is in.
     tests/images.py         arpa test --images: manifest, archives, sparse unpacking, downloads, offline
     tests/historical.py     arpa test --historical: the historical networks (limits, ports, islands, segments), offline
     tests/ncc.py            arpa test --ncc: BBN-NCC's converter on captured reports, and NCC 52 taking them, offline
+    tests/compat.py         arpa test --compat: what a small, older machine needs (Python 3.6, tmux 2.6, simh without SDL)
     networks/               the ARPANET of 1973 and of 1975, complete (doc/historical.md); tools/historical.py made them
     tests/natlink.py        the same through real NAT (netfilter in a user namespace, no root)
     tools/rendezvous.py     the rendezvous server: one file, copied alone to a public machine
@@ -810,6 +813,112 @@ delete it to follow the line).  Lines without bridges carry nothing: there
 you ask; the page can do the same for a foreign host): whether the host
 itself answers, which the routing tables cannot say.
 
+## A small always-on segment and a laptop that joins it
+
+An ITS and a TENEX that run all the time on a small machine somewhere (a
+board computer, a VPS, an old server), and a laptop that joins them with
+one command when you want to TELNET, FTP or assemble something there.
+Two profiles (two segments, mode B, joined by one line through a bridge):
+
+| Profile | Where | What |
+|---|---|---|
+| `playground-server` | the small machine | IMPs 6 (MIT), 31 (CCA), 5 (BBN), 49 (BBN) on the backbone's own lines; MIT-AI (ITS) on 6, BBN-TENEX (System C) on 49, BBN-NCC on 5 (its log shows the laptop's IMP come and go), the machine's own LINUX on 49; everything else dark |
+| `playground-server-small` | the small machine | only IMPs 6 and 49, MIT-AI and BBN-TENEX (and LINUX), joined by a line 6-49 that the 1972-73 map does not have; no NCC |
+| `playground-laptop` | the laptop | IMP 12 (ILLINOIS) with LINUX-LAPTOP (12/1 = 114 octal), joined to the server's IMP 6 over the line 12-6; the rest is learned over that line |
+
+What it was tried on (Dec 2026): an aarch64 board with 4 cores, 1.7 GB, an
+SD card, Ubuntu 18.04 (Python 3.6, tmux 2.6, gcc 7, no SDL, no rsync, no
+root), reached from the laptop over a VPN (24 ms) that lets datagrams
+*from* the board out and their answers back in, but drops datagrams that
+come to it unasked.
+
+**On the small machine** (ssh there; nothing needs root):
+
+    git clone https://github.com/aap/arpanet-zoo && cd arpanet-zoo
+    echo '{"runtime": "/home/you/arpanet-zoo-run"}' > network.local.json   # optional: the runtime outside the checkout
+    ./arpa use playground-server
+    ./arpa build                 # 28 minutes there: H316 and PDP-11 7, the PDP-10s 10, tenex-zoo's clones 10
+    ./arpa images fetch          # BBN-TENEX 10 s; MIT-AI 52 MB, then a private boot for the FTP server patch: 3 minutes
+    ./arpa up                    # about a minute until both say "net on" (arpa status)
+
+**The line.**  The side that can be reached listens, the other connects
+(README, "Joining lines when you cannot open ports"); the bridge on each
+end authenticates every datagram with the line's secret, and the two
+segments learn each other's hosts over it.  Here the board could not be
+reached but the laptop could (its VPN address), so the *laptop* listens:
+
+    laptop$ arpa use playground-laptop
+    laptop$ arpa link new 12-6 --listen 4112          # prints: arpa link add azlink1:...
+    board$  arpa link add azlink1:... --connect=LAPTOP-VPN-ADDRESS:4112
+    laptop$ arpa link test 12-6 & ssh board 'cd arpanet-zoo && ./arpa link test 12-6'   # optional, both at once
+
+(When the board can be reached and the laptop not, the other way round:
+`arpa link new 6-12 --listen PORT` on the board, `arpa link add TOKEN
+--connect=BOARD:PORT` on the laptop.  Neither: a rendezvous server.)
+The connecting end keeps sending (every 2 s), so the line comes up by
+itself whenever both bridges run, from whichever side starts.
+
+**On the laptop**, then and every time:
+
+    arpa up                      # IMP 12 and LINUX-LAPTOP; the line is up within seconds of the board answering
+    arpa status                  # the board's IMPs and hosts as [playground]: seen, reachable
+    arpa telnet mit-ai           # ITS: ^Z, :LOGIN name
+    arpa telnet bbn-tenex        # LOGIN GUEST SECRET 1
+    arpa ftp bbn-tenex
+    tools/its-build -s ~/src/nts/syseng -s ~/src/nts/system examples/its-build/ddt
+    arpa down                    # the board notices: its NCC logs "IMP 12: DN", later "UP" again
+
+**Host tables.**  The board's TENEX learns LINUX-LAPTOP from the line;
+`arpa status` there says its table is stale until `arpa hosts bbn-tenex`
+(once, about a minute: TENEX restarts).  ITS has its table on its packs:
+give hosts by number there (LINUX-LAPTOP is 114).  Another name or
+address for the laptop's host: a host of your own in the laptop's
+network.local.json, LINUX-LAPTOP turned off there (`"state": "planned"`),
+and `arpa hosts bbn-tenex` on the board again.
+
+**What it costs** (the board above, idle for 15 minutes, % of one core
+over three minutes): BBN-TENEX 7.7, MIT-AI 6.8, each IMP 4-5 (19 for
+four), the line's bridge 2.5, BBN-NCC 0.7; 37 % of one core in all, 9 % of
+the board.  About 220 MB, 150 of them arpa's ten console stampers (Python,
+15 MB each).  `playground-server-small` saves two IMPs and the NCC (about
+10 %).  Each more idle TENEX or ITS costs about 8 % and 30 MB, an IMP for
+them 5 % and 20 MB (four hosts share one).  The laptop's side: 1 % of a
+core.  After a restart of IMP 6 (a profile switch) ITS must be restarted
+too (`arpa down mit-ai; arpa up mit-ai`, a minute): it does not tell the
+new IMP that it is up.  TENEX goes on by itself.
+
+**Over the VPN** (24 ms ping): TELNET echoes in 85-95 ms from the laptop
+(on the board itself 30 ms to TENEX, 65 to ITS three IMPs away), FTP moves
+1-3 KB a second (100 KB to TENEX in 54 s, back in 101 s; on the board 4).
+`tools/its-build ... examples/its-build/ddt` took 103 s, the DDTs
+identical to `system/`; `tools/tenex-build ... examples/tenex-build/macro`
+381 s, MACRO.SAV as built locally.  `arpa down` on the laptop: the board's
+NCC logs "LINE 1: IN LIMBO" and "IMP 12: DN" within two minutes;
+`arpa up`: the line is up in 10 s, TELNET works within a minute, the NCC
+logs "IMP 12: UP"; nothing on the board is restarted.
+
+**Starting it at boot** (the board's business; neither needs root):
+
+    @reboot cd $HOME/arpanet-zoo && ./arpa up > $HOME/arpanet-zoo-run/boot.log 2>&1   # crontab -e
+
+or `~/.config/systemd/user/arpanet-zoo.service` (which needs `loginctl
+enable-linger` to run without a login, and that may need root):
+
+    [Unit]
+    Description=arpanet-zoo (arpa up / arpa down)
+    [Service]
+    Type=oneshot
+    RemainAfterExit=yes
+    WorkingDirectory=%h/arpanet-zoo
+    ExecStart=%h/arpanet-zoo/arpa up
+    ExecStop=%h/arpanet-zoo/arpa down
+    TimeoutStopSec=900
+    [Install]
+    WantedBy=default.target
+
+Stop it only with `arpa down` (ITS takes up to a few minutes to shut down
+cleanly; a killed ITS can leave its packs inconsistent).
+
 ## Prebuilt images
 
 `images.json` (in the repository) lists the ready-to-run disks of a
@@ -1095,4 +1204,5 @@ local copies, an overlay can point each source at one (`"sources":
 | `linux-ncp-36.patch` | linux-ncp | ncpd sends the five octets of an odd last 36-bit word (a `STOR` of an odd number of words hung); ncp-ftp sends 954 octets a message instead of 198 |
 | `its-ftps-ncp.patch` | ITS (PDP-10/its, upstream candidate) | SYSNET;FTPS over NCP: started by NETRFC it listened on the wrong socket (516 octal), and its data connections went to net 2 (`TLZ A,777000` on ITS 1652's host numbers).  cages/its applies the same as a binary patch to SYSBIN;FTPS BIN (doc/its-build.md). |
 | `linux-ncp-ready.patch` | linux-ncp | ncpd takes the IMP's ready line also from a datagram that carries nothing else.  Needed with the fixed eom patch: before, the IMP's error replies to ncpd's NOPs were what told ncpd that the IMP was up. |
+| `linux-ncp-rfnm.patch` | linux-ncp | ncpd forgets the RFNMs it waits for when its IMP comes up again, and counts one that did not come in time as lost: before, a host with four RFNMs lost (the IMP restarted in the middle of an FTP) got every later message only after the RFNM timeout, about 30 s each (an FTP of 32 bytes a second until ncpd was restarted) |
 | `linux-ncp-stale.patch` | linux-ncp | ncpd closes a connection whose applications have all gone (it probes their sockets every 5 s), so the remote learns of it; a link the remote gives for a new connection drops an older connection on that link (one the remote has forgotten, after its NCP was restarted), and the send-link lookup passes over closing connections; ncp-telnet's reader and writer end with their parent.  Before, an abandoned TELNET session stayed open at both ends, and after a restart of the remote ncpd a new connection on the same link never got its allocation ("Timeout sending data": the lost input of PR #1's review) |
