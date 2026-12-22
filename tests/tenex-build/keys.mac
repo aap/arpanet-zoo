@@ -1,0 +1,48 @@
+	TITLE	KEYS	A TEST OF NCP-TELNET'S RETURN
+; arpa test telnet-return: the terminal goes to binary mode (data mode 0, as
+; for a display program: TECO, EMACS); four characters are read with PBIN and
+; printed as octal codes.  Typed "A", Return, "B": over the net as CR LF the
+; program gets 101 15 12 102, as CR NUL 101 15 0 102.
+
+AC1==1
+AC2==2
+AC3==3
+.PRIIN==100
+.PRIOU==101
+
+START:	RESET
+	OUTSTR	[ASCIZ /TYPE A, RETURN, B
+/]
+	MOVEI	AC1,.PRIIN
+	JSYS	107		; RFMOD
+	MOVEM	AC2,MODE
+	TRZ	AC2,300		; data mode 0: binary
+	MOVEI	AC1,.PRIIN
+	JSYS	110		; SFMOD
+	MOVEI	5,4
+	MOVEI	6,TAB
+LOOP:	MOVEI	AC1,.PRIIN
+	JSYS	73		; PBIN
+	MOVEM	AC1,(6)
+	ADDI	6,1
+	SOJG	5,LOOP
+	MOVE	AC2,MODE
+	MOVEI	AC1,.PRIIN
+	JSYS	110		; SFMOD: back
+	MOVEI	5,4
+	MOVEI	6,TAB
+LOOP2:	OUTSTR	[ASCIZ / CODE /]
+	MOVEI	AC1,.PRIOU
+	MOVE	AC2,(6)
+	MOVEI	AC3,10
+	JSYS	224		; NOUT
+	 JFCL
+	ADDI	6,1
+	SOJG	5,LOOP2
+	OUTSTR	[ASCIZ / END
+/]
+	EXIT
+
+MODE:	0
+TAB:	BLOCK	4
+	END	START

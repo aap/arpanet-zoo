@@ -1,0 +1,28 @@
+	TITLE	TERMMODE	A TEST OF TOOLS/TENEX-BUILD AND OF NCP-TELNET
+; arpa test telnet-dont-answer: what TECO does to a terminal that is a TELNET
+; connection.  SFMOD to binary (data mode 0): TENEX 1.34 sends DO BINARY and
+; WILL BINARY, SFMOD back to ASCII (data mode 1): it sends DONT BINARY and
+; WONT BINARY and waits (EDISMS) for the answer.  A TELNET client that does
+; not answer DONT leaves this job waiting for ever.
+
+AC1==1
+AC2==2
+.PRIIN==100
+
+START:	RESET
+	MOVEI	AC1,.PRIIN
+	JSYS	107		; RFMOD: the terminal's mode word
+	MOVEM	AC2,MODE
+	TRZ	AC2,300		; data mode 0: binary
+	MOVEI	AC1,.PRIIN
+	JSYS	110		; SFMOD
+	MOVE	AC2,MODE
+	TRO	AC2,100		; back to ASCII: DONT BINARY
+	MOVEI	AC1,.PRIIN
+	JSYS	110		; SFMOD
+	OUTSTR	[ASCIZ /TERMINAL MODES CHANGED AND BACK
+/]
+	EXIT
+
+MODE:	0
+	END	START

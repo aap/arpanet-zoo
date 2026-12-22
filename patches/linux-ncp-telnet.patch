@@ -1,0 +1,73 @@
+diff --git a/apps/telnet.c b/apps/telnet.c
+--- a/apps/telnet.c
++++ b/apps/telnet.c
+@@ -56,6 +56,7 @@
+ 
+ static pid_t reader_pid = 0;
+ static int crlf = 1; // Send the end of a line as CR LF.
++static int crnul = 0; // -z: send Return as CR NUL, not CR LF.
+ static pid_t writer_pid = 0;
+ 
+ static const unsigned char old_client_options[] = {
+@@ -121,6 +122,17 @@ static void negotiate (unsigned char verb, unsigned char opt)
+     if (opt != OPT_ECHO && opt != OPT_SUPPRESS_GO_AHEAD)
+       answer (DONT, opt);
+     break;
++  case DONT:
++    /* TENEX 1.34 (IMPDV, NVTNGF) waits for the answer to its DONT: it
++       sends DONT BINARY when a program changes its terminal's data mode
++       (EMACS's TECO does, for a display), and the job hangs until WONT
++       comes back. */
++    answer (WONT, opt);
++    break;
++  case WONT:
++    if (opt == OPT_BINARY)
++      answer (DONT, opt);
++    break;
+   }
+ }
+ 
+@@ -418,7 +430,14 @@ static void telnet_client (int host, int sock,
+         goto end;
+       if (data == 035)
+         goto quit;
+-      if (crlf && (data == 015 || data == 012)) {
++      if (crlf && crnul && (data == 015 || data == 012)) {
++        /* -z: Return is CR NUL, a Linefeed is LF (RFC 854).  A server that
++           takes the character after a CR as part of the end of a line
++           (TENEX) hands EMACS the LF of a CR LF as a Linefeed of its own. */
++        if (write (writer_fd, data == 015 ? "\r\0" : "\n",
++                   data == 015 ? 2 : 1) <= 0)
++          goto end;
++      } else if (crlf && (data == 015 || data == 012)) {
+         /* The Telnet end of line is CR LF; a server may take the
+            character after a CR as part of it (TENEX does). */
+         if (!(data == 012 && last == 015)
+@@ -564,7 +583,7 @@ static void telnet_server (int host, int sock,
+ 
+ static void usage (const char *argv0, int code)
+ {
+-  fprintf (stderr, "Usage: %s -c[bno] host\n"
++  fprintf (stderr, "Usage: %s -c[bnoz] host\n"
+            "or %s -s[bno]\n", argv0, argv0);
+   if (code >= 0)
+     exit (code);
+@@ -583,7 +602,7 @@ int main (int argc, char **argv)
+   int host = -1;
+   int sock = -1;
+ 
+-  while ((opt = getopt (argc, argv, "bcnosp:")) != -1) {
++  while ((opt = getopt (argc, argv, "bcnosp:z")) != -1) {
+     switch (opt) {
+     case 'b':
+       if (process != NULL)
+@@ -619,6 +638,9 @@ int main (int argc, char **argv)
+     case 'p':
+       sock = atoi (optarg);
+       break;
++    case 'z':
++      crnul = 1;
++      break;
+     case 's':
+       if (telnet != NULL)
+         usage (argv[0], 1);

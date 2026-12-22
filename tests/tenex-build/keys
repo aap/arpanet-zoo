@@ -1,0 +1,7 @@
+# arpa test telnet-return: tools/tenex-build -o OUT tests/tenex-build/keys
+@MACRO50
+*KEYS_KEYS
+@RESET
+@LOADER
+*KEYS$
+@SAVE 20 777 KEYS.SAV

@@ -265,7 +265,7 @@ By hand: `arpa ftp bbn-tenex`, `login GUEST SECRET 1`, `type i`, `byte 36`,
 | `arpa up [NODE...\|all]`, `arpa down [--force] [NODE...\|all]` | start, halt properly |
 | `arpa console NODE` | the simulator console (tmux; control-B d detaches) |
 | `arpa tty NODE` | a terminal line of the host (telnet to its port) |
-| `arpa telnet HOST`, `arpa ftp HOST` | from the Linux host over the net (FTP commands: `login`, `put`, `get`, `dir`, `bye` ...) |
+| `arpa telnet [--crlf\|--crnul] HOST`, `arpa ftp HOST` | from the Linux host over the net (FTP commands: `login`, `put`, `get`, `dir`, `bye` ...); how TELNET sends Return: below |
 | `arpa log [-n N] [-f] [NODE...]` | consoles and operator logs, merged, with times |
 | `arpa images [list]`, `arpa images fetch [--force] [NODE...]` | the ready disks of a release: what there is, and download, check and install them (below) |
 | `arpa images pack [--release TAG] [--manifest] [--private] DIR [NODE...]`, `arpa images unpack DIR` | the installed disks as release files (the owner, "Making a release"); a pack directory of your own installed elsewhere |
@@ -402,6 +402,7 @@ live IMPs are islands and which dark IMPs would join them.
                  "cage": "tenex", "system": "system-c",   cage, and what the cage needs
                  "type": "TENEX|TOPS20|ELF|DEC|ITS|...", "server": true, "user": true,
                  "new": true,               the host table's NEW flag (below)
+                 "telnet_return": "crlf|crnul",   how `arpa telnet` sends Return to it (below; the cage's default if absent)
                  "table": true,             in the generated host tables
                  "imp_options": ["convert"],   simh options of its IMP interface (default: the cage's)
                  "state": "active|planned|offline",
@@ -500,7 +501,22 @@ but computes its own ports, so it needs the same small change tenex-zoo got
 
 A host that speaks only the old Telnet protocol (socket 1, like the 1972
 systems) gets `"old_telnet": true` in its entry: `arpa telnet` and the
-page's TELNET then call `ncp-telnet -o` for it.  Hosts on IMP 5 change IMP
+page's TELNET then call `ncp-telnet -o` for it.
+
+How `arpa telnet` sends Return (the key is a CR; TELNET's end of line is CR LF
+or, for a bare carriage return, CR NUL; RFC 854): by default the cage of the
+host says (`telnet_return(host)` in its cage.py), a host's `"telnet_return":
+"crlf"` or `"crnul"` in its description overrides that, and `arpa telnet
+--crlf HOST` or `--crnul HOST` overrides both (`ncp-telnet -z` is CR NUL; the
+web page's TELNET and `tools/tenex-build`, `tools/its-build` run `arpa
+telnet`, so they follow the same rule).  **TENEX hosts get CR NUL**: a
+program that has put its terminal into display (binary) mode, TECO and EMACS,
+is given the LF of a CR LF as a Linefeed of its own (EMACS: an extra blank
+line and indent after every line); the EXEC takes both (`arpa test
+telnet-return`).  Every other cage keeps CR LF (ITS answers the same to
+both; TOPS-20, WAITS and Multics were not tried, so they are as before).  The
+old protocol (`old_telnet`, `-o`) keeps CR LF whatever the cage says; only the
+host's own key or the option changes that.  Hosts on IMP 5 change IMP
 5's generated configuration (`run/gen/imp5.simh`: its host interfaces, the
 HOST34 split): a running IMP 5 must be restarted (`arpa down imp5`,
 `arpa up imp5`) before they can join.  Until its cage says it is installed
@@ -1206,4 +1222,5 @@ local copies, an overlay can point each source at one (`"sources":
 | `its-ftps-ncp.patch` | ITS (PDP-10/its, upstream candidate) | SYSNET;FTPS over NCP: started by NETRFC it listened on the wrong socket (516 octal), and its data connections went to net 2 (`TLZ A,777000` on ITS 1652's host numbers).  cages/its applies the same as a binary patch to SYSBIN;FTPS BIN (doc/its-build.md). |
 | `linux-ncp-ready.patch` | linux-ncp | ncpd takes the IMP's ready line also from a datagram that carries nothing else.  Needed with the fixed eom patch: before, the IMP's error replies to ncpd's NOPs were what told ncpd that the IMP was up. |
 | `linux-ncp-rfnm.patch` | linux-ncp | ncpd forgets the RFNMs it waits for when its IMP comes up again, and counts one that did not come in time as lost: before, a host with four RFNMs lost (the IMP restarted in the middle of an FTP) got every later message only after the RFNM timeout, about 30 s each (an FTP of 32 bytes a second until ncpd was restarted) |
+| `linux-ncp-telnet.patch` | linux-ncp | ncp-telnet answers `IAC DONT x` with WONT (and `WONT BINARY` with DONT): TENEX 1.34 sends DONT BINARY when a program (TECO, EMACS) takes its terminal out of binary mode and waits for the answer; before, that job hung for ever, ^C too.  New option `-z`: Return as CR NUL instead of CR LF (`arpa telnet`: above) |
 | `linux-ncp-stale.patch` | linux-ncp | ncpd closes a connection whose applications have all gone (it probes their sockets every 5 s), so the remote learns of it; a link the remote gives for a new connection drops an older connection on that link (one the remote has forgotten, after its NCP was restarted), and the send-link lookup passes over closing connections; ncp-telnet's reader and writer end with their parent.  Before, an abandoned TELNET session stayed open at both ends, and after a restart of the remote ncpd a new connection on the same link never got its allocation ("Timeout sending data": the lost input of PR #1's review) |

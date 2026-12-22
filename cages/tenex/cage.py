@@ -19,6 +19,12 @@ class Cage(CageBase):
     tables = ('tenex',)
     wru = b'\034'
 
+    def telnet_return(self, node):
+        # TENEX hands a program in display (binary) mode the LF of a CR LF as
+        # a character of its own (EMACS: an extra Linefeed command); CR NUL it
+        # hands over as CR and a NUL.  The EXEC takes both.  arpa test telnet-return.
+        return 'crnul'
+
     def zoo(self):
         return os.path.join(self.net.ext, 'tenex-zoo')
 

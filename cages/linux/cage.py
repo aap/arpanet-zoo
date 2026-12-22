@@ -64,12 +64,38 @@ class Cage(CageBase):
     def client(self, node, prog, target, opts):
         p = os.path.join(self.tree(), 'apps', prog)
         if prog == 'ncp-telnet':
+            opts = list(opts)
+            # how Return is sent: --crlf / --crnul (arpa telnet), else the
+            # host's "telnet_return" (its description, then its cage); -z is
+            # CR NUL, ncp-telnet's own default CR LF
+            ret = None
+            for o in ('--crlf', '--crnul'):
+                if o in opts:
+                    opts = [x for x in opts if x != o]
+                    ret = o[2:]
             # a host that speaks only the old Telnet protocol (socket 1, the
             # 1972 TENEXes: "old_telnet": true) gets -o unless one was chosen
             if target.get('old_telnet') and not any(o in ('-o', '-n', '-b') for o in opts):
-                opts = ['-o'] + list(opts)
+                opts = ['-o'] + opts
+            if ret is None:
+                old = target.get('old_telnet') or any(o in ('-o', '-b') for o in opts)
+                ret = self.return_of(target, old)
+            if ret == 'crnul':
+                opts = ['-z'] + opts
             return [p] + opts + ['-c', str(target.number)]
         return [p] + opts + [str(target.number)]
+
+    def return_of(self, target, old=False):
+        """How Return goes to TARGET: "crlf" (CR LF) or "crnul" (CR NUL, RFC
+        854's bare carriage return).  The host's "telnet_return" in its
+        description, else its cage's telnet_return(host) for the new TELNET
+        protocol (the old protocol, socket 1, has its own end of line: CR LF,
+        not tried with CR NUL on a 1972 monitor), else CR LF."""
+        r = target.get('telnet_return')
+        if r not in ('crlf', 'crnul') and not old:
+            c = self.net.cage(target)
+            r = c.telnet_return(target) if c else None
+        return r if r in ('crlf', 'crnul') else 'crlf'
 
     def stop(self, node, con):
         con.send(b'\003', 0)

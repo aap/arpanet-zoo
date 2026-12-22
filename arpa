@@ -693,7 +693,7 @@ def linux_node(net):
 
 def c_telnet(net, args, prog='ncp-telnet'):
     if len(args) < 1:
-        Z.die('usage: arpa %s HOST' % ('telnet' if prog == 'ncp-telnet' else 'ftp'))
+        Z.die('usage: arpa telnet [--crlf|--crnul] [CLIENT-OPTIONS] HOST' if prog == 'ncp-telnet' else 'usage: arpa ftp [CLIENT-OPTIONS] HOST')
     target = net.find(args[-1])
     if target.kind != 'host':
         Z.die('%s is not a host' % target)

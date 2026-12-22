@@ -146,6 +146,7 @@ defaults are in `lib/arpazoo.py` (`CageBase`).
 | `update_hosts(node, con)` | with the system up: load the generated host table into it without reinstalling; `(ok, message)`; `arpa hosts` then halts and boots it (TENEX: a DUMPER tape, doc/design.md) |
 | `tables = ()`, `hosts_note` | a system whose host table is built in (BBN TENEX 1.29: assembled into the monitor) has no table of arpa's; `arpa hosts` prints its `hosts_note` instead of updating anything |
 | `imp_options(node)` | simh options for the host's interface on its IMP, e.g. `['convert']` for ITS (96-bit leaders converted to IMP 3050's 32-bit ones); a host entry's `"imp_options"` overrides |
+| `telnet_return(node)` | `"crlf"` (default) or `"crnul"`: how `arpa telnet` sends Return to a host of this cage over the new TELNET protocol (`ncp-telnet -z` is CR NUL); a host entry's `"telnet_return"` and `arpa telnet --crlf/--crnul` override.  The tenex cage says `crnul` (README, "old_telnet") |
 
 On another machine (doc/design.md, Machines) a cage runs unchanged: the
 agent there is the same arpa with `ARPA_MACHINE` set, so `node.dir`,

@@ -1,0 +1,9 @@
+# arpa test telnet-dont-answer: tools/tenex-build -o OUT tests/tenex-build/termmode
+@MACRO50
+*TERMMO_TERMMO
+@RESET
+@LOADER
+*TERMMO$
+@SAVE 20 777 TERMMO.SAV
+@RESET
+@RUN TERMMO.SAV

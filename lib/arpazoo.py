@@ -1482,6 +1482,12 @@ class CageBase:
     # ((program, what for), ...); arpa build names the missing ones
     run_tools = ()
 
+    def telnet_return(self, node):
+        """How `arpa telnet` sends Return to a host of this cage over the new
+        TELNET protocol: "crlf" (CR LF, ncp-telnet's own) or "crnul" (CR NUL).
+        The host's "telnet_return" and `arpa telnet --crlf/--crnul` override."""
+        return 'crlf'
+
     def installed(self, node):
         return True
 

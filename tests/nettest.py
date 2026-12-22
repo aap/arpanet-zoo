@@ -1217,6 +1217,106 @@ class Test:
             why.append('ZOO.SAV did not greet')
         self.result(name, not why, '; '.join(why) + ' (%s)' % self.log(name) if why else '')
 
+    def tenex_build(self, name, recipe, dst, timeout=420):
+        """tools/tenex-build on tests/tenex-build/RECIPE: -> (the finished process or None on a
+        timeout, the output directory)."""
+        d = os.path.join(self.out, 'tenex-build-' + recipe)
+        os.makedirs(d, exist_ok=True)
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tenex-build')
+        tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools', 'tenex-build')
+        try:
+            r = subprocess.run([tool, '-H', dst.id, '-o', d, os.path.join(here, recipe)],
+                               capture_output=True, text=True, timeout=timeout)
+            open(self.log(name), 'w').write(r.stdout + r.stderr)
+        except subprocess.TimeoutExpired as e:
+            r = None
+            open(self.log(name), 'w').write('[arpa test: tools/tenex-build did not finish in %d s]\n%s' % (
+                timeout, (e.stdout or b'').decode('latin-1') if isinstance(e.stdout, bytes) else e.stdout or ''))
+        return r, d
+
+    def t_telnet_dont(self, dst):
+        """A TENEX program changes its terminal's data mode (SFMOD, as TECO
+        and EMACS do for a display): TENEX 1.34 sends IAC DONT BINARY and
+        waits for the answer.  ncp-telnet used not to give one: the job hung
+        for ever (not even control-C).  tests/tenex-build/termmo.mac sets the
+        terminal binary and back in a session of tools/tenex-build; the
+        session must go on to the end."""
+        name = 'telnet-dont-answer'
+        r, d = self.tenex_build(name, 'termmode', dst)
+        logf = os.path.join(d, 'tenex-build.log')
+        got = open(logf).read() if os.path.exists(logf) else ''
+        if r is None:
+            why = 'the session hung (no answer to DONT BINARY?)'
+        elif r.returncode != 0:
+            why = 'status %d' % r.returncode
+        elif 'TERMINAL MODES CHANGED AND BACK' not in got:
+            why = 'TERMMO.SAV did not finish'
+        else:
+            why = ''
+        self.result(name, not why, '%s (%s)' % (why, self.log(name)) if why else '')
+
+    def t_telnet_return(self, dst):
+        """How `arpa telnet` sends Return (the host's telnet_return, or
+        --crlf / --crnul): a program in binary mode (tests/tenex-build/keys.mac,
+        PBIN) is typed A, Return, B and prints the codes it got: CR NUL (15 0)
+        by default on a TENEX, CR LF (15 12) with --crlf.  And a host of the
+        other cages keeps CR LF."""
+        name = 'telnet-return'
+        c = self.net.cage(self.linux)
+        why = []
+        for h in self.net.hosts:
+            if h.active and h.get('cage') in ('its', 'tops-20', 'waits', 'multics') and \
+                    '-z' in c.client(self.linux, 'ncp-telnet', h, []):
+                why.append('%s gets -z' % h.name)
+        if '-z' in c.client(self.linux, 'ncp-telnet', dst, ['-o']) or \
+                '-z' in c.client(self.linux, 'ncp-telnet', dst, ['--crlf']):
+            why.append('-z with -o or --crlf')
+        if '-z' not in c.client(self.linux, 'ncp-telnet', dst, []) or \
+                '-z' not in c.client(self.linux, 'ncp-telnet', dst, ['--crnul']):
+            why.append('%s does not get -z' % dst.name)
+        r, d = self.tenex_build(name, 'keys', dst)
+        if r is None or r.returncode != 0:
+            why.append('KEYS did not build (%s)' % self.log(name))
+        else:
+            for opts, want in (([], '0'), (['--crlf'], '12')):
+                s = self.ncp('ncp-telnet', dst, self.log(name + ('-crlf' if opts else '')), opts)
+                try:
+                    e = self.tenex_login_only(s)
+                    if e:
+                        why.append(e)
+                        continue
+                    s.send('RUN KEYS.SAV\r')
+                    if not s.expect(r'TYPE A, RETURN, B', 30):
+                        why.append('KEYS did not start')
+                        continue
+                    s.settle(1)
+                    s.send('A')
+                    s.send('\r')
+                    s.send('B')
+                    m = s.expect(r'CODE 101 CODE 15 CODE (\d+) CODE 102 END', 30)
+                    if not m:
+                        why.append('no codes with %s' % (opts or 'the default'))
+                    elif m.group(1) != want:
+                        why.append('%s: the program got code %s, not %s' % (opts or 'default', m.group(1), want))
+                    s.settle(1)
+                    s.send('LOGOUT\r')
+                    s.expect(r'KILLED JOB|LOGOUT JOB', 30)
+                finally:
+                    time.sleep(2)
+                    s.send(b'\x1d')
+                    s.close()
+        self.result(name, not why, '; '.join(why))
+
+    def tenex_login_only(self, s):
+        if not s.expect(r'TENEX|Tenex', 240):
+            return 'no herald'
+        s.settle(2)
+        s.send('LOGIN GUEST SECRET 1\r')
+        if not s.expect(r'JOB \d+ ON TTY', 60):
+            return 'no login'
+        s.settle(2)
+        return None
+
     def t_its_midas(self, dst):
         """tools/its-build on a small program (tests/its-build/zoo.mid): sent
         to ITS by FTP, assembled by :MIDAS;73 in a TELNET session, the binary
@@ -1565,6 +1665,8 @@ def main(net, args):
     if h('bbn-tenex') and t.linux and t.linux.here:
         checks.append(('linux-ftp-bbn-tenex', lambda: t.t_linux_ftp_tenex(h('bbn-tenex'))))
         checks.append(('tenex-macro-build', lambda: t.t_tenex_macro(h('bbn-tenex'))))
+        checks.append(('telnet-dont-answer', lambda: t.t_telnet_dont(h('bbn-tenex'))))
+        checks.append(('telnet-return', lambda: t.t_telnet_return(h('bbn-tenex'))))
     if h('bbn-tenex') and h('sri-ai'):
         checks.append(('mail-bbn-tenex-sri-ai', lambda: t.t_mail(h('bbn-tenex'), h('sri-ai'))))
     checks.append(('dummy-cage', t.t_dummy))
