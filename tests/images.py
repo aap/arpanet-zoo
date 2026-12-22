@@ -234,7 +234,6 @@ def run(t):
 
     # 6. the description's side, with a runtime of its own
     cages(t)
-    pty_wru(t)
 
 
 def cages(t):
@@ -311,41 +310,6 @@ def cages(t):
     except I.ImageError as e:
         r = str(e)
     result('tops20-image-needs-decs-boot', 'MD5' in r, r)
-
-
-# a "simulator" as simh is on Unix when built without SDL: the WRU character
-# is the terminal's VINTR (signals on), and it stops on SIGINT
-FAKE_SIMH = r'''
-import os, signal, sys, termios, time
-a = termios.tcgetattr(0)
-a[3] = (a[3] & ~(termios.ECHO | termios.ICANON)) | termios.ISIG
-a[6][termios.VINTR] = b'\x1c'
-termios.tcsetattr(0, termios.TCSANOW, a)
-def stop(*_):
-    os.write(1, b'\r\nSimulation stopped\r\nsim> ')
-    time.sleep(2)
-    sys.exit(0)
-signal.signal(signal.SIGINT, stop)
-os.write(1, b'running\r\n')
-time.sleep(30)
-'''
-
-
-def pty_wru(t):
-    """The private boots of the ITS and WAITS cages (PtyConsole): the WRU
-    character must stop a simulator that takes it as a signal, which needs
-    the pty to be the child's controlling terminal (a simh without SDL;
-    arpa images fetch mit-ai on a machine without libsdl2-dev never got
-    sim>)."""
-    import arpazoo as Z
-    fake = os.path.join(t, 'fake-simh.py')
-    open(fake, 'w').write(FAKE_SIMH)
-    con = Z.PtyConsole([sys.executable, fake], t, os.path.join(t, 'fake-simh.log'))
-    try:
-        ok = con.wait('running', 10) and con.simh_prompt(b'\034')
-        result('pty-console-wru-stops-simh', bool(ok), repr(con.text(since=0)[-200:]))
-    finally:
-        con.kill()
 
 
 if __name__ == '__main__':

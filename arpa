@@ -819,6 +819,9 @@ def c_test(net, args):
         # BBN-NCC's converter (cages/ncc) on captured reports, and NCC 52 taking them, offline
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'ncc.py'),
                                   os.path.join(net.ext, 'open-simh', 'BIN', 'h316')]))
+    if '--compat' in args:
+        # what a small, older machine needs (Python 3.6, tmux 2.6, simh without SDL), offline
+        sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'compat.py')]))
     if '--view' in args:
         # the shared view's import rules, offline (no simulator, no bridge)
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'view.py')]))
