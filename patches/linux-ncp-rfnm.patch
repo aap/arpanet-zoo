@@ -1,0 +1,29 @@
+diff --git a/src/ncp.c b/src/ncp.c
+--- a/src/ncp.c
++++ b/src/ncp.c
+@@ -1881,9 +1881,15 @@
+ static void ncp_imp_ready (int flag)
+ {
+   if (!imp_ready && flag) {
++    int h;
+     fprintf (stderr, "NCP: IMP going up.\n");
+     /* The IMP may have been restarted: tell it about us again. */
+     send_nops ();
++    /* The RFNMs of what was sent before will never come: else a host
++       with four of them outstanding gets every message only after
++       RFNM_TIMEOUT, for ever. */
++    for (h = 0; h < 256; h++)
++      hosts[h].outstanding_rfnm = 0;
+   } else if (imp_ready && !flag) {
+     fprintf (stderr, "NCP: IMP going down.\n");
+   }
+@@ -2326,6 +2332,9 @@
+       connection[i].rfnm_callback = NULL;
+       connection[i].rfnm_timeout = NULL;
+       connection[i].rrp_time = time_tick - 1;
++      /* An RFNM that did not come in time is lost: count it so. */
++      if (connection[i].host >= 0 && hosts[connection[i].host].outstanding_rfnm > 0)
++        hosts[connection[i].host].outstanding_rfnm--;
+       to (i);
+     }
+     to = connection[i].all_timeout;
