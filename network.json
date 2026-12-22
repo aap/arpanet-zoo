@@ -13,7 +13,7 @@
              "patches/0004-KL10-AN20-IMP-interface-TOPS-20AN-device-AN.patch",
              "patches/0005-IMP-with-the-IMP-emulator-only-the-device-unit-takes.patch",
              "patches/0006-IMP-the-WAITS-interface-as-IMPSER-drives-it.patch",
-             "patches/0007-IMP-WAITS-interface-tell-a-restarted-IMP-that-the-ho.patch"],
+             "patches/0007-IMP-WAITS-interface-tell-a-restarted-IMP-that-the-ho.patch", "patches/0008-KA10-JSA-ORCBM-and-DFN-can-be-restarted-after-a-faul.patch"],
       "make": ["pdp10-ka", "pdp10-ki", "pdp10-kl"],
       "note": "PDP-10 simulators: aap's branch fable/imp with the four KL10/AN20 commits of the TOPS-20 work and the three IMP commits of the WAITS work (0005 for every host in NCP mode, 0006-0007 the WAITS interface)"
     },
