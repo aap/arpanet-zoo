@@ -502,10 +502,18 @@ class Node:
             self.names = {self.id} | {n.lower() for n in cfg.get('nicknames', [])} \
                 | {n.lower() for n in cfg.get('aliases', [])}
             self.weak = {self.octal}
+        # an external host (cage "external", doc/design.md "External hosts"): a real machine
+        # elsewhere, not run by arpa; its IMP's host interface sends to its "link_address"
+        self.external = kind == 'host' and not self.foreign and cfg.get('cage') == EXTERNAL_CAGE
+        self.link_address = None if kind == 'imp' or self.foreign else link_address_of(self.name, cfg)
         if self.foreign:
             self.machine = None
         else:
             self.machine = cfg.get('machine') or net.control.name
+            if self.external and self.imp in net.impnum and not net.impnum[self.imp].foreign:
+                # judged (and its ports counted) where its IMP runs: that machine's agent
+                # reads the IMP's ready line, and the ports are that machine's
+                self.machine = net.impnum[self.imp].machine
             if self.machine not in net.machines:
                 die('%s: no machine %r in "machines"' % (self.name, self.machine))
         # where its files are: its own runtime directory on the machine that
@@ -552,6 +560,39 @@ class Node:
         return self.id
 
 
+EXTERNAL_CAGE = 'external'
+EXTERNAL_REFUSAL = 'external host: it runs on its own machine'
+
+
+def ipv4_literal(s):
+    """S if it is an IPv4 address in dotted decimal (four numbers 0-255), else None."""
+    if not isinstance(s, str) or not re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', s):
+        return None
+    return s if all(int(x) <= 255 and (x == '0' or not x.startswith('0')) for x in s.split('.')) else None
+
+
+def link_address_of(name, cfg):
+    """A host entry's "link_address": the IPv4 address its IMP's host
+    interface sends to (an external host: the real machine).  "address" at
+    host level is taken as the same (Oscar Vermeulen's arpatest overlays say
+    so; ours say "link_address", because a host's address is its ARPANET
+    address, IMP and host).  None when the entry has neither."""
+    la, syn = cfg.get('link_address'), cfg.get('address')
+    if syn is not None:
+        if not isinstance(syn, str):
+            die('%s: "address" in a host entry is its link address (an IPv4 literal, the same as "link_address"); '
+                'its ARPANET address is "imp" and "host"' % name)
+        if la is not None and la != syn:
+            die('%s: "link_address" %s and "address" %s differ (they are one thing: give only "link_address")' % (
+                name, la, syn))
+        la = syn
+    if la is None:
+        return None
+    if not ipv4_literal(la):
+        die('%s: link address %r is not an IPv4 literal (such as 192.0.2.10)' % (name, la))
+    return la
+
+
 SEGMENT_FORMAT = 'arpanet-zoo-segment'
 
 
@@ -575,7 +616,7 @@ class Net:
         self.profile, self.profile_how = describe_source() if not files else (None, 'explicit files')
         self.files = files or default_files()
         d = {}
-        for f in self.files:
+        for k, f in enumerate(self.files):
             try:
                 with open(f) as fh:
                     data = json.load(fh)
@@ -583,6 +624,11 @@ class Net:
                 die('no such network file: ' + f)
             except json.JSONDecodeError as e:
                 die('%s: %s' % (f, e))
+            if k == 0:
+                # the cage each host has in the description itself: an external host's own system
+                # (its "native" cage) when its overlay does not say ("native_cage")
+                self.base_cages = {h['name'].upper(): h.get('cage') for h in data.get('hosts', [])
+                                   if isinstance(h, dict) and h.get('name')}
             inherit(d, data, os.path.abspath(f))
             merge(d, data, os.path.abspath(f))
         self.d = d
@@ -805,6 +851,9 @@ class Net:
                 die('%s: no IMP %d in the network' % (h, h.imp))
             if h.active and not self.impnum[h.imp].active:
                 die('%s is active but IMP %d is %s' % (h, h.imp, self.impnum[h.imp].cfgstate))
+            if h.active and h.external and not h.link_address:
+                die('%s is an external host (cage "external") without a link address: its IMP would not know '
+                    'where to send (arpa external %s ADDRESS, or "link_address" in its entry)' % (h.name, h.id))
         # machines that talk to other machines need an address
         for ln in self.lines:
             if ln['foreign'] or not self.line_active(ln) or ln['border'] or ln.get('via'):
@@ -855,7 +904,8 @@ class Net:
         for h in self.hosts:
             if h.active:
                 out.setdefault(self.impnum[h.imp].machine, []).append(h.port('imp-host'))
-                out.setdefault(h.machine, []).append(h.port('host-imp'))
+                if not h.external:          # (an external host's end is on its own machine)
+                    out.setdefault(h.machine, []).append(h.port('host-imp'))
         return out
 
     def warnings(self):
@@ -1005,6 +1055,22 @@ class Net:
         else:
             spec = node.get('cage')
             base = os.path.dirname(node.get('_file') or self.files[0])
+        return self.cage_spec(spec, base, node)
+
+    def native_cage(self, node):
+        """An external host's own cage (the system that runs on the real
+        machine: where the zoo keeps its disks, how TELNET sends Return, its
+        IMP interface's options): "native_cage" in its entry, else the cage
+        the description itself gives it; None when neither says."""
+        spec = node.get('native_cage') or self.base_cages.get(node.name)
+        if not spec or spec == EXTERNAL_CAGE:
+            return None
+        try:
+            return self.cage_spec(spec, os.path.dirname(self.files[0]), node)
+        except SystemExit:
+            return None
+
+    def cage_spec(self, spec, base, node):
         if not spec:
             return None
         if spec in self._cages:
@@ -1693,6 +1759,10 @@ def node_env(net, n):
     else:
         imp = net.impnum.get(n.imp)
         imphost = net.addr(n.machine, imp.machine) if imp is not None and not imp.foreign and n.machine else '127.0.0.1'
+        if n.external:
+            # (nothing runs it here: what the real machine must be told, for whoever reads env.sh)
+            imphost = imp_address(net, n)[0]
+            e['ARPA_LINK_ADDRESS'] = n.link_address
         e.update({'ARPA_IMP': n.imp, 'ARPA_HOSTINDEX': n.index, 'ARPA_HOST': n.number,
                   'ARPA_HOSTOCT': n.octal,
                   'ARPA_IMPPORT': n.port('imp-host'), 'ARPA_HOSTPORT': n.port('host-imp'),
@@ -1889,12 +1959,14 @@ def imp_config(net, imp, code_dir):
             o.append('; host %d: %s (%s)' % (h.index, h.name, h.cfgstate))
             continue
         o.append('; host %d: %s, host %d = %s octal%s' % (h.index, h.name, h.number, h.octal,
+                 ', an external host: a real machine at %s, not run by arpa' % h.link_address if h.external else
+                 ', at its link address %s' % h.link_address if h.link_address else
                  '' if h.machine == imp.machine else ', on machine %s' % h.machine))
         o.append('set hi%d enabled' % (h.index + 1))
         for opt in host_imp_options(net, h):
             o.append('set hi%d %s' % (h.index + 1, opt))
-        o.append('attach -u hi%d %d:%s:%d' % (h.index + 1, h.port('imp-host'), net.addr(imp.machine, h.machine),
-                                              h.port('host-imp')))
+        o.append('attach -u hi%d %d:%s:%d' % (h.index + 1, h.port('imp-host'),
+                                              h.link_address or net.addr(imp.machine, h.machine), h.port('host-imp')))
     o.extend(imp_speed(net, code_dir))
     o.append('go')
     return '\n'.join(o) + '\n'
@@ -1912,6 +1984,108 @@ def host_imp_options(net, h):
         return []
     f = getattr(c, 'imp_options', None)
     return list(f(h)) if f else []
+
+
+def route_source(addr):
+    """The address of this computer that the kernel's routing would send
+    from towards ADDR (as `ip -4 route get ADDR` says it: a UDP socket
+    connected there, nothing sent), or None."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as k:
+            k.connect((addr, 9))
+            return k.getsockname()[0]
+    except OSError:
+        return None
+
+
+def imp_address(net, h, probe=True):
+    """(address, how): the address the real machine of external host H
+    sends to, to reach its IMP: the entry's "imp_address", else the address
+    the IMP's machine routes from towards H's link address (with several
+    interfaces, a LAN and a VPN, the one on the way to it), else that
+    machine's "address".  An IMP on another machine of ours: PROBE asks it
+    (`ip -4 route get` over ssh); without PROBE, its "address"."""
+    if h.get('imp_address'):
+        if not ipv4_literal(h.get('imp_address')):
+            die('%s: "imp_address" %r is not an IPv4 literal' % (h.name, h.get('imp_address')))
+        return h.get('imp_address'), 'its entry ("imp_address")'
+    imp = net.impnum.get(h.imp)
+    m = imp.mach if imp is not None else net.control
+    la = h.link_address
+    if la and la.startswith('127.'):
+        return '127.0.0.1', 'loopback: the "real machine" is this one'
+    if m is net.here:
+        src = route_source(la) if la else None
+        if src:
+            return src, 'the route to %s from %s (ip -4 route get)' % (la, m.name if len(net.machines) > 1 else 'here')
+    elif probe and la:
+        try:
+            import arparemote
+            r = arparemote.Remote(net, m.name).shell('ip -4 route get %s' % shlex.quote(la), timeout=15)
+            x = re.search(r'\bsrc\s+(\d+\.\d+\.\d+\.\d+)', r.stdout or '')
+            if x:
+                return x.group(1), 'the route to %s on %s (ip -4 route get)' % (la, m.name)
+        except Exception:
+            pass
+    if m.address and m.address != '127.0.0.1':
+        return m.address, 'machine %s\'s "address"' % m.name
+    return (route_source('192.0.2.1') or '127.0.0.1'), 'the address of %s\'s default route' % m.name
+
+
+def simh_imp_line(net, h, probe=True):
+    """The line a PDP-10 simulator of the real machine needs to talk to
+    external host H's IMP: its end (the host's port), the zoo's address, the
+    IMP's port."""
+    return 'at -u imp %d:%s:%d' % (h.port('host-imp'), imp_address(net, h, probe)[0], h.port('imp-host'))
+
+
+def disks_dir(net, h):
+    """The directory of host H's disks here (its cage's media), or None."""
+    try:
+        c = net.cage(h)
+        if c is None:
+            return None
+        if getattr(c, 'external', False):
+            d = c.image_media(h)
+        else:
+            d = c.media(h) if hasattr(c, 'media') else c.image_media(h)
+        return d if d and os.path.isdir(d) else None
+    except (Exception, SystemExit):
+        return None
+
+
+def installed_here(net, h):
+    """Whether the disks of host H are installed here (an external host:
+    the zoo's copy for its real machine), or None when that cannot be told."""
+    try:
+        c = net.cage(h)
+        if c is None:
+            return None
+        if getattr(c, 'external', False):
+            return c.native_installed(h)
+        return bool(c.installed(h))
+    except (Exception, SystemExit):
+        return None
+
+
+def provenance(net, h):
+    """Where the installed disks of host H came from (arpa list --json
+    "installed_image"): {"file", "sha256", "release", "record"} from
+    run/nodes/ID/installed-image, which `arpa images fetch` (and unpack)
+    writes and `arpa install` removes; None when the disks were made by
+    arpa install (from scratch), are not there, or H runs on another
+    machine (its record is there)."""
+    if not h.here or h.foreign:
+        return None
+    p = os.path.join(h.home, 'installed-image')
+    try:
+        w = open(p).read().split()
+    except OSError:
+        return None
+    if len(w) < 2:
+        return None
+    return {'file': w[0], 'sha256': w[1], 'release': w[2] if len(w) > 2 else None, 'record': p}
 
 
 def keep_table(node, path):
@@ -1995,6 +2169,25 @@ def resolved(net):
                       if h.cfgstate not in ('offline', 'foreign') else {}})
         if h.get('learned'):
             hosts[-1]['learned'] = learned_public(h.get('learned'), False)
+        if not h.foreign:
+            # the host's network end (an external host: its real machine) and the zoo's
+            # copy of its disks with their provenance (README, "A real machine as a host")
+            x = hosts[-1]
+            x['external'] = h.external
+            x['link_address'] = h.link_address
+            if h.external:
+                nc = net.native_cage(h)
+                x['native_cage'] = nc.spec if nc else None
+                if h.active:
+                    ia, how = imp_address(net, h, probe=False)
+                    x['imp_link'] = {'imp_address': ia, 'imp_address_from': how,
+                                     'imp': h.imp, 'hi': h.index + 1,
+                                     'host_port': h.port('host-imp'), 'imp_port': h.port('imp-host'),
+                                     'simh': 'at -u imp %d:%s:%d' % (h.port('host-imp'), ia, h.port('imp-host'))}
+            if h.active and h.here:
+                x['media'] = disks_dir(net, h)
+                x['installed_image'] = provenance(net, h)
+                x['installed'] = installed_here(net, h)
         if net.historical:
             hosts[-1]['tier'] = h.tier
         for k in HIST_HOST_KEYS:
@@ -2194,20 +2387,23 @@ def view_summary(net, live=True):
 # ---------------------------------------------------------------------------
 # Status.
 
-def imp_view(net, h):
-    """The host's ready line as its IMP sees it (the IMP's status file,
-    patches/h316-status.patch): True, False, or None when not known."""
+def imp_hi(net, h):
+    """The IMP's host interface of host H as its status file says
+    (patches/h316-status.patch): {'attached': '1', 'ready': '0', ...,
+    'age': seconds}, or None when the IMP does not run here or its file is
+    older than a minute (a stopped simulation)."""
     imp = net.impnum.get(h.imp)
     if imp is None or not Proc(imp).alive():
         return None
     p = os.path.join(imp.dir, 'status')
     try:
-        if time.time() - os.path.getmtime(p) > 60:
+        age = time.time() - os.path.getmtime(p)
+        if age > 60:
             return None
         for l in open(p):
             w = l.split()
             if w and w[0] == 'hi%d' % (h.index + 1):
-                return dict(zip(w[1::2], w[2::2])).get('ready') == '1'
+                return dict(zip(w[1::2], w[2::2]), age=round(age, 1))
     except OSError:
         return None
     return None
@@ -2220,6 +2416,47 @@ def notes_of(cage, n):
         return ['install notes failed: %r' % e]
 
 
+def imp_view(net, h):
+    """The host's ready line as its IMP sees it (the IMP's status file,
+    patches/h316-status.patch): True, False, or None when not known."""
+    x = imp_hi(net, h)
+    return None if x is None else x.get('ready') == '1'
+
+
+def external_status(net, n, r):
+    """An external host (cages/external): nothing of it runs here, so it is
+    judged by its IMP's host interface alone.  The host's ready line up:
+    'up' (and on the net); attached but not ready: 'down' (the real machine
+    is off, halted, or its system has not brought the interface up yet); the
+    IMP not running or its status not fresh: 'unknown'."""
+    imp = net.impnum[n.imp]
+    hi = 'IMP %d hi%d' % (n.imp, n.index + 1)
+    r['external'] = True
+    r['link_address'] = n.link_address
+    r['evidence'].append('external host at %s: a real machine, not run by arpa' % n.link_address)
+    x = imp_hi(net, n)
+    r['imp_sees_ready'] = None if x is None else x.get('ready') == '1'
+    if not Proc(imp).alive():
+        r['state'] = 'unknown'
+        r['evidence'].append('IMP %d is not running: nothing to see the host by' % n.imp)
+    elif x is None:
+        r['state'] = 'unknown'
+        r['evidence'].append('%s: no fresh status from the IMP' % hi)
+    elif x.get('attached') != '1':
+        r['state'] = 'unknown'
+        r['evidence'].append('%s: not attached' % hi)
+    elif x.get('ready') == '1':
+        r['state'], r['net'] = 'up', 'on'
+        r['evidence'].append('%s: host ready' % hi)
+    else:
+        r['state'] = 'down'
+        r['evidence'].append('%s: host not ready (the machine at %s is off or halted, or its system has not '
+                             'come up on the net)' % (hi, n.link_address))
+    if x is not None and x.get('rx') is not None:
+        r['evidence'].append('%s: %s messages from the host, %s to it' % (hi, x.get('rx'), x.get('tx')))
+    return r
+
+
 def node_status(net, n):
     r = {'id': n.id, 'name': n.name, 'kind': n.kind, 'config': n.cfgstate,
          'state': n.cfgstate if n.cfgstate in ('planned', 'offline', 'historical') else 'down',
@@ -2229,6 +2466,8 @@ def node_status(net, n):
     if not n.active:
         r['evidence'].append('configured %s in %s' % (n.cfgstate, os.path.basename(n.get('_file', ''))))
         return r
+    if n.external:
+        return external_status(net, n, r)
     proc = Proc(n)
     pid = proc.alive()
     cage = net.cage(n)
@@ -2510,6 +2749,8 @@ def foreign_status(net, n, lines, reach=None):
 def start_node(net, n, mode=None):
     """Start node N in its window; mode is None (run) or 'install' (the cage's
     install command, for cages that install in a window)."""
+    if n.external:
+        return False, EXTERNAL_REFUSAL
     cage = net.cage(n)
     if Proc(n).alive():
         if n.kind == 'imp':
@@ -2599,6 +2840,8 @@ def wait_exit(n, timeout):
 def stop_node(net, n, force=False):
     """Stop one node properly; (ok, message).  With force, a node whose clean
     stop failed gets SIGTERM (never SIGKILL) on its own process tree."""
+    if n.external:
+        return False, EXTERNAL_REFUSAL
     proc = Proc(n)
     pid = proc.alive()
     if not pid:

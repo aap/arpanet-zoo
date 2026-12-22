@@ -633,7 +633,8 @@ function lampRow(i) {
     const hc = fnCls(h.id);
     const hv = view(h.id);
     const s = I.stat[h.id];
-    const rd = s && s.pid ? (s.imp_sees_ready ? ' · IMP sees it ready' : s.imp_sees_ready === false ? ' · IMP sees it NOT ready' : '') : '';
+    const rd = s && (s.pid || s.external) ? (s.imp_sees_ready ? ' · IMP sees it ready' : s.imp_sees_ready === false ? ' · IMP sees it NOT ready' : '')
+      + (s.external ? ` · EXTERNAL at ${h.link_address}` : '') : '';
     return `<span class="lhost${S.sel === h.id ? ' sel' : ''}" data-id="${esc(h.id)}" title="${esc(`${h.name} ${h.address.number} (${h.address.imp}/${h.address.host}): ${hv.word}${rd}${h.authenticity ? ' · ' + h.authenticity : ''}`)}"><i class="${lampCls(hc)}"></i><span class="lt-${hc}">${esc(h.name)}</span></span>`;
   }).join('');
   return `<div class="lrow${sel ? ' sel' : ''}${fnLive(i) ? '' : ' dim'}" data-id="${esc(i.id)}" title="${esc(`IMP ${i.number} ${i.site || ''}${i.place ? ' · ' + i.place : ''}: ${v.word}`)}">`
@@ -660,6 +661,7 @@ function fnAlarms() {
     if (n.config === 'active') {
       if (s.state === 'unreachable') out.push({ id: n.id, cls: 'unreachable', text: `${nm(n)} UNREACHABLE`, why: s.evidence.join('; ') });
       else if (v.cls === 'halted' || v.cls === 'unknown') out.push({ id: n.id, cls: v.cls, text: `${nm(n)} ${v.word}`, why: s.evidence.join('; ') });
+      else if (s.external && s.state === 'down') out.push({ id: n.id, cls: 'down', text: `${nm(n)} DOWN (external at ${n.link_address})`, why: s.evidence.join('; ') });
       else if (!s.pid && s.state === 'down' && s.installed !== false) out.push({ id: n.id, cls: 'down', text: `${nm(n)} DOWN`, why: 'active in the description, not running' });
       else if (v.cls === 'warn') out.push({ id: n.id, cls: 'warn', text: `${nm(n)} NET OFF`, why: s.evidence.join('; ') });
       else if (s.pid && s.restart) out.push({ id: n.id, cls: 'warn', text: `${nm(n)}: restart for its new configuration`, why: s.restart });

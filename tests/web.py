@@ -52,6 +52,9 @@ the end.  Checks, each a PASS/FAIL line:
               row selects; the console tiles show the running hosts; no page scroll
               sideways; no JavaScript errors.  --shots DIR keeps the screenshots;
               --fullnet-only runs only this check, --no-fullnet skips it
+  external    an external host (examples/pidp10.json) from a made-up status: marked
+              EXTERNAL, TELNET and FTP but no boot, halt or console, 403 from the API,
+              its lamp up and (--down) down with its alarm line (with fullnet)
 
 The terminal, session and log checks need a TENEX that is up; the up/down
 check needs its node's IMP up.  Checks that cannot run say SKIP.
@@ -217,6 +220,7 @@ def main(net, args):
         R = Run()
         t0 = time.time()
         t_fullnet(R, shots)
+        t_external(R, shots)
         ok = sum(1 for _, o in R.results if o)
         bad = sum(1 for _, o in R.results if o is False)
         print('%d PASS, %d FAIL, %d SKIP in %d s' % (ok, bad, sum(1 for _, o in R.results if o is None), time.time() - t0))
@@ -231,6 +235,7 @@ def main(net, args):
         run(R, net, url, nodearg, updown, browser)
         if fullnet and browser:
             t_fullnet(R, shots)
+            t_external(R, shots)
         elif not fullnet:
             R.result('fullnet', None, '--no-fullnet')
     except Exception as e:
@@ -810,6 +815,111 @@ def t_fullnet(R, shots=None):
         shutil.rmtree(work, ignore_errors=True)
     R.result('fullnet', not why, '; '.join(why[:8]) or 'logical map, lamps, tiles of %s; %s' % (
         ', '.join(n for n, _, _ in FULLNET), '; '.join(notes[:3])))
+
+
+def t_external(R, shots=None):
+    """An external host on the page (cages/external), from a made-up status
+    (tests/webfixture.py) of network.json with examples/pidp10.json (MIT-AI
+    a PiDP-10 at 192.0.2.10): marked EXTERNAL on the map, its card with
+    TELNET and FTP but no BOOT, HALT, CONSOLE or terminal line, the API
+    refusing to boot or halt it (403), its lamp lit as its IMP sees it; with
+    --down MIT-AI the lamp down and an alarm line that says external."""
+    import shutil
+    import tempfile
+    try:
+        import webshot
+        os.environ.setdefault('WEBSHOT_TMP', '/var/tmp')
+    except Exception as e:
+        return R.result('external', None, 'no headless browser: %r' % e)
+    if not (shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')):
+        return R.result('external', None, 'no headless browser')
+    repo = os.path.dirname(HERE)
+    work = tempfile.mkdtemp(prefix='arpa-external-', dir=os.environ.get('WEBSHOT_TMP'))
+    with open(os.path.join(work, 'runtime.json'), 'w') as f:
+        json.dump({'runtime': os.path.join(work, 'run')}, f)
+    why = []
+    try:
+        for mods in ([], ['--down', 'MIT-AI']):
+            env = dict(os.environ, ARPA_NETWORK=':'.join([os.path.join(repo, 'network.json'),
+                                                          os.path.join(repo, 'examples', 'pidp10.json'),
+                                                          os.path.join(work, 'runtime.json')]))
+            env.pop('ARPA_WEB_FIXTURE', None)
+            fx = os.path.join(work, 'status.json')
+            subprocess.run([sys.executable, os.path.join(HERE, 'webfixture.py'), fx] + mods, env=env, check=True,
+                           capture_output=True)
+            env['ARPA_WEB_FIXTURE'] = fx
+            port = free_port()
+            p = subprocess.Popen([sys.executable, os.path.join(repo, 'arpa'), 'web', '--port', str(port)], env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+            tag = 'down' if mods else 'up'
+            try:
+                m = re.search(r'(http://\S+)', p.stdout.readline().decode())
+                if not m:
+                    why.append('arpa web did not start')
+                    continue
+                C = Client(m.group(1))
+                C.token = C.page_token()[1]
+                for act in ('up', 'down'):
+                    code, b = C.post('/api/node/mit-ai/%s' % act)
+                    if code != 403 or 'external host' not in str(b):
+                        why.append('%s: POST %s gave %s %s' % (tag, act, code, str(b)[:120]))
+                code, b = C.post('/api/term/open', {'kind': 'console', 'node': 'mit-ai'})
+                if code != 403:
+                    why.append('%s: console gave %s' % (tag, code))
+                code, topo = C.get('/api/topology')
+                h = [x for x in topo.get('hosts', []) if x['id'] == 'mit-ai'][0] if code == 200 else {}
+                if not (h.get('external') and h.get('link_address') == '192.0.2.10' and not h.get('admin')
+                        and h.get('telnet') and not h.get('simh') and not h.get('tty')):
+                    why.append('%s: topology %s' % (tag, {k: h.get(k) for k in ('external', 'link_address', 'admin',
+                                                                                'telnet', 'simh', 'tty')}))
+                b = webshot.Browser(1600, 1000)
+                js = lambda e: b.eval(e)
+                try:
+                    b.open(m.group(1))
+                    time.sleep(1)
+                    js('localStorage.clear(), location.reload()')
+                    time.sleep(6)
+                    js("select('mit-ai')")
+                    time.sleep(1)
+                    card = js("document.getElementById('sel-body').innerText")
+                    acts = js("[...document.querySelectorAll('#sel-body [data-act]')].map((e) => e.dataset.act)")
+                    if 'EXTERNAL' not in card or '192.0.2.10' not in card or sorted(acts or []) != ['ftp', 'telnet']:
+                        why.append('%s: card %r, actions %s' % (tag, card[:160], acts))
+                    word = 'UP' if not mods else 'DOWN'
+                    if word not in card:
+                        why.append('%s: the card does not say %s' % (tag, word))
+                    if not js("[...document.querySelectorAll('#graph text')].some((t) => /EXTERNAL at 192/.test(t.textContent))") \
+                            and not js("document.getElementById('graph').classList.contains('logical')"):
+                        why.append('%s: the map does not mark it EXTERNAL' % tag)
+                    if shots:
+                        b.shot(os.path.join(shots, 'external-%s.png' % tag))
+                    js("document.querySelector('[data-nv=lamps]').click()")
+                    time.sleep(0.8)
+                    lamp = js("(() => { const e = document.querySelector('#lamps .lhost[data-id=\"mit-ai\"] i'); return e ? e.className : null; })()")
+                    if lamp != 'lp lp-' + ('up' if not mods else 'down'):
+                        why.append('%s: lamp %s' % (tag, lamp))
+                    al = js("[...document.querySelectorAll('#lamps .alarm .al')].map((e) => e.textContent).join(' | ')")
+                    if mods and 'DOWN (external at 192.0.2.10)' not in (al or ''):
+                        why.append('down: alarm line %r' % al)
+                    if not mods and 'MIT-AI' in (al or ''):
+                        why.append('up: alarm about MIT-AI: %r' % al)
+                    if shots:
+                        b.shot(os.path.join(shots, 'external-lamps-%s.png' % tag))
+                    errs = b.errors()
+                    if errs:
+                        why.append('%s: console: %s' % (tag, errs[:3]))
+                finally:
+                    b.close()
+            finally:
+                p.terminate()
+                try:
+                    p.wait(10)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    R.result('external', not why, '; '.join(why[:6]) or 'MIT-AI EXTERNAL (examples/pidp10.json): card, map, lamps, '
+             'API refusals, up and down')
 
 
 def fullnet_page(webshot, url, name, size, st, shots):

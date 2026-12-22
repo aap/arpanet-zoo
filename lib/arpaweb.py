@@ -76,6 +76,10 @@ def no_admin(n, what):
     if n.foreign:
         raise Forbidden('%s belongs to segment %s: no %s here (it is somebody else\'s to run; '
                         'what can be seen of it is in its status)' % (n.name, n.foreign, what))
+    if getattr(n, 'external', False):
+        raise Forbidden('%s is an external host: it runs on its own machine at %s, not here: no %s '
+                        '(what its IMP sees of it is in its status; TELNET and FTP go to it over the net)'
+                        % (n.name, n.link_address, what))
 
 
 def lookup(net, name):
@@ -1139,12 +1143,12 @@ class App:
         linux = self.linux()
         for h in r['hosts']:
             n = lookup(net, h['id'])
-            c = cage_of(net, n) if n.active else None
+            c = cage_of(net, n) if n.active and not n.external else None
             h['tty'] = c.tty(n) if c else None
             h['simh'] = bool(c is not None and getattr(c, 'simulator', True))
             h['wru'] = '%03o' % c.wru[0] if c else None
             h['telnet'] = bool(linux and (n.active or n.foreign) and n.id != linux.id and h.get('server', True))
-            h['admin'] = not n.foreign
+            h['admin'] = not n.foreign and not n.external
             # an FTP server on socket 3 the page's file panel can use (and the default login)
             h['ftp'] = ftp_server(n) if h['telnet'] else None
         for i in r['imps']:

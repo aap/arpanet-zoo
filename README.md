@@ -315,6 +315,7 @@ stuffed userland on System C only (its programs were built and checked on
 | `arpa web [--port N] [--bind ADDR]` | the control room in a browser: graph, consoles, IMP panel, log, buttons (doc/web.md); `arpa test --web` tests it |
 | `arpa profiles`, `arpa use NAME [--down]` | the named configurations, and switching between them (below) |
 | `arpa peers`, `arpa ping HOST` | the segments joined to ours and what they told us (below: the shared view); an NCP echo |
+| `arpa external HOST ADDRESS [--old-telnet] [--imp-address A]`, `arpa external HOST --remove`, `arpa external [--json]` | HOST is a real machine at ADDRESS on its IMP (a PiDP-10), not run by arpa; ours again; the list (below: "A real machine as a host") |
 
 Logins: TENEX `LOGIN GUEST SECRET 1` (OPERATOR/OPERATOR), TOPS-20 `LOGIN
 GUEST SECRET`.  Halting by hand: TENEX `ENABLE OPERATOR`, `QUIT`, `H`, `.`;
@@ -346,6 +347,8 @@ whatever state the console is in.
     cages/waits             WAITS (SU-AI): Oscar's image + SAILDART's [NET,SYS] (the release's packs, or the files from you)
     cages/multics           Multics MR12.8 (MIT-MULTICS) on DPS8M behind ncpd and a TELNET front end
     cages/ncc               NCC 52 (BBN-NCC, 1971) on the H316, with Oscar Vermeulen's converter, image and panel
+    cages/external          a host that is a real machine elsewhere (a PiDP-10): nothing runs here
+    lib/arpaexternal.py     arpa external: network.local.json's entry for an external host
     patches/                to the simulators, tenex-zoo, linux-ncp (below)
     tests/nettest.py        arpa test; tests/dummy-cage + dummy-overlay.json: the cage interface's test
     tests/web.py            arpa test --web; tests/webshot.py: headless Chromium for screenshots
@@ -355,6 +358,8 @@ whatever state the console is in.
     tests/historical.py     arpa test --historical: the historical networks (limits, ports, islands, segments), offline
     tests/ncc.py            arpa test --ncc: BBN-NCC's converter on captured reports, and NCC 52 taking them, offline
     tests/compat.py         arpa test --compat: what a small, older machine needs (Python 3.6, tmux 2.6, simh without SDL)
+    tests/external.py       arpa test --external: external hosts (arpa external, the description, JSON, refusals), offline
+    tests/external-fake.sh  an external host without a second machine: SRI-AI booted by hand on 127.0.0.1 (live)
     networks/               the ARPANET of 1973 and of 1975, complete (doc/historical.md); tools/historical.py made them
     tests/natlink.py        the same through real NAT (netfilter in a user namespace, no root)
     tools/rendezvous.py     the rendezvous server: one file, copied alone to a public machine
@@ -447,6 +452,8 @@ live IMPs are islands and which dark IMPs would join them.
                  "telnet_return": "crlf|crnul",   how `arpa telnet` sends Return to it (below; the cage's default if absent)
                  "table": true,             in the generated host tables
                  "imp_options": ["convert"],   simh options of its IMP interface (default: the cage's)
+                 "link_address": "192.0.2.10",  where its IMP sends: a real machine ("address" is taken too)
+                 "native_cage": "its", "imp_address": "...",   an external host's ("cage": "external"; below)
                  "state": "active|planned|offline",
                  "os": "...", "machine": "...", "needs": "...", "note": "..."}],
       "view": {"hop_limit": 4, "direct_only": false, "refuse": []}   the shared view (below; links.local.json wins)
@@ -941,9 +948,10 @@ the board.  About 220 MB, 150 of them arpa's ten console stampers (Python,
 15 MB each).  `playground-server-small` saves two IMPs and the NCC (about
 10 %).  Each more idle TENEX or ITS costs about 8 % and 30 MB, an IMP for
 them 5 % and 20 MB (four hosts share one).  The laptop's side: 1 % of a
-core.  After a restart of IMP 6 (a profile switch) ITS must be restarted
-too (`arpa down mit-ai; arpa up mit-ai`, a minute): it does not tell the
-new IMP that it is up.  TENEX goes on by itself.
+core.  After a restart of IMP 6 (a profile switch) ITS logs `IMP CRASHED`
+and comes back on the net by itself, about two minutes later (ka10-simh
+patch 0009 and `h316-down.patch`; before them ITS had to be restarted).
+TENEX goes on by itself.
 
 **Over the VPN** (24 ms ping): TELNET echoes in 85-95 ms from the laptop
 (on the board itself 30 ms to TENEX, 65 to ITS three IMPs away), FTP moves
@@ -976,6 +984,155 @@ enable-linger` to run without a login, and that may need root):
 
 Stop it only with `arpa down` (ITS takes up to a few minutes to shut down
 cleanly; a killed ITS can leave its packs inconsistent).
+
+## A real machine as a host: the PiDP-10
+
+A host of ours can be a real machine somewhere else: a PiDP-10 (a
+Raspberry Pi with a PDP-10 front panel) running ITS or TENEX in its own
+simulator, booted from its own panel.  The zoo runs its IMP and knows it as
+any host -- in every host table, a target of TELNET and FTP, at its own
+address on that IMP -- but does not start or stop it.  One command makes a
+host of the description *external* and prints what the real machine
+needs (here MIT-AI, host 2 of IMP 6, and a Pi at 192.0.2.10):
+
+    arpa external MIT-AI 192.0.2.10 --old-telnet
+
+    MIT-AI (0206) external at 192.0.2.10: IMP 6 hi3; host port 21206, IMP port 20206
+      the real machine sends to 192.0.2.1 (the route to 192.0.2.10 from here (ip -4 route get))
+      its simulator: at -u imp 21206:192.0.2.1:20206
+      IMP interface convert; old TELNET (socket 1); its system: cage its
+    network.local.json: added MIT-AI; arpa gen: gen/imp6.simh, nodes/mit-ai/env.sh, gen/network.json
+    IMP 6 runs: it takes the new address when restarted (arpa down imp6; arpa up imp6)
+
+On the real machine the simulator's IMP interface gets that line (with
+`set imp ncp` and `set imp nodhcp`, and the interface type of its system:
+`set imp mit` for ITS, `bbn` for TENEX); it sends to the zoo's address on
+the IMP port and listens on the host port.  The ports are the grid's
+(doc/design.md): the host's end `21000 + 100*host + IMP + offset`, the
+IMP's `20000 + ...`, so MIT-AI at port offset 0 is 21206 and 20206.  A
+script on the real machine should take them from `arpa list --json`, not
+compute them (below).
+
+    arpa external                          # the external hosts and their lines
+    arpa external MIT-AI --remove          # MIT-AI is ours to run again (the override goes, arpa gen)
+    arpa external --help                   # (exits 0: a script can test for the feature)
+    arpa external HOST ADDRESS --imp-address 192.0.2.1   # the zoo's address for the real machine, given
+    arpa external HOST ADDRESS --json      # the same as JSON
+
+What it does: it writes the host's entry into network.local.json (the
+overlay every profile reads; created if absent, written atomically, the
+rest of the file kept, an entry of the host that was there keeps its old
+values for `--remove`), then `arpa gen`.  The same call again changes
+nothing.  It works with the network running and restarts nothing: the IMP
+sends to the new address after `arpa down impN; arpa up impN`.  It
+refuses an unknown host, an IMP, somebody else's host, a host that is not
+active in the profile, an address that is not an IPv4 literal, a host whose
+own system runs here (`arpa down HOST` first), and a profile whose later
+overlay would undo it.  The entry it writes, also by hand
+(`examples/pidp10.json`):
+
+    {"hosts": [{"name": "MIT-AI", "cage": "external", "link_address": "192.0.2.10",
+                "imp_options": ["convert"], "native_cage": "its", "old_telnet": true}]}
+
+* `"cage": "external"` (`cages/external`): not arpa's to run.  `arpa up`,
+  `down`, `console`, `tty`, `install` and `hosts` refuse it ("an external
+  host: it runs on its own machine"), `arpa up` / `down` with no node, `all`
+  or `@MACHINE` pass over it; `arpa telnet`, `arpa ftp` and `arpa ping` go to
+  it as to any host.
+* `"link_address"`: the real machine's IPv4 address, where the IMP's host
+  interface sends (`attach -u hi3 20206:192.0.2.10:21206` in
+  `run/gen/imp6.simh`).  **`"address"` at host level is taken as the
+  same**, for the overlays of Oscar Vermeulen's arpatest kit; arpa writes
+  `link_address` only (in our descriptions a host's address is its ARPANET
+  address, IMP and host, and a machine's `address` is its IP).  Several
+  external hosts may have one address (MIT-AI and SU-AI on one Pi): their
+  ports differ.
+* `"imp_options"`, `"telnet_return"`: what the host's own cage gave its IMP
+  interface and its TELNET (ITS's `convert`, TENEX's CR NUL), kept in the
+  entry; `"native_cage"`: that cage (where the zoo keeps a copy of its
+  disks); `"old_telnet"` (`--old-telnet`): only the old TELNET protocol.
+* `"imp_address"` (`--imp-address`): the zoo's address that the real machine
+  sends to.  Without it arpa takes the address the IMP's machine would send
+  from towards the link address (the kernel's route, as `ip -4 route get`:
+  with a LAN and a VPN, the one on the way to the Pi), else that machine's
+  `"address"`.  An IMP that runs on another machine of ours (`machines`)
+  is asked over ssh; the attach line is that IMP's, and the external host's
+  state is judged there.
+
+**State.**  `arpa status` judges an external host by its IMP alone: `up`
+(net `on`) when the IMP sees its ready line (`IMP 6 hi3: host ready`),
+`down` when the interface is attached and not ready (the machine is off, its
+simulator has left, its system has not come up on the net yet), `unknown`
+when the IMP does not run.  A KA10 simulator with ka10-simh patch 0010
+drops the ready line when it leaves (its IMP interface is detached at QUIT),
+so a halted and quit TENEX shows `down` at once; a processor that is only
+stopped at `sim>`, a simulator without the patch, or a Pi that loses its
+power or its network stays `up` for the IMP until it comes back.  The web
+page marks it EXTERNAL (on the map, a dotted box with its address; its card
+has TELNET and FTP but no BOOT, HALT or CONSOLE), and the Lamps tab and the
+logical map light it as its IMP sees it.
+
+**Restarting its IMP.**  When the zoo restarts the IMP while the real
+machine stays on (`arpa external` while the network runs, a profile
+switch), the IMP's ready line drops toward the host when the old IMP leaves
+(`patches/h316-down.patch`) and the host's system sees its IMP go down and
+come back: TENEX by itself within seconds, ITS with ka10-simh patch 0009 (the
+MIT interface's IMP error flag): it logs `IMP CRASHED` and brings its
+interface up again by itself, about two minutes later (its own retry).
+Both patches are needed in the **real machine's** simulator too: a PiDP-10
+running ITS in a simulator without 0009 stays off the net after every
+restart of its IMP until ITS is restarted.
+
+**For a script on the real machine** (what it can rely on):
+
+* `arpa external --help` exits 0 (the feature is there); `arpa profiles
+  --json` (the current profile and its files);
+* `arpa list --json`, per host: `address` (`imp`, `host`, `number`,
+  `octal`), `ports.imp` (the IMP's end) and `ports.host` (the host's end),
+  `external`, `link_address` (null unless set), and for an external host
+  `native_cage` and `imp_link` (`imp_address`, `imp_address_from`, `imp`,
+  `hi`, `host_port`, `imp_port`, `simh`: the line above); for active hosts
+  of this machine `media` (the directory of the zoo's copy of its disks),
+  `installed` and `installed_image`;
+* `installed_image`: where the disks came from, `{"file", "sha256",
+  "release", "record"}`: the release's archive (`mit-ai.tar.xz`), its SHA-256,
+  the release tag, and the file it is read from,
+  `run/nodes/ID/installed-image` (one line: `FILE SHA256 RELEASE`), which
+  `arpa images fetch` writes and `arpa install` removes.  null: disks made
+  from scratch (or none).  Two copies with the same `installed_image` came
+  from the same archive; disks that have been booted differ in content all
+  the same.  `arpa images fetch HOST` works for an external host (the zoo's
+  copy for the real machine); copy the disks while the host's own system
+  does not run here;
+* `arpa status --json`, per host: `state`, `net`, `external`,
+  `link_address`, `imp_sees_ready`, `evidence`.
+
+`tests/external-fake.sh` tries it all without a second machine: SRI-AI made
+external at 127.0.0.1 and booted by hand with tenex-zoo's `run.sh`, outside
+arpa (IMP 2 and the way to LINUX up): seen up by IMP 2, TELNET logs in,
+halted and its simulator left, seen down; SRI-AI's entry as it was at the
+end.
+
+**The PiDP-10's simulator.**  ka10-simh has the PiDP-10 panel driver
+(`PDP10/ka10_pipanel.c`, `make PIDP10=1 pdp10-ka`); for TENEX the zoo's
+tree is needed (the BBN pager fixes are in the pinned commit and the
+patches): the tree of `run/ext/ka10-simh` (or `git archive` of it) builds on
+a Pi with the panel when it has Raspberry Pi's `pinctrl` gpiolib
+(github.com/raspberrypi/utils, `pinctrl/`: `gpiolib.c`, `gpiochip_*.c`,
+`util.c`, put in `PDP10/pinctrl/`) and libedit (`libedit-dev`, or
+libedit's library with the four declarations the driver uses):
+
+    (cd PDP10/pinctrl && for f in gpiolib gpiochip_bcm2835 gpiochip_bcm2712 gpiochip_rp1 util; do gcc -O2 -c $f.c; done)
+    make TESTS=0 PIDP10=1 KA10_LDFLAGS="$(echo PDP10/pinctrl/*.o) -ledit" pdp10-ka
+
+On a Raspberry Pi Zero 2 W (414 MB) that takes under five minutes and
+210 MB.  The panel needs `/dev/gpiomem` (the user in group `gpio`); the
+driver's "failed to set RT priority" without root is harmless.  The panel
+starts with the simulator (there is no switch to leave it off: build
+without `PIDP10=1` for that).  What it cost there, SRI-AI (TENEX 1.33, KA10
+with BBN pager) as an external host: the boot to `NETWORK ON` in about 35
+s, idle 27% of one core (TENEX 8%, the panel's thread 19%: it multiplexes
+the lamps all the time), 28% with a TELNET session busy, 6 MB.
 
 ## Prebuilt images
 
@@ -1141,7 +1298,8 @@ fetch` (or, before the upload, with `ARPA_IMAGES_URL` at a local
   line), `h316-eom.patch` (end of message with the last word, except for a
   message of exactly 32 bits — see below), `h316-status.patch` (the
   interfaces' state in a file, for `arpa status`), `h316-idle.patch` (the
-  IMP sleeps in its background loop: below).  The IMP program and its
+  IMP sleeps in its background loop: below), `h316-down.patch` (its ready
+  line drops toward its hosts when it stops, so they see it restart).  The IMP program and its
   generic configuration (`impcode.simh`, `impconfig.simh`, from
   github.com/obsolescence/arpanet) are still taken from the tenex-zoo
   checkout's `net/`; they should move into this cage.  The three deposits
@@ -1163,8 +1321,9 @@ fetch` (or, before the upload, with `ARPA_IMAGES_URL` at a local
 * **tenex** — a tenex-zoo checkout (`run/ext/tenex-zoo`, at b2f1202 plus
   `patches/tenex-zoo.diff`), its own `setup.sh` for its submodules and
   tools, and the KA10 simulator (`ka10-simh`, aap's `fable/imp` at 5bd68975
-  plus the four KL10 commits as `patches/000[1-4]`, which also gives
-  `pdp10-ki` and `pdp10-kl`).  The packs live in the checkout
+  plus `patches/0001-0010`: the four KL10 commits, which also give
+  `pdp10-ki` and `pdp10-kl`, the IMP interface's and the KA10's fixes; "The
+  patches").  The packs live in the checkout
   (`system-c/media`, `sri-ai/media`).
 * **tops-20** — `pdp10-kl` (same tree) and the RP06: `arpa images fetch
   utah-20` (the release's, nothing else needed), or an install of your own
@@ -1272,6 +1431,9 @@ local copies, an overlay can point each source at one (`"sources":
 | `0005` | ka10-simh (all PDP-10 hosts) | IMP device in NCP mode: only the device unit reads messages from the IMP; before, the Ethernet unit, started by the first send, polled as well and read a new message over the one the host was still reading (WAITS lost 70 of 256 at boot).  `arpa test` with TENEX, ITS, TOPS-20, ELF and Linux passes with it as without |
 | `0006`, `0007` | ka10-simh | the WAITS IMP interface as IMPSER drives it (interrupt channels, the STRIN/CLRWT handshake, host ready), and host ready repeated each second so a restarted IMP learns that WAITS is up; both build for the KS10 too |
 | `0008` | ka10-simh | JSA, ORCBM and DFN can be restarted after a fault on their store: a JSA into a fresh copy-on-write page (TENEX BASIC's run-time package) went on at the wrong place with the AC lost (findings in the commit message) |
+| `0009` | ka10-simh | the MIT interface sets its IMP error flag when the IMP's ready line drops (the BBN interface already remembered it): ITS takes the IMP for crashed and brings its interface up again by itself.  Before, an ITS that stayed up while its IMP was restarted never came back on the net (it went on waiting for RFNMs of the old IMP) |
+| `0010` | ka10-simh | the host's ready line drops when the simulator lets go of its IMP interface (QUIT, DETACH), so the IMP and `arpa status` see a host that has left (an external host: README, "A real machine as a host"); and `udp_send` (`H316/h316_udp.c`) writes a packet in one piece when the simulation is not running: TMXR made a one-byte datagram of every byte then and recursed until the simulator crashed |
+| `h316-down.patch` | the H316 | the IMP's ready line drops toward its hosts when the IMP lets go of a host interface (QUIT, a restart), so a host sees its IMP restart (with 0009 for ITS); the same `udp_send` change as in 0010 |
 | `linux-ncp.patch` | linux-ncp | the Linux-host work's changes (branch `tenex`, 2cf13ca) |
 | `its-telnet-ncp.patch` | ITS (PDP-10/its, upstream candidate) | SYSNET;TELNET: over NCP read only the bytes that are there; before, TELNET's SIOT for 800 bytes with the "don't hang" bit, which only ITS's TCP honours, hung until 800 bytes had come, so `:NCPTN` showed nothing.  Not assembled here; cages/its applies the same change as a binary patch to SYS;TS TELNET. |
 | `h316-repeat.patch` | the H316 | the ready line's once-a-second repeat to a host only between messages: sent between two packets of a message, its flag-only datagram (end of message) cut the message there, and the host filled the rest from an old buffer (a big FTP transfer lost about one packet in a hundred messages) |

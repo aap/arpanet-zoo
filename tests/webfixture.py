@@ -11,7 +11,9 @@ The states: our active nodes on this machine UP (IMPs with every line
 receiving, hosts on the net and ready at their IMP), on another machine
 UNREACHABLE (that machine does not answer); other segments' IMPs and hosts
 SEEN; dark ones historical; --booting/--down/--silent NAME change one node
-(a host BOOTING, one of ours DOWN, a foreign host SILENT); --ncc gives a
+(a host BOOTING, one of ours DOWN -- an external host: its IMP sees it not
+ready --, a foreign host SILENT); an external host (cages/external) is UP
+with no process, judged by its IMP; --ncc gives a
 running BBN-NCC its own view (lamps of the running IMPs 1-31 but the highest,
 which it calls DN, and its alarm).  Lines: up between
 two that run, unreachable to a machine that does not answer, up from ours to
@@ -59,6 +61,13 @@ def main(argv):
                 r.update(state='up', pid=pid[0], since=now)
                 if kind == 'host':
                     r.update(net='on', imp_sees_ready=True)
+                if n.get('external'):
+                    # a real machine elsewhere (cages/external): no process here, judged by its IMP
+                    r.update(pid=None, since=None, external=True, link_address=n.get('link_address'),
+                             evidence=['external host at %s: a real machine, not run by arpa' % n.get('link_address'),
+                                       'IMP %d hi%d: host ready (fixture)' % (n['address']['imp'],
+                                                                             n['address']['host'] + 1)])
+                    pid[0] -= 1
             else:
                 r.update(state='unreachable', evidence=['machine %s does not answer (fixture)' % n.get('machine')])
         elif c == 'foreign':
@@ -67,6 +76,10 @@ def main(argv):
         m = mods.get(n['name'].upper())
         if m == 'booting':
             r.update(state='starting', net=None, imp_sees_ready=False)
+        elif m == 'down' and n.get('external'):
+            r.update(state='down', net=None, imp_sees_ready=False,
+                     evidence=r['evidence'][:1] + ['IMP %d hi%d: host not ready (fixture)' % (
+                         n['address']['imp'], n['address']['host'] + 1)])
         elif m == 'down':
             r.update(state='down', pid=None, since=None, net=None, imp_sees_ready=None, installed=True)
         elif m == 'silent':

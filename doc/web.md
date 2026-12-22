@@ -377,6 +377,15 @@ with actions) and on a dark IMP (selected, no actions), the zoomed-in map
 alarm line, a click selects), the console tiles (the running hosts), no
 sideways scroll, no JavaScript errors.
 
+The `external` check (with `fullnet`, also with `--fullnet-only`) does the
+same for an external host (README, "A real machine as a host"): network.json
+with `examples/pidp10.json` (MIT-AI a PiDP-10 at 192.0.2.10), made up once
+up and once `--down MIT-AI`: the map marks it EXTERNAL, its card has TELNET
+and FTP but no BOOT, HALT or CONSOLE, the API answers 403 to boot, halt and
+console, its lamp is lit as its IMP sees it, and down it has an alarm line
+of its own.  An external host has no process here (`pid` null); the page
+takes its state from the status alone (its IMP's ready line).
+
 `tests/webshot.py` drives headless Chromium over `--remote-debugging-pipe`
 (standard library): screenshots after the page has its data (the long
 polls keep `--virtual-time-budget` from ever finishing), JavaScript in the

@@ -568,6 +568,10 @@ dialog p { font-size: 13px; line-height: 19px; margin: 0 0 16px; white-space: pr
 #graph .f-seen, #graph .f-foreign { fill: var(--foreign); }
 #graph .det.f-foreign { fill: #9a8cbb; }
 #graph .box.foreign { fill: #14121b; stroke: #6d5f8c; stroke-dasharray: 6 3; }
+/* an external host: a real machine elsewhere (cages/external), ours in the tables, not run here */
+#graph .box.external { stroke-dasharray: 2 3; }
+#graph .det.f-external, .f-external { fill: var(--accent); color: var(--accent); }
+.lock.external { color: var(--accent); border-color: #3f7d7a; }
 #graph .wire.foreign { stroke: #6d5f8c; stroke-dasharray: 4 3; }
 #graph .imp-sq.foreign { stroke-dasharray: 3 2; }
 #graph .imp-sq.s-seen { fill: #2a2440; stroke: var(--foreign); }

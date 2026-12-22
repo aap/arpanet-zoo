@@ -30,6 +30,7 @@
   arpa test --historical           the historical networks: limits, ports, islands, segments, offline (tests/historical.py)
   arpa test --images               the image mechanism: manifest, archives, downloads, offline (tests/images.py)
   arpa test --ncc                  BBN-NCC's converter on captured reports, NCC 52 taking them, offline (tests/ncc.py)
+  arpa test --external             external hosts: arpa external, the description, JSON, refusals, offline (tests/external.py)
   arpa web [--port N] [--bind ADDR]   the control room in a browser (doc/web.md); --stop ends it
   arpa profiles [--json]           the named configurations (profiles.json), which one is current
   arpa use NAME [--down]           make profile NAME current (for the CLI and the web page);
@@ -49,6 +50,10 @@ Other people's segments (doc/design.md, Foreign segments, The shared view):
   arpa peers accept|refuse NAME    take or refuse descriptions from a line (12-6), a neighbour or any segment
   arpa peers direct-only yes|no    accept only what direct neighbours describe of themselves
   arpa ping HOST                   NCP echo to HOST from the Linux NCP host (on request only)
+A real machine as a host (README, "A real machine as a host"; arpa external --help):
+  arpa external HOST ADDRESS [--old-telnet] [--imp-address ADDR]
+                                   HOST is a real machine at ADDRESS on its IMP, not run by arpa
+  arpa external HOST --remove      ... ours again;  arpa external: the external hosts
 Joining lines through NAT (doc/design.md, Joining lines through NAT):
   arpa link new LINE --rendezvous HOST:PORT [--relay] | --listen PORT | --connect HOST:PORT
                                    a secret for a joining line; prints the token for the other side
@@ -86,6 +91,27 @@ def no_admin(nodes, what):
         if n.foreign:
             Z.die('%s belongs to segment %s: no %s here (it is somebody else\'s to run; '
                   'arpa status %s shows what can be seen of it)' % (n.name, n.foreign, what, n.id), 2)
+
+
+def no_external(nodes, what):
+    """Refuse WHAT on an external host named on the command line: it is a
+    real machine elsewhere, not ours to run (cages/external)."""
+    for n in nodes:
+        if n.external:
+            Z.die('%s is an external host: it runs on its own machine at %s, not here: no %s (arpa status %s '
+                  'shows what its IMP sees of it; arpa external %s --remove makes it ours again)' % (
+                      n.name, n.link_address, what, n.id, n.id), 2)
+
+
+def admin_select(net, args, what):
+    """The nodes of ARGS for an admin command (up, down ...): foreign ones
+    refused, external hosts refused when named and passed over in "all", in
+    no names at all and in @MACHINE."""
+    nodes = net.select(args)
+    named = [a for a in args if a != 'all' and not a.startswith('@')]
+    no_admin(nodes, what)
+    no_external([n for n in nodes if any(net.find(a) is n for a in named)], what)
+    return [n for n in nodes if not n.external]
 
 
 def by_machine(net, nodes):
@@ -209,12 +235,14 @@ def c_list(net, args):
     for h in net.hosts:
         if dark(net, h) and not every:
             continue
-        c = net.cage(h) if h.active else None
+        c = net.cage(h) if h.active and not h.external else None
         tty = c.tty(h) if c else None
         print('%-12s %-7s %-11s %-8s %-9s %-9s %s' % (h.name, '%d/%d' % (h.imp, h.index),
               h.cfgstate + ('*' if h.local and not h.foreign else ''),
               (h.get('cage') or '-')[:8] if not h.foreign else '-', 'tty %d' % tty if tty else '', where(h),
-              '%d = %s octal; %s' % (h.number, h.octal, h.get('os') or '')))
+              '%d = %s octal; %s%s' % (h.number, h.octal, 'EXTERNAL at %s (its own machine; IMP %d hi%d, UDP %d/%d); ' % (
+                  h.link_address, h.imp, h.index + 1, h.port('imp-host'), h.port('host-imp')) if h.external else
+                  'link address %s; ' % h.link_address if h.link_address else '', h.get('os') or '')))
     print()
     for ln in net.lines:
         a, b = net.impnum[ln['a']], net.impnum[ln['b']]
@@ -354,7 +382,8 @@ def c_graph(net, args):
                 print('  "%s" [shape=ellipse,style=dotted,label="%s\\n%s (offline)"];' % (h.id, h.name, h.octal))
                 continue
             style = ',style=dashed' if not h.active else ''
-            print('  "%s" [shape=ellipse,label="%s\\n%s octal\\n%s"%s];' % (h.id, h.name, h.octal, state(h), style))
+            print('  "%s" [shape=ellipse,label="%s\\n%s octal%s\\n%s"%s];' % (
+                h.id, h.name, h.octal, '\\nexternal at %s' % h.link_address if h.external else '', state(h), style))
             if h.imp in net.impnum:
                 print('  imp%d -- "%s" [label="h%d"%s];' % (h.imp, h.id, h.index, style.replace('style', 'style')))
         for ln in net.lines:
@@ -387,7 +416,8 @@ def c_graph(net, args):
         for idx, h in enumerate(hs):
             last = idx == len(hs) - 1
             print('  %s h%d %-12s %4s  %-10s %s' % ('`--' if last else '+--', h.index, h.name, h.octal,
-                  state(h) or h.cfgstate, h.get('os', '')[:40]))
+                  state(h) or h.cfgstate, (('EXTERNAL at %s: ' % h.link_address if h.external else '') +
+                                           h.get('os', ''))[:40 + (28 if h.external else 0)]))
         print()
     off = [h for h in net.hosts if h.cfgstate == 'offline' or h.imp not in net.impnum]
     for h in off:
@@ -476,7 +506,7 @@ def c_install(net, args):
         # which nodes of ours are not installed, and how each gets installed
         todo = []
         for n in net.hosts:
-            if n.active and n.here and not n.foreign:
+            if n.active and n.here and not n.foreign and not n.external:
                 c = net.cage(n)
                 if c is not None and not c.installed(n):
                     todo.append((n, c.not_installed(n)))
@@ -489,8 +519,7 @@ def c_install(net, args):
         for n, hint in todo:
             print('  %-12s %s' % (n.id, hint))
         sys.exit(2)
-    nodes = net.select(rest)
-    no_admin(nodes, 'install')
+    nodes = admin_select(net, rest, 'install')
     Z.gen(net, quiet=True)
     here, far = by_machine(net, nodes)
     import arpaimages
@@ -520,8 +549,7 @@ def c_install(net, args):
 
 
 def c_up(net, args):
-    nodes = net.select(args)
-    no_admin(nodes, 'boot')
+    nodes = admin_select(net, args, 'boot')
     for n in nodes:
         if not n.active:
             Z.die('%s is %s: change its state in an overlay first' % (n, n.cfgstate))
@@ -555,8 +583,7 @@ def c_up(net, args):
 
 def c_down(net, args):
     o, rest = opts(args, '--force')
-    nodes = net.select(rest)
-    no_admin(nodes, 'halt')
+    nodes = admin_select(net, rest, 'halt')
     bad = 0
     ran = False
     for kind in ('host', 'imp'):
@@ -609,8 +636,7 @@ def c_hosts(net, args):
             print('no TENEX of ours has a stale host table' + ('' if not stale else ' (the others: above)'))
             return
         print('stale: %s; each is loaded and restarted (about 70 s)' % ', '.join(rest), flush=True)
-    nodes = [n for n in net.select(rest) if n.kind == 'host']
-    no_admin(nodes, 'host table update')
+    nodes = [n for n in admin_select(net, rest, 'host table update') if n.kind == 'host']
     Z.gen(net, quiet=True)
     here, far = by_machine(net, nodes)
     bad = 0
@@ -658,6 +684,7 @@ def c_console(net, args):
         Z.die('usage: arpa console NODE')
     n = net.find(args[0])
     no_admin([n], 'console')
+    no_external([n], 'console')
     if not n.here:
         r = R.Remote(net, n.machine)
         sock = os.path.join(r.runtime, 'tmux.sock')
@@ -677,6 +704,7 @@ def c_tty(net, args):
         Z.die('usage: arpa tty NODE')
     n = net.find(args[0])
     no_admin([n], 'terminal line (its terminals are for its own users: arpa telnet %s)' % n.id)
+    no_external([n], 'terminal line here, arpa telnet %s goes over the net;' % n.id)
     p = net.cage(n).tty(n)
     if not p:
         Z.die('%s has no terminal lines (arpa console %s)' % (n, n.id))
@@ -723,7 +751,7 @@ def c_ftp(net, args):
 def c_log(net, args):
     o, rest = opts(args, '-f', '-n', '--raw')
     n = o['-n'] or 40
-    nodes = [x for x in net.select(rest, include_inactive=False) if not x.foreign]
+    nodes = [x for x in net.select(rest, include_inactive=False) if not x.foreign and not x.external]
     _, far = by_machine(net, nodes)
     def sync():
         for m, ns in far.items():
@@ -808,6 +836,12 @@ def c_images(net, args):
           'pack [--release TAG] [--manifest] [--private] DIR [NODE...] | unpack DIR [NODE...]')
 
 
+def c_external(net, args):
+    """A host of ours as a real machine elsewhere (lib/arpaexternal.py)."""
+    import arpaexternal
+    sys.exit(arpaexternal.main(net, args))
+
+
 def c_test(net, args):
     sys.path.insert(0, os.path.join(Z.REPO, 'tests'))
     if '--web' in args:
@@ -829,6 +863,9 @@ def c_test(net, args):
     if '--compat' in args:
         # what a small, older machine needs (Python 3.6, tmux 2.6, simh without SDL), offline
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'compat.py')]))
+    if '--external' in args:
+        # external hosts (a real machine on our IMP): arpa external, the description, JSON, refusals, offline
+        sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'external.py')]))
     if '--view' in args:
         # the shared view's import rules, offline (no simulator, no bridge)
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'view.py')]))
@@ -1486,7 +1523,7 @@ CMDS = {'list': c_list, 'status': c_status, 'graph': c_graph, 'gen': c_gen, 'bui
         'install': c_install, 'up': c_up, 'down': c_down, 'console': c_console, 'tty': c_tty,
         'telnet': c_telnet, 'ftp': c_ftp, 'log': c_log, 'images': c_images, 'test': c_test, 'web': c_web,
         'hosts': c_hosts, 'profiles': c_profiles, 'use': c_use, 'machines': c_machines, 'deploy': c_deploy, 'remote': c_remote, 'probe': c_probe, 'export': c_export, 'link': c_link,
-        'peers': c_peers, 'ping': c_ping, '_view': c__view,
+        'peers': c_peers, 'ping': c_ping, 'external': c_external, '_view': c__view,
         '_send': c__send, '_expect': c__expect, '_status': c__status, '_screen': c__screen, '_keys': c__keys,
         '_console': c__console, '_udp': c__udp}
 
