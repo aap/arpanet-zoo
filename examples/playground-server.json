@@ -1,0 +1,16 @@
+{
+  "note": "A small always-on segment for a small machine (README, \"A small always-on segment and a laptop that joins it\"): IMPs 6 (MIT), 31 (CCA), 5 (BBN) and 49 (BBN), the backbone's own line 6-31-5-49, with MIT-AI (ITS) on IMP 6, BBN-TENEX (System C) on IMP 49, BBN-NCC (NCC 52) on IMP 5 and the machine's own Linux NCP host (LINUX, IMP 49) for arpa telnet and arpa ping there.  Every other IMP is dark.  IMP 12 (ILLINOIS) is the place of a laptop's segment (examples/playground-laptop.json), joined over the line 12-6 through a line bridge (arpa link): this machine listens, the laptop connects.  Machine-specific settings (runtime, port offset, mirrors) go into this machine's network.local.json.",
+  "name": "playground",
+  "description": "an always-on playground: MIT-AI (ITS) and BBN-TENEX on IMPs 6-31-5-49 with the NCC of 1971; a laptop's segment joins at IMP 12",
+  "live": {"imps": [6, 31, 5, 49]},
+  "foreign": {
+    "laptop": {"file": "../peers/laptop.json", "imps": [12],
+               "note": "the laptop's segment, learned over the line 12-6 (its bridge brings the description; peers/ is gitignored)"}
+  },
+  "hosts": [
+    {"name": "MIT-MULTICS", "state": "planned"},
+    {"name": "MIT-DMS", "state": "planned"},
+    {"name": "MIT-ML", "state": "planned"},
+    {"name": "ELF", "state": "planned"}
+  ]
+}

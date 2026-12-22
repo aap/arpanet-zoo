@@ -1,0 +1,15 @@
+{
+  "note": "A laptop that joins an always-on playground (examples/playground-server.json on another machine; README, \"A small always-on segment and a laptop that joins it\"): one IMP, 12 (ILLINOIS), with this machine's Linux NCP host on it, joined to the playground's IMP 6 over the line 12-6 through a line bridge (arpa link add TOKEN --connect=SERVER:PORT).  Everything else is the playground's (learned over the line) or dark.  Another name or address for the Linux host: put a host of your own into network.local.json and turn LINUX-LAPTOP off there (\"state\": \"planned\").",
+  "name": "laptop",
+  "description": "a laptop's own IMP 12 and Linux NCP host, joined to a playground segment at IMP 6",
+  "live": {"imps": [12]},
+  "foreign": {
+    "playground": {"file": "../peers/playground.json", "imps": [6],
+                   "note": "the playground segment, learned over the line 12-6 (peers/ is gitignored)"}
+  },
+  "hosts": [
+    {"name": "LINUX-LAPTOP", "imp": 12, "host": 1, "cage": "linux", "server": true, "user": true,
+     "new": true, "os": "this Linux machine: linux-ncp's ncpd, ncp-telnet, ncp-ftp",
+     "note": "the laptop's way in: a free port of IMP 12"}
+  ]
+}

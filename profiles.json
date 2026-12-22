@@ -23,6 +23,18 @@
       "standalone": true,
       "overlays": ["examples/segment-mit.json"]
     },
+    "playground-server": {
+      "description": "an always-on playground for a small machine: MIT-AI (ITS) and BBN-TENEX on IMPs 6-31-5-49 with BBN-NCC, everything else dark; a laptop's segment joins at IMP 12 (README, \"A small always-on segment\")",
+      "overlays": ["examples/playground-server.json"]
+    },
+    "playground-server-small": {
+      "description": "the smallest playground: MIT-AI on IMP 6 and BBN-TENEX on IMP 49, one line 6-49; a laptop's segment joins at IMP 12",
+      "overlays": ["examples/playground-server.json", "examples/playground-server-small.json"]
+    },
+    "playground-laptop": {
+      "description": "a laptop joining a playground: its own IMP 12 and Linux NCP host, the rest learned over the line 12-6 (README, \"A small always-on segment\")",
+      "overlays": ["examples/playground-laptop.json"]
+    },
     "arpanet-1973": {
       "description": "the ARPANET of September 1973, complete (42 IMPs, 77 hosts; doc/historical.md): SRI-UTAH-MIT-BBN live with our systems on their historical addresses, everything else dark",
       "standalone": true,

@@ -1,0 +1,8 @@
+{
+  "note": "The smallest playground: two IMPs, two PDP-10 hosts.  Like playground-server.json, but only IMPs 6 (MIT, with MIT-AI) and 49 (BBN, with BBN-TENEX and the machine's LINUX), joined by a line 6-49 that the historical map does not have (it saves the transit IMPs 31 and 5, and with IMP 5 BBN-NCC).  Give it after playground-server.json.",
+  "description": "the smallest playground: MIT-AI (ITS) on IMP 6 and BBN-TENEX on IMP 49, one line between them (not historical); a laptop's segment joins at IMP 12",
+  "live": {"imps": [6, 49]},
+  "lines": [
+    {"imps": [6, 49], "note": "not on the 1972-73 map: the two IMPs of the small playground, joined directly"}
+  ]
+}
