@@ -1121,10 +1121,30 @@ class Tmux:
     def pipe(self, name, command):
         self.cmd('pipe-pane', '-o', '-t', self.target(name), command, check=True)
 
+    old = False         # a tmux before 3.0 (Ubuntu 18.04 has 2.6): no send-keys -H
+    paste_s = True      # paste-buffer -S (newer tmux): control characters unchanged
+
     def send(self, name, data):
         hexes = ['%02x' % b for b in data]
-        if hexes:
-            self.cmd('send-keys', '-t', self.target(name), '-H', *hexes)
+        if not hexes:
+            return
+        if not Tmux.old:
+            r = self.cmd('send-keys', '-t', self.target(name), '-H', *hexes)
+            if r.returncode == 0 or 'unknown option' not in (r.stderr or ''):
+                return
+            Tmux.old = True
+        # without -H: the bytes, unchanged, through a paste buffer of our own
+        buf = 'arpa-keys-%d-%d' % (os.getpid(), threading.get_ident())
+        r = subprocess.run(['tmux', '-S', self.sock, 'load-buffer', '-b', buf, '-'], input=bytes(data),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if r.returncode == 0:
+            # (-S: a newer tmux would show control characters as ^C, an old one lacks the option)
+            if Tmux.paste_s:
+                r = self.cmd('paste-buffer', '-d', '-r', '-S', '-b', buf, '-t', self.target(name))
+                if r.returncode == 0 or 'unknown option' not in (r.stderr or ''):
+                    return
+                Tmux.paste_s = False
+            self.cmd('paste-buffer', '-d', '-r', '-b', buf, '-t', self.target(name))
 
     def capture(self, name):
         return self.cmd('capture-pane', '-p', '-t', self.target(name)).stdout
