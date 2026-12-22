@@ -45,7 +45,7 @@ index 8f80acf..4043e48 100644
   
     // Now would be a good time to worry about whether a receive is pending!
 diff --git a/setup.sh b/setup.sh
-index 5fbadc8..5a99cbb 100755
+index 2698714..63be99d 100755
 --- a/setup.sh
 +++ b/setup.sh
 @@ -1,9 +1,13 @@
@@ -63,15 +63,17 @@ index 5fbadc8..5a99cbb 100755
  # Fixes to the tools that are not upstream (lib/tools-patches), applied to the
  # working tree only: the submodule stays at its pinned commit.
  ( cd ext/tools &&
-@@ -14,15 +18,22 @@ git submodule update --init ext/tools ext/ka10-simh || exit 1
+@@ -14,6 +18,9 @@ git submodule update --init ext/tools ext/ka10-simh || exit 1
  for t in tendmp mini-dumper cat36; do
      [ -x ext/tools/$t ] || { echo "tool not built: ext/tools/$t"; exit 1; }
  done
 +if [ -n "$PDP10KA" ]; then
 +    [ -x "$PDP10KA" ] || { echo "no simulator: PDP10KA=$PDP10KA"; exit 1; }
 +else
- ( cd ext/ka10-simh && make pdp10-ka >/dev/null 2>&1; [ -x BIN/pdp10-ka ] ) ||
-     { echo "simulator not built: ext/ka10-simh"; exit 1; }
+ # Fixes to the simulator that are not upstream (lib/simh-patches, the same as
+ # arpanet-zoo's patches of that number), applied to the working tree only;
+ # the simulators are made again when a patch was applied.  0008: JSA, ORCBM
+@@ -28,10 +35,14 @@ done
  # The KI10 simulator, for SUMEX (sumex/); the KA10 systems do not need it.
  ( cd ext/ka10-simh && make pdp10-ki >/dev/null 2>&1; [ -x BIN/pdp10-ki ] ) ||
      echo "KI10 simulator not built (ext/ka10-simh): the KA10 systems run, but not SUMEX"
@@ -86,7 +88,7 @@ index 5fbadc8..5a99cbb 100755
  git submodule update --init ext/open-simh || exit 1
  ( cd ext/open-simh &&
    for p in ../../net/h316-udp.patch ../../net/h316-eom.patch; do
-@@ -30,4 +41,5 @@ git submodule update --init ext/open-simh || exit 1
+@@ -39,4 +50,5 @@ git submodule update --init ext/open-simh || exit 1
    done &&
    { [ -x BIN/h316 ] || make h316 >/dev/null 2>&1; } && [ -x BIN/h316 ] ) ||
      echo "IMP simulator not built (ext/open-simh): the systems run, but without network"
@@ -171,7 +173,7 @@ index 44584c1..2c86a6e 100755
  O=${PORTOFFSET:-0}
  case "$MODE" in
 diff --git a/system-c/mkmedia.sh b/system-c/mkmedia.sh
-index 2d945eb..aafedba 100755
+index 7b3c1e1..0930c16 100755
 --- a/system-c/mkmedia.sh
 +++ b/system-c/mkmedia.sh
 @@ -4,6 +4,7 @@
@@ -182,7 +184,7 @@ index 2d945eb..aafedba 100755
  cd "$(dirname "$0")" || exit 1
  MON=${MON:-$PWD/../seed/system-c}
  T=$PWD/../ext/tools; B=../ext/build-tenex/install
-@@ -39,7 +40,7 @@ echo "media/boot.dta: $MON"
+@@ -48,7 +49,7 @@ echo "media/boot.dta: $MON"
  # directory and a checksum of its files and those).
  U=$(cd ../seed/userland && pwd)
  [ -n "$USERLAND" ] && { U=$(cd "$USERLAND" 2>/dev/null && pwd) || { echo "no such directory: USERLAND"; exit 1; }; }
@@ -192,12 +194,12 @@ index 2d945eb..aafedba 100755
      USERLAND=$U ../userland/mktape.sh media/userland.tap || exit 1
      echo "$id" > media/userland-dir
 diff --git a/system-c/run.sh b/system-c/run.sh
-index 15f5c66..b608c76 100755
+index e20030a..e704dde 100755
 --- a/system-c/run.sh
 +++ b/system-c/run.sh
-@@ -17,12 +17,18 @@
- # USERLAND=dir (install) takes the userland's built files from there instead
- # of ../seed/userland, for example ../userland/work/bin (userland/rebuild.sh).
+@@ -20,12 +20,18 @@
+ # programs of its MANIFEST, from ../seed/userland-stuffed) and the directories
+ # <SYSSUP>, <EMACS>, <DOC>; it needs a simulator with lib/simh-patches (setup.sh).
  # PORTOFFSET=n moves the TCP and UDP ports.  Terminal lines: telnet localhost 12347+n.
 +# For a network described elsewhere (arpanet-zoo) these can also be given
 +# one by one: DCPORT=port (the terminal lines), IMPLINK=local:host:remote
@@ -215,16 +217,16 @@ index 15f5c66..b608c76 100755
  [ -x $SIM ] || { echo "run ../setup.sh first"; exit 1; }
  O=${PORTOFFSET:-0}
  case "$MODE" in
-@@ -32,7 +38,7 @@ esac
+@@ -35,7 +41,7 @@ esac
  MON=$(cd "${MON:-../seed/system-c}" 2>/dev/null && pwd)
  [ -e "$MON/tenex.sav" ] || { echo "no monitor in ${MON:-../seed/system-c}"; exit 1; }
- BOOTDIR=$MON SYSTAPE=media/boot.dta USERTAPE=media/userland.tap
+ BOOTDIR=$MON SYSTAPE=media/boot.dta USERTAPE=media/userland.tap STUFFTAPE=media/stuffed.tap
 -DCPORT=$((12347+O)) DBUGSW=${DBUGSW:-1}
 +DCPORT=${DCPORT:-$((12347+O))} DBUGSW=${DBUGSW:-1}
  # the CTY's line end, for the do-files shared with SRI-AI (../lib/dumphalt.do,
  # ../userland/test.do)
  CTYNL='\r\n'
-@@ -42,7 +48,7 @@ export MON BOOTDIR SYSTAPE USERTAPE DCPORT DBUGSW CTYNL
+@@ -47,7 +53,7 @@ export STUFFED
  [ "$MODE" != install ] && [ -e $SYSTAPE ] && [ -e $USERTAPE ] &&
      [ "$(cat media/boot-mon 2>/dev/null)" = "$MON" ] || ./mkmedia.sh || exit 1
  if [ -n "$NET" ]; then

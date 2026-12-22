@@ -1575,6 +1575,11 @@ class CageBase:
         """kind 'seed': install the repository's prebuilt image; (ok, message)."""
         return False, 'no seed'
 
+    def install_notes(self, node):
+        """What arpa status says about the installed system (the setting
+        asks for another installation, ...): [text]."""
+        return []
+
     def image_origin(self, node):
         """How the installed system came: e.g. 'from image F', or ''."""
         try:
@@ -2208,6 +2213,13 @@ def imp_view(net, h):
     return None
 
 
+def notes_of(cage, n):
+    try:
+        return list(cage.install_notes(n))
+    except Exception as e:      # must not break status
+        return ['install notes failed: %r' % e]
+
+
 def node_status(net, n):
     r = {'id': n.id, 'name': n.name, 'kind': n.kind, 'config': n.cfgstate,
          'state': n.cfgstate if n.cfgstate in ('planned', 'offline', 'historical') else 'down',
@@ -2230,6 +2242,8 @@ def node_status(net, n):
         if not cage.installed(n):
             r['installed'] = False
             r['evidence'].append('not installed: %s' % cage.not_installed(n))
+        else:
+            r['evidence'] += notes_of(cage, n)
         return r
     r['pid'] = pid
     try:
@@ -2244,6 +2258,7 @@ def node_status(net, n):
     r['state'] = s.get('state', 'unknown')
     r['net'] = s.get('net')
     r['evidence'] += s.get('evidence', [])
+    r['evidence'] += notes_of(cage, n)
     if n.kind == 'host':
         v = imp_view(net, n)
         r['imp_sees_ready'] = v

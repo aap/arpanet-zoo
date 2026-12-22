@@ -40,7 +40,38 @@ class Cage(CageBase):
         e.update({'PDP10KA': self.sim(node), 'PDP10KI': self.sim(node),
                   'DCPORT': node.port('tty'), 'IMPLINK': e['ARPA_IMPLINK'],
                   'HOSTS': e['ARPA_HOSTS_TENEX']})
+        # System C is installed with the stuffed userland (tenex-zoo
+        # userland/stuffed: run.sh install STUFFED=1; it needs the
+        # simulator's patch 0008), unless settings.tenex.stuffed is false.
+        # run.sh reads it only when it installs.
+        if self.wants_stuffed(node):
+            e['STUFFED'] = '1'
         return e
+
+    def wants_stuffed(self, node):
+        """System C with the stuffed userland: the default; settings.tenex.stuffed
+        false gives the plain one.  (SRI-AI, TENEX 1.33: tenex-zoo has no
+        stuffed install for it; SUMEX is not networked.)"""
+        return node.get('system') == 'system-c' and self.net.setting('tenex', 'stuffed', True) is not False
+
+    def has_stuffed(self, node):
+        """The installed packs have the stuffed userland (run.sh install
+        writes media/installed-stuffed; an image carries it)."""
+        return os.path.exists(os.path.join(self.media(node), 'installed-stuffed'))
+
+    def install_notes(self, node):
+        if node.get('system') != 'system-c' or not self.installed(node):
+            return []
+        want, have = self.wants_stuffed(node), self.has_stuffed(node)
+        if want and not have:
+            return ['installed with the plain userland; the stuffed one (EMACS, TENEX BASIC, ...) is '
+                    'System C\'s default now: arpa images fetch --force %s (ready disks) or arpa install %s '
+                    '(what is on the packs now is lost); settings.tenex.stuffed false keeps the plain one '
+                    'and ends this note' % (node.id, node.id)]
+        if have and not want:
+            return ['installed with the stuffed userland, settings.tenex.stuffed is false: '
+                    'arpa install %s for the plain one' % node.id]
+        return []
 
     def build(self, verbose=False):
         z = self.zoo()
@@ -343,10 +374,16 @@ class Cage(CageBase):
         if not os.path.exists(t):
             raise ImageError('no %s (the host table on the packs): install it again' % t)
         members.append(('node/installed-hosts.txt', t))
+        if os.path.exists(os.path.join(m, 'installed-stuffed')):
+            # the mark that the stuffed userland is on the packs (status, a repack)
+            members.append(('media/installed-stuffed', os.path.join(m, 'installed-stuffed')))
         r = subprocess.run(['git', 'rev-parse', '--short=12', 'HEAD'], cwd=self.zoo(), capture_output=True, text=True)
-        return members, {'built_from': {'tenex-zoo': r.stdout.strip() + ' + patches/tenex-zoo.diff',
-                                        'monitor': 'seed/%s' % node.get('system'),
-                                        'host_table_sha256': sha(t)}}
+        built = {'tenex-zoo': r.stdout.strip() + ' + patches/tenex-zoo.diff',
+                 'monitor': 'seed/%s' % node.get('system'),
+                 'host_table_sha256': sha(t)}
+        if os.path.exists(os.path.join(m, 'installed-stuffed')):
+            built['userland'] = 'stuffed (userland/stuffed/MANIFEST, seed/userland-stuffed)'
+        return members, {'built_from': built}
 
     def image_needs(self, node):
         if not os.path.isdir(os.path.join(self.zoo(), '.git')) or not os.path.isdir(self.seed(node)):
@@ -363,7 +400,7 @@ class Cage(CageBase):
         m = self.media(node)
         os.makedirs(m, exist_ok=True)
         # the old packs go first: a half-replaced set must not look installed
-        for f in ('installed-mon', 'boot-mon'):
+        for f in ('installed-mon', 'boot-mon', 'installed-stuffed'):
             if os.path.exists(os.path.join(m, f)):
                 os.unlink(os.path.join(m, f))
         for f in os.listdir(m):
@@ -384,5 +421,7 @@ class Cage(CageBase):
         if sha(self.env(node)['HOSTS']) != sha(os.path.join(node.home, 'installed-hosts.txt')):
             stale = '; its host table differs from this network\'s: arpa up %s, then arpa hosts %s' % (
                 node.id, node.id)
-        return True, '%d files (packs) in %s%s' % (len(packs), m, stale)
+        n = len([f for f in packs if f != 'installed-stuffed'])
+        return True, '%d files (packs%s) in %s%s' % (n, ', stuffed userland' if 'installed-stuffed' in packs else '',
+                                                     m, stale)
 
