@@ -8,6 +8,7 @@ small ARM boards that come with it) it gives
   text= (3.7): capture_output=True is stdout=stderr=PIPE, text= is
   universal_newlines=;
 * http.server.ThreadingHTTPServer (3.7);
+* utf8_locale(): a UTF-8 locale instead of C/POSIX, as 3.7 does (PEP 538);
 * line_buffered(stream): sys.stdout.reconfigure(line_buffering=True) (3.7)
   where there is one, else the same stream wrapped anew.
 
@@ -16,6 +17,7 @@ Everything else arpa needs is in 3.6 (f-strings, dicts in insertion order).
 
 import http.server
 import io
+import os
 import socketserver
 import subprocess
 import sys
@@ -63,6 +65,37 @@ if OLD:
         class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
             daemon_threads = True
         http.server.ThreadingHTTPServer = ThreadingHTTPServer
+
+
+def utf8_locale():
+    """Python 3.7 and later run in a UTF-8 locale when the locale is C or
+    POSIX (PEP 538: an ssh session or cron job without LANG); 3.6 does not,
+    and then reads and writes text files as ASCII, which the description
+    and the logs are not.  On 3.6 with an ASCII locale this sets LC_CTYPE
+    (and LC_ALL, if set) to C.UTF-8 and runs the same program again; the
+    child processes (cages, helpers, tmux) inherit it.  Call it at the start
+    of a program, before anything is read."""
+    if not OLD or os.environ.get('ARPA_LOCALE_COERCED'):
+        return
+    import codecs
+    import locale
+    try:
+        if codecs.lookup(locale.getpreferredencoding(False)).name != 'ascii':
+            return
+    except LookupError:
+        return
+    for loc in ('C.UTF-8', 'C.utf8', 'en_US.UTF-8'):
+        try:
+            locale.setlocale(locale.LC_CTYPE, loc)
+        except locale.Error:
+            continue
+        os.environ['LC_CTYPE'] = loc
+        if os.environ.get('LC_ALL'):
+            os.environ['LC_ALL'] = loc
+        os.environ['ARPA_LOCALE_COERCED'] = '1'
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(sys.executable, [sys.executable] + sys.argv)
 
 
 def line_buffered(stream):

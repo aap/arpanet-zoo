@@ -37,6 +37,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'lib'))
 import compat  # noqa: E402  (Python 3.6: lib/compat.py)
+compat.utf8_locale()
 from netbuild import (Failure, read_wits, write_wits, words_to_net, net_to_words,  # noqa: E402
                       Telnet as NetTelnet, ftp as net_ftp)
 

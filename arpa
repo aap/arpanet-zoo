@@ -74,6 +74,8 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib'))
 import arpazoo as Z  # noqa: E402
+import compat  # noqa: E402
+compat.utf8_locale()     # Python 3.6 in a C locale: UTF-8 as 3.7 does (lib/compat.py)
 import arparemote as R  # noqa: E402
 
 
