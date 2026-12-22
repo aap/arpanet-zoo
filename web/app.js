@@ -675,10 +675,12 @@ function drawGraph() {
     const sel = S.sel === h.id;
     const foreign = h.config === 'foreign';
     const planned = h.config !== 'active' && !foreign;
+    const ext = !!h.external && !planned;
     let bcls = 'box';
     if (foreign) bcls += ' foreign';
     else if (planned) bcls += ' ' + h.config;
-    else if (!v.s || !v.s.pid) bcls += ' down';
+    else if (ext ? v.state !== 'up' : !v.s || !v.s.pid) bcls += ' down';
+    if (ext) bcls += ' external';
     if (v.busy && (v.busy.action === 'up' || v.busy.action === 'down')) bcls += ' busy';
     if (sel) bcls += ' sel';
     const nchar = Math.floor((w - 24) / CW[11.5]);
@@ -693,8 +695,9 @@ function drawGraph() {
     if (addr.length > nchar) addr = `host ${h.address.number} = ${h.address.octal}₈`;
     p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 38}"><title>host number ${h.address.number} (decimal) = ${h.address.octal} octal: IMP ${h.address.imp}, host interface ${h.address.host} (64 × ${h.address.host} + ${h.address.imp})</title>${esc(addr)}</text>`);
     if (h4 > 50) {
-      const wh = foreign ? `segment ${h.segment} · not ours` : whereOf(h) ? `on ${whereOf(h)} · ${shortMachine(h) || '—'}` : shortMachine(h) || '—';
-      p.push(`<text class="det${planned ? ' dim' : ''}${foreign ? ' f-foreign' : ''}" x="${tx}" y="${h._y + 53}">${esc(fit(wh, nchar))}</text>`);
+      const wh = foreign ? `segment ${h.segment} · not ours` : ext ? `EXTERNAL at ${h.link_address}`
+        : whereOf(h) ? `on ${whereOf(h)} · ${shortMachine(h) || '—'}` : shortMachine(h) || '—';
+      p.push(`<text class="det${planned ? ' dim' : ''}${foreign ? ' f-foreign' : ''}${ext ? ' f-external' : ''}" x="${tx}" y="${h._y + 53}">${esc(fit(wh, nchar))}</text>`);
       p.push(`<text class="det${planned ? ' dim' : ''}" x="${tx}" y="${h._y + 68}">${esc(fit(shortOs(h), nchar))}</text>`);
     }
     if (v.s && v.s.net && v.state === 'up' && v.cls !== 'warn') {
@@ -1247,7 +1250,18 @@ function drawSelected() {
     if (t.tty) ports.push(`terminal lines on TCP ${t.tty}`);
     if (t.simh) ports.push(`console: tmux window ${esc(t.id)}`);
     else if (t.cage) ports.push(`window ${esc(t.id)}`);
-    if (!foreign) facts.push(['cage', esc(t.cage || 'none') + (t.local ? ' (local overlay)' : '') + (ports.length ? ' · ' + ports.join(' · ') : '')]);
+    if (t.external) {
+      const L = t.imp_link || {};
+      facts.push(['external', `<span class="f-external">a real machine at ${esc(t.link_address)}</span>, not run here`
+        + (t.native_cage ? ` · its system: cage ${esc(t.native_cage)}` : '')
+        + (L.simh ? ` · its simulator: <code>${esc(L.simh)}</code>` : '')
+        + (L.imp_address ? ` <span class="muted">(${esc(L.imp_address_from || '')})</span>` : '')]);
+    } else if (!foreign) facts.push(['cage', esc(t.cage || 'none') + (t.local ? ' (local overlay)' : '') + (ports.length ? ' · ' + ports.join(' · ') : '')]);
+    if (t.external && s) {
+      const rd = s.imp_sees_ready === true ? `<span class="st-up">IMP ${t.address.imp} sees it ready</span>`
+        : s.imp_sees_ready === false ? `<span class="st-warn">IMP ${t.address.imp} sees it not ready</span>` : 'its IMP cannot be seen';
+      facts.push(['net', rd]);
+    }
     if (s && running) {
       const netw = s.net ? `<span class="${s.net === 'on' ? 'st-up' : 'st-warn'}">${s.net}</span>` : '—';
       const rd = s.imp_sees_ready === true ? `IMP ${t.address.imp} sees it ready` : s.imp_sees_ready === false ? `<span class="st-warn">IMP ${t.address.imp} sees it not ready</span>` : '';
@@ -1297,6 +1311,19 @@ function drawSelected() {
       + `<dl class="facts">${facts.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`
       + `<div class="evidence" title="what can be seen of it from here">${ev.map((e) => `<div>${esc(e)}</div>`).join('')}</div>`
       + `<div class="actions"><span class="lock" title="${esc(why)}">NOT OURS: no boot, halt or console</span>${btns.join('')}</div>`);
+    return;
+  }
+  if (t.external && t.config === 'active') {
+    // a real machine elsewhere: nothing to boot, halt or open here; TELNET and FTP go to it over the net
+    const why = `EXTERNAL: ${t.name} runs on its own machine at ${t.link_address}: no boot, halt or console here`;
+    const tgtUp = v.state === 'up';
+    const w2 = !t.telnet ? 'not a server' : !lxUp ? 'the Linux NCP host is not up' : !tgtUp ? `${t.name} is not up (its IMP does not see it ready)` : '';
+    btns.push(button('TELNET', 'telnet', { disabled: !!w2, title: w2 || `arpa telnet ${t.id}: from ${S.topo.linux} over the ARPANET` }));
+    btns.push(button('FTP', 'ftp', { disabled: !!w2, title: w2 || `arpa ftp ${t.id}: from ${S.topo.linux} over the ARPANET` }));
+    setHTML(body, `<div class="sel-head"><strong>${esc(t.name)}</strong><span class="state st-${v.cls}">${esc(v.word)}</span></div>`
+      + `<dl class="facts">${facts.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`
+      + `<div class="evidence" title="arpa status: what its IMP sees of it">${ev.map((e) => `<div>${esc(e)}</div>`).join('')}</div>`
+      + `<div class="actions"><span class="lock external" title="${esc(why)}">EXTERNAL: no boot, halt or console</span>${btns.join('')}</div>`);
     return;
   }
   if (t.config === 'historical' || (t.config === 'planned' && !running)) {
