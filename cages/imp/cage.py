@@ -84,6 +84,12 @@ class Cage(CageBase):
         return body(old) != body(new)
 
     def stop(self, node, con):
+        # (an IMP that halted, "Unimplemented instruction ... (HLT)", is at sim> already: a
+        # control-E there prints nothing)
+        # (and control-Es typed at it since are only echoed: ^U clears them)
+        if re.search(r'sim> ?(\^E)*$', con.tail(80).rstrip('\r\n')):
+            con.send('\025q\r')
+            return True, 'was at sim> (the IMP had halted); simulator left'
         if not con.simh_prompt(self.wru, tries=2):
             return False, 'no sim> prompt after control-E'
         con.send('q\r')
