@@ -147,11 +147,14 @@ class Cage(CageBase):
         if re.search(r'sim> ?$', tail):
             st = 'halted' if st == 'halted' else 'stopped'
             ev.append('at sim>')
-        m = list(re.finditer(r'NETWORK (ON|OFF), IMP (ON|OFF)', op))
+        # (another job's line may come into the middle of it: "NETWORK ON, IMP O" "RUN <SUBSYS>MAILER"
+        # "N 200130 ..." after a restart)
+        m = list(re.finditer(r'NETWORK (ON|OFF), IMP O(N|FF|[^\n]*\n(N|FF))', op))
         if m:
             last = m[-1]
-            netst = 'on' if last.group(1) == 'ON' and last.group(2) == 'ON' else 'off'
-            ev.append('oplog: "%s"' % last.group(0))
+            imp = last.group(3) or last.group(2)
+            netst = 'on' if last.group(1) == 'ON' and imp == 'N' else 'off'
+            ev.append('oplog: "NETWORK %s, IMP O%s"' % (last.group(1), imp))
         elif st == 'up':
             netst = 'off'
             ev.append('no NETWORK ON yet')
