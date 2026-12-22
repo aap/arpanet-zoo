@@ -12,6 +12,8 @@ import subprocess
 import sys
 import time
 
+import compat  # noqa: F401  (Python 3.6, lib/compat.py)
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 ARPA = os.path.join(os.path.dirname(HERE), 'arpa')
 M36 = 0o777777777777

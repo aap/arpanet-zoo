@@ -25,6 +25,8 @@ import sys
 import threading
 import time
 
+import compat  # noqa: F401  (Python 3.6: subprocess's capture_output=, text=; lib/compat.py)
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARPA = os.path.join(REPO, 'arpa')
 # the console stamper and the log followers (one per node, as long as it runs):
@@ -79,7 +81,7 @@ PACKAGES = {
     'ssh':    ('ssh', 'openssh-client', 'openssh-clients', 'openssh'),
 }
 BASICS = ('tmux', 'git', 'make', 'cc')
-PY_MIN = (3, 7)
+PY_MIN = (3, 6)          # 3.6 with lib/compat.py (Ubuntu 18.04)
 
 
 def packages_line(progs):

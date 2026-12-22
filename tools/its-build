@@ -36,6 +36,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'lib'))
+import compat  # noqa: E402  (Python 3.6: lib/compat.py)
 from netbuild import (Failure, read_wits, write_wits, words_to_net, net_to_words,  # noqa: E402
                       Telnet as NetTelnet, ftp as net_ftp)
 
@@ -315,7 +316,7 @@ def get_files(host, user, files, outdir, workdir, tries=3):
 # ---------------------------------------------------------------------------
 
 def main():
-    sys.stdout.reconfigure(line_buffering=True)
+    sys.stdout = compat.line_buffered(sys.stdout)
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('files', nargs='*', help='recipes (or sources with -m)')

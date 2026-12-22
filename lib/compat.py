@@ -1,0 +1,77 @@
+"""Python 3.6 support: what arpa uses of 3.7 and later, given to 3.6.
+
+Imported for its effect by arpazoo and netbuild before anything else uses
+subprocess.  On 3.7 and later it does nothing.  On 3.6 (Ubuntu 18.04, the
+small ARM boards that come with it) it gives
+
+* subprocess.run / Popen / check_output the keywords capture_output= and
+  text= (3.7): capture_output=True is stdout=stderr=PIPE, text= is
+  universal_newlines=;
+* http.server.ThreadingHTTPServer (3.7);
+* line_buffered(stream): sys.stdout.reconfigure(line_buffering=True) (3.7)
+  where there is one, else the same stream wrapped anew.
+
+Everything else arpa needs is in 3.6 (f-strings, dicts in insertion order).
+"""
+
+import http.server
+import io
+import socketserver
+import subprocess
+import sys
+
+OLD = sys.version_info < (3, 7)
+
+
+def _fix(kw):
+    if kw.pop('capture_output', False):
+        if kw.get('stdout') is not None or kw.get('stderr') is not None:
+            raise ValueError('stdout and stderr arguments may not be used with capture_output.')
+        kw['stdout'] = subprocess.PIPE
+        kw['stderr'] = subprocess.PIPE
+    elif 'capture_output' in kw:
+        del kw['capture_output']
+    if 'text' in kw:
+        t = kw.pop('text')
+        if t is not None:
+            kw['universal_newlines'] = t
+    return kw
+
+
+if OLD:
+    _Popen = subprocess.Popen
+
+    class Popen(_Popen):
+        def __init__(self, *args, **kw):
+            _Popen.__init__(self, *args, **_fix(kw))
+
+    _run = subprocess.run
+
+    def run(*args, **kw):
+        return _run(*args, **_fix(kw))
+
+    _check_output = subprocess.check_output
+
+    def check_output(*args, **kw):
+        return _check_output(*args, **_fix(kw))
+
+    subprocess.Popen = Popen
+    subprocess.run = run
+    subprocess.check_output = check_output
+
+    if not hasattr(http.server, 'ThreadingHTTPServer'):
+        class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+        http.server.ThreadingHTTPServer = ThreadingHTTPServer
+
+
+def line_buffered(stream):
+    """The stream, line-buffered: sys.stdout = line_buffered(sys.stdout)."""
+    if hasattr(stream, 'reconfigure'):
+        stream.reconfigure(line_buffering=True)
+        return stream
+    try:
+        return io.TextIOWrapper(stream.detach(), encoding=stream.encoding, errors=stream.errors,
+                                line_buffering=True)
+    except (AttributeError, ValueError, io.UnsupportedOperation):
+        return stream
