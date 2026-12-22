@@ -32,6 +32,7 @@ import hashlib
 import json
 import lzma
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -358,6 +359,26 @@ def image_name(node):
     return '%s.tar.xz' % node.id
 
 
+def release_name(man, node, release, sha):
+    """The file name of NODE's new image with SHA-256 SHA in RELEASE.  A
+    file name of a release is never used for other content: a checkout with
+    the older images.json would fetch the new file and fail its checksum.
+    So the same content keeps its name; other content for the same release
+    gets the next free name, NODE-2.tar.xz, NODE-3.tar.xz, ... (the older
+    file stays in the release for the older checkouts); a new release
+    starts again from NODE.tar.xz."""
+    base = image_name(node)
+    old = entry_for(man, node)
+    if old is None:
+        return base
+    if old['sha256'] == sha:
+        return old['file']
+    if (old.get('release') or man.get('release')) != release:
+        return base
+    m = re.match(r'^%s(?:-(\d+))?\.tar\.xz$' % re.escape(node.id), old['file'])
+    return '%s-%d.tar.xz' % (node.id, int(m.group(1) or 1) + 1 if m else 2)
+
+
 def pack(net, outdir, names=None, private=False, release=None, manifest=False, say=print):
     """Pack the installed disks of the nodes (default: every active host of
     ours here) into OUTDIR: one NODE.tar.xz each, OUTDIR/images.json (the
@@ -405,11 +426,13 @@ def pack(net, outdir, names=None, private=False, release=None, manifest=False, s
             say('%-12s NOT packed: %s' % (n.name, e))
             ok = False
             continue
-        f = image_name(n)
+        tmp = os.path.join(outdir, '.%s.new' % image_name(n))
+        say('%-12s packing %d files (%s of data)' % (
+            n.name, len(members), _mb(sum(Z.fsize(p) for _, p in members))))
+        write_archive(members, tmp)
+        f = release_name(man, n, release, sha256_file(tmp))
         out = os.path.join(outdir, f)
-        say('%-12s packing %d files (%s of data) into %s' % (
-            n.name, len(members), _mb(sum(Z.fsize(p) for _, p in members)), out))
-        write_archive(members, out)
+        os.replace(tmp, out)
         unpacked = sum(Z.fsize(p) for _, p in members)
         shutil.rmtree(work, ignore_errors=True)
         e = {'node': n.name, 'cage': c.spec, 'system': n.get('system') or None, 'file': f,

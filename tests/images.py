@@ -161,6 +161,16 @@ def run(t):
         result('manifest-of-the-repository', ok, 'duplicate, private or malformed entries')
     except I.ImageError as e:
         result('manifest-of-the-repository', False, str(e))
+    # a file name of a release never gets other content (I.release_name)
+    class Nd:
+        id, name = 'bbn-tenex', 'BBN-TENEX'
+    mf = {'release': 'r1', 'images': [{'node': 'BBN-TENEX', 'file': 'bbn-tenex.tar.xz', 'sha256': 'a' * 64}]}
+    mf2 = {'release': 'r1', 'images': [{'node': 'BBN-TENEX', 'file': 'bbn-tenex-2.tar.xz', 'sha256': 'b' * 64}]}
+    got = (I.release_name(mf, Nd, 'r1', 'a' * 64), I.release_name(mf, Nd, 'r1', 'b' * 64),
+           I.release_name(mf2, Nd, 'r1', 'c' * 64), I.release_name(mf2, Nd, 'r2', 'c' * 64),
+           I.release_name({'images': []}, Nd, 'r1', 'c' * 64))
+    result('release-file-names', got == ('bbn-tenex.tar.xz', 'bbn-tenex-2.tar.xz', 'bbn-tenex-3.tar.xz',
+                                         'bbn-tenex.tar.xz', 'bbn-tenex.tar.xz'), str(got))
 
     class Net:
         def __init__(self, s=None):
