@@ -41,6 +41,20 @@ Teletype, its `status` is NCC 52's own belief (its log, its lamps), with
 an `ncc` field the web page draws, and it uses two UDP ports of its own
 (port class `aux`).
 
+One more cage runs nothing at all: `cages/external` is the cage of an
+*external host*, a real machine elsewhere (a PiDP-10 with its own
+simulator) that is a host of one of our IMPs (doc/design.md, "External
+hosts"; README, "A real machine as a host").  arpa never starts, halts or
+opens it (`start_node`, `stop_node` and the CLI refuse; `up all` and `down
+all` pass over it), and `arpa status` judges it by its IMP's ready line
+(`arpazoo.external_status`), not by its cage.  The cage only passes on what
+the host's own system's cage says, its *native cage* (`"native_cage"` of
+the entry, else the cage the description itself gives the host):
+`telnet_return`, `imp_options`, and the `image_*` methods, so that the
+zoo's copy of the disks (`arpa images fetch HOST`, `arpa list --json`
+`media`, `installed_image`) is where that cage keeps them.  Its marker for
+the rest of arpa is the class attribute `external = True`.
+
 ## Where a host's cage is found
 
 The host entry's `"cage"`:
@@ -146,6 +160,7 @@ defaults are in `lib/arpazoo.py` (`CageBase`).
 | `update_hosts(node, con)` | with the system up: load the generated host table into it without reinstalling; `(ok, message)`; `arpa hosts` then halts and boots it (TENEX: a DUMPER tape, doc/design.md) |
 | `tables = ()`, `hosts_note` | a system whose host table is built in (BBN TENEX 1.29: assembled into the monitor) has no table of arpa's; `arpa hosts` prints its `hosts_note` instead of updating anything |
 | `imp_options(node)` | simh options for the host's interface on its IMP, e.g. `['convert']` for ITS (96-bit leaders converted to IMP 3050's 32-bit ones); a host entry's `"imp_options"` overrides |
+| `external` | True only in `cages/external`: the host is a real machine elsewhere, judged by its IMP; arpa runs nothing for it |
 | `telnet_return(node)` | `"crlf"` (default) or `"crnul"`: how `arpa telnet` sends Return to a host of this cage over the new TELNET protocol (`ncp-telnet -z` is CR NUL); a host entry's `"telnet_return"` and `arpa telnet --crlf/--crnul` override.  The tenex cage says `crnul` (README, "old_telnet") |
 
 On another machine (doc/design.md, Machines) a cage runs unchanged: the

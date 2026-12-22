@@ -175,6 +175,13 @@ the groups); copied through when present: IMP `type`, `place`, `geo`,
 | `halted` | the operating system is down, the simulator still there | TENEX `HALT TENEX`, TOPS-20 `Shutdown complete`, ITS `SHUTDOWN COMPLETE` (or BUGDDT), `sim>` at the end of the console, an IMP status file older than 60 s |
 | `unknown` | the cage could not judge | the exception |
 
+An **external host** (cage `external`, below) has no process here: it is
+`up` (net `on`) when its IMP sees its ready line up (`IMP 2 hi2: host
+ready`), `down` when the IMP's interface is attached but not ready (the
+real machine is off, its simulator has left, or its system has not brought
+the interface up), `unknown` when the IMP does not run or its status file
+is older than a minute.  Its `pid` is always null.
+
 `net` (hosts) is the network as the system itself last reported it: TENEX
 the last `NETWORK ON|OFF, IMP ON|OFF` of its operator's log, TOPS-20 the last
 `[Network on|off, IMP on|off]`, Linux ncpd's last `IMP going up|down`, ELF
@@ -195,11 +202,26 @@ processes looked at; cheap):
                 "address": {"imp", "host", "number", "octal"},
                 "config", "local", "cage", "type", "os", "machine",
                 "server", "user", "new", "table", "note",
-                "ports": {"imp", "host", "tty", "console"}}],
+                "ports": {"imp", "host", "tty", "console"},
+                "external": false, "link_address": null,     (every host of ours)
+                "media", "installed", "installed_image",     (active hosts here: their disks)
+                "native_cage", "imp_link": {...}}],          (external hosts: below)
      "lines": [{"imps": [a, b], "mi": [ka, kb], "ports": [pa, pb], "config", "local", "note"}]}
 
 `config` is `active | planned | offline` (lines also `inactive`: an end is
-not active); `local` = the entry comes from an overlay.  With the shared
+not active); `local` = the entry comes from an overlay.  `ports.imp` is
+the IMP's end of the host's link (UDP, on the IMP's machine), `ports.host`
+the host's end.  `link_address` is the address the IMP's host interface
+sends to when the description gives one (an external host's real
+machine), else null.  `media` is the directory of the host's disks here,
+`installed` whether its cage takes it for installed, `installed_image` the
+provenance of the disks: `{"file", "sha256", "release", "record"}` from
+`run/nodes/ID/installed-image` (written by `arpa images fetch` and `unpack`,
+removed by `arpa install`), null for disks made from scratch.  An external
+host adds `native_cage` (the cage of the system it runs) and `imp_link`:
+`{"imp_address", "imp_address_from", "imp", "hi", "host_port", "imp_port",
+"simh"}`, where `simh` is its simulator's line (`at -u imp
+HOSTPORT:IMPADDRESS:IMPPORT`).  With the shared
 view (below) a foreign node or segment learned over a line has `learned`:
 `{origin, path, hops, via, line, received, version, exported,
 signed_by_origin}`; a segment has `source` (`line` or `file`), and the
@@ -216,7 +238,8 @@ IMP's next status file):
                 "interfaces": {"3": {"host", "ready", "rx", "tx"}}}],
      "hosts": [{"id", "name", "kind": "host", "config", "state", "net",
                 "address": {...}, "pid", "since", "evidence": [...],
-                "imp_sees_ready": true|false|null, "installed": false (only when not)}],
+                "imp_sees_ready": true|false|null, "installed": false (only when not),
+                "external": true, "link_address" (external hosts only)}],
      "lines": [{"imps": [a, b], "state": "up|half|down|planned|inactive", "evidence": [...]}]}
 
 With foreign segments: a foreign node's `state` is one of `seen`,
@@ -417,6 +440,78 @@ nothing of it is started, stopped or opened here.
   web API answers 403; the page shows a NOT OURS mark instead of the
   BOOT/HALT/CONSOLE buttons.  TELNET and FTP to foreign hosts work like to
   ours (they are in every host table).
+
+## External hosts: a real machine on our IMP
+
+There are three ways for something of the network to be elsewhere:
+
+| | a machine we drive (mode A) | somebody else's segment (mode B) | an external host |
+|---|---|---|---|
+| what is elsewhere | some of our IMPs and hosts, on a computer of ours (`machines`) | their IMPs and their hosts | one host of ours, on one of our IMPs |
+| who runs it | our control, over ssh (the agent) | its owner, with their arpa | its owner, by hand: a PiDP-10 booted from its panel, a simulator of their own |
+| what we know of it | everything: the same code judges it there | their export (or what their bridges tell ours) | its entry in our description, and its IMP's view of its ready line |
+| in our host tables, TELNET, FTP | yes | yes | yes |
+| boot, halt, console, install | yes, there | no (`arpa up` says whose it is) | no (`arpa up` says where it runs) |
+| the link | modem lines and host links between machines, at each machine's `address` | joining lines, declared by both | its IMP's host interface, at the host's `link_address` |
+
+An external host is described like any host: name, `imp`, `host`, type,
+nicknames, the host-table flags.  `"cage": "external"` (`cages/external`)
+says arpa does not run it, and `"link_address"` is the IPv4 address of the
+real machine, which the IMP's host interface sends to:
+
+    attach -u hi2 IMPPORT:LINKADDRESS:HOSTPORT          (run/gen/imp2.simh)
+
+The real machine's simulator attaches its IMP interface to the other end,
+`at -u imp HOSTPORT:IMPADDRESS:IMPPORT`, where IMPADDRESS is the address of
+the IMP's machine as the real machine reaches it.  The ports are those of
+the grid (`host-imp` 21000, `imp-host` 20000, `+ 100*host + imp + offset`),
+both on the IMP's machine's offset: an external host's `machine` is its
+IMP's, which is also where its state is judged (that machine's agent reads
+the IMP's status file).  So an external host on an IMP of another machine
+of ours works the same way: the attach is in that IMP's configuration, and
+IMPADDRESS is that machine's.  IMPADDRESS is `"imp_address"` of the entry
+when given, else the address the IMP's machine would send from towards the
+link address (the kernel's route, `ip -4 route get`: with a LAN and a VPN
+the one on the way to the real machine; over ssh for another machine),
+else that machine's `address`.  Several external hosts may share one link
+address (one PiDP-10 that is MIT-AI one day and SU-AI the next, or two
+simulators on one board): their ports differ.
+
+What arpa keeps of the host's own system is its *native cage*
+(`"native_cage"`, written by `arpa external`; else the cage the first
+description file gives the host): how TELNET sends Return to it
+(`telnet_return`), the options of its IMP interface (`imp_options`, e.g.
+ITS's `convert`; `arpa external` writes them into the entry as the cage gave
+them before), and where the zoo keeps a copy of its disks that the real
+machine may take (`media`, `installed_image`; `arpa images fetch HOST`
+works for it).
+
+The state comes from the ready line alone (above, "What the states mean").
+Over UDP the ready line travels only in datagrams: a host's simulator sends
+it when it changes and with every message, so the IMP sees a machine that
+was switched off only if its simulator said so on the way out (ka10-simh
+patch 0010: the KA10's IMP interface drops the line when it is detached, as
+at QUIT); a simulator without that patch, a halted processor at `sim>`, or
+a machine that lost its power or its network stays "ready" for the IMP
+until it is attached again.  The other way round the H316 drops the IMP's
+ready line when it lets go of a host interface (`patches/h316-down.patch`),
+so that a host sees its IMP restart: TENEX says "IMP was down", linux-ncp
+forgets its RFNMs, and ITS, whose MIT interface now sets its IMP error
+flag for it (patch 0009), takes the IMP for crashed and its system job
+brings the interface up again by itself (about two minutes later in our
+tests: ITS's own retry).  A real machine that stays on while the zoo
+restarts its IMP needs those two KA10 patches in its own simulator.
+
+`arpa external HOST ADDRESS` (lib/arpaexternal.py) writes the entry into
+network.local.json (the overlay every profile reads after its first file),
+atomically, keeping the rest of the file; an entry that was there before
+keeps its old values in `"before_external"` for `--remove`; the same call
+again changes nothing; it refuses an unknown or foreign host, an IMP, a
+host that is not active, an address that is not an IPv4 literal, a host
+whose own system runs here (it could not be halted once it is external),
+and a profile whose later overlay would undo it.  It runs `arpa gen`, never
+starts or stops anything: the IMP takes the new address when it is
+restarted.
 
 ## Joining lines through NAT
 

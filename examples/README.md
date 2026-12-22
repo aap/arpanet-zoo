@@ -21,6 +21,12 @@ says what to type.
   `../peers/mit.json` (their `arpa export`; `peers/` is gitignored).  Our
   lines 12-6 and 6-31 become the joining lines.  Without their segment our
   net is cut in two between IMP 12 and IMP 31.
+* `pidp10.json`: MIT-AI as an external host, a real machine (a PiDP-10
+  at the documentation address 192.0.2.10) on our IMP 6, not run by arpa
+  (README, "A real machine as a host"); `arpa external MIT-AI ADDRESS
+  --old-telnet` writes the same into network.local.json with your
+  machine's address.  Its "link_address" may also be written "address"
+  (as in Oscar Vermeulen's arpatest overlays).
 * `no-su-ai.json`: turns SU-AI (WAITS on host 11, IMP 11 STANFORD,
   `cages/waits/README.md`) off, with IMP 16 (AMES) between it and IMP 2
   (SRI), which carry nothing else; for a machine that need not run WAITS

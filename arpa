@@ -381,7 +381,8 @@ def c_graph(net, args):
                 print('  "%s" [shape=ellipse,style=dotted,label="%s\\n%s (offline)"];' % (h.id, h.name, h.octal))
                 continue
             style = ',style=dashed' if not h.active else ''
-            print('  "%s" [shape=ellipse,label="%s\\n%s octal\\n%s"%s];' % (h.id, h.name, h.octal, state(h), style))
+            print('  "%s" [shape=ellipse,label="%s\\n%s octal%s\\n%s"%s];' % (
+                h.id, h.name, h.octal, '\\nexternal at %s' % h.link_address if h.external else '', state(h), style))
             if h.imp in net.impnum:
                 print('  imp%d -- "%s" [label="h%d"%s];' % (h.imp, h.id, h.index, style.replace('style', 'style')))
         for ln in net.lines:
@@ -414,7 +415,8 @@ def c_graph(net, args):
         for idx, h in enumerate(hs):
             last = idx == len(hs) - 1
             print('  %s h%d %-12s %4s  %-10s %s' % ('`--' if last else '+--', h.index, h.name, h.octal,
-                  state(h) or h.cfgstate, h.get('os', '')[:40]))
+                  state(h) or h.cfgstate, (('EXTERNAL at %s: ' % h.link_address if h.external else '') +
+                                           h.get('os', ''))[:40 + (28 if h.external else 0)]))
         print()
     off = [h for h in net.hosts if h.cfgstate == 'offline' or h.imp not in net.impnum]
     for h in off:
