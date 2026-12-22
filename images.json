@@ -8,19 +8,21 @@
    "node": "BBN-TENEX",
    "cage": "tenex",
    "system": "system-c",
-   "file": "bbn-tenex.tar.xz",
-   "size": 1233504,
-   "sha256": "d6fc4db3f1bc4fdfac3de80d7d208d98eadcf402770bd3f1a898cf0a81a1ebf9",
-   "unpacked": 271644643,
+   "file": "bbn-tenex-2.tar.xz",
+   "size": 1818364,
+   "sha256": "9313d14917859e1c96eba198b2815ee114ccb479c0622f8f56331969c05f3a46",
+   "unpacked": 272557043,
    "publish": true,
    "built_from": {
-    "arpanet-zoo": "547da42d344d",
-    "date": "2026-12-04",
-    "tenex-zoo": "b2f12020eda5 + patches/tenex-zoo.diff",
+    "arpanet-zoo": "bbfbcea45061",
+    "date": "2026-12-22",
+    "tenex-zoo": "cc72483cc127 + patches/tenex-zoo.diff",
     "monitor": "seed/system-c",
-    "host_table_sha256": "a1284e9120176bb8"
+    "host_table_sha256": "a1284e9120176bb8",
+    "userland": "stuffed (userland/stuffed/MANIFEST, seed/userland-stuffed)"
    },
-   "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)"
+   "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)",
+   "note": "stuffed userland: System C with 47 more programs built from source on it (EMACS, TENEX BASIC, TECO 1.30, RUNOFF 10, ...: <DOC>STUFFED.INDEX)"
   },
   {
    "node": "MIT-AI",

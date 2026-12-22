@@ -7,7 +7,7 @@ MIT and BBN, carry nine hosts of six kinds:
 
 | Host | Address | System | Hardware |
 |---|---|---|---|
-| BBN-TENEX (BBN-SYSTEM-C, BBNC) | IMP 49 host 3 = 241 = 361 octal | BBN TENEX 1.34.0 (1975) | KA10 with BBN pager, SA-10 and 3330s |
+| BBN-TENEX (BBN-SYSTEM-C, BBNC) | IMP 49 host 3 = 241 = 361 octal | BBN TENEX 1.34.0 (1975), "stuffed": 47 more programs built from source on it, EMACS, TENEX BASIC, TECO 1.30, RUNOFF 10 among them ("What is on BBN-TENEX") | KA10 with BBN pager, SA-10 and 3330s |
 | SRI-AI | IMP 2 host 1 = 66 = 102 octal | SRI-AIC TENEX 1.33.23 (1975) | KA10, RP10 and RP02s |
 | UTAH-20 | IMP 4 host 3 = 196 = 304 octal | TOPS-20AN Release 4 (1980) | KL10 model B, RP06, AN20 |
 | ELF | IMP 49 host 1 = 113 = 161 octal | ELF-I, ISI VOICE (1974) | PDP-11/45 with an ISI IMP interface |
@@ -254,6 +254,48 @@ table.  doc/tenex-build.md.
 By hand: `arpa ftp bbn-tenex`, `login GUEST SECRET 1`, `type i`, `byte 36`,
 `put f FOO.BAR`, `get ...`.
 
+### What is on BBN-TENEX
+
+BBN-TENEX is tenex-zoo's System C with its **stuffed userland**
+(`STUFFED=1 system-c/run.sh install` there): besides the EXEC, MACRO,
+LOADER, TECO, SNDMSG, TELNET and FTP of the plain install, 47
+programs of 1970-77, each built from source on this TENEX and checked on
+it.  `TYPE <DOC>STUFFED.INDEX` lists them; `TYPE <DOC>NAME.TXT` tells what
+one is and how to use it.  Some of them:
+
+* **EMACS** (EMACS 133 on ITS TECO 886): `EMACS` at the EXEC.  `^X ^V`
+  visits a file, `^X ^S` saves, `^X ^Z` goes back to the EXEC (`CONTINUE`
+  returns), Meta is Altmode.  It draws a VT52 screen: **xterm** has a VT52
+  mode, which EMACS switches on and off itself, so `arpa telnet bbn-tenex`
+  in an xterm is all; on other terminals (tmux, GNOME Terminal, most
+  others) `arpa telnet --vt52 bbn-tenex` runs the TELNET through
+  `tools/vt52ansi.py`, which turns the VT52 sequences into ANSI ones.
+  `arpa telnet` sends Return as CR NUL to a TENEX and answers its `DONT
+  BINARY` ("How `arpa telnet` sends Return", below): EMACS needs both.
+* **TENEX BASIC**: `TBASIC`, then `FILE/G` compiles and runs `FILE.BAS`,
+  `/SAV/BIN=FILE` saves it as a program, `FILE/D` runs it under its
+  debugger; `TYPE <DOC>TBASIC.HELP`.
+* **Two TECOs** besides EMACS's: `TECO` is now TECO 1.30 (26 Jan 1976,
+  version 2 over the plain install's 1.29; `TECO129` is that 1.29 rebuilt
+  from source), `STECO` SUMEX-AIM's TECO 10.30 of 1977; `ITECO` is ITS
+  TECO 886, EMACS's engine, by itself.
+* `RUNOFF10` (RUNOFF 10, `OUT.MEM=IN.RNO`), `TELN76` (SUMEX TELNET 3.6),
+  `DO` (to-do lists), `SIGN` (banners), `SJ` (the SYSJOB communicator),
+  SOS from source, the SUMEX operator's tools.
+
+`arpa test tenex-stuffed` logs in over TELNET and runs TENEX BASIC,
+RUNOFF10, DO and EMACS (through `arpa telnet` itself).  To install the
+plain System C instead, give `"settings": {"tenex": {"stuffed": false}}`
+in `network.local.json` and `arpa install bbn-tenex` (the release's image
+is the stuffed one).  A BBN-TENEX installed before the stuffed one became
+the default keeps working as it is; `arpa status bbn-tenex` says that it
+has the plain userland and how to get the other: `arpa images fetch
+--force bbn-tenex` (the ready disks, seconds) or `arpa install bbn-tenex`
+(about 80 seconds); both replace the packs, so whatever you have put on
+them is lost.  SRI-AI (TENEX 1.33) stays plain: tenex-zoo installs the
+stuffed userland on System C only (its programs were built and checked on
+1.34).
+
 | Command | |
 |---|---|
 | `arpa list [--json]` | the nodes, addresses, ports (static) |
@@ -265,7 +307,7 @@ By hand: `arpa ftp bbn-tenex`, `login GUEST SECRET 1`, `type i`, `byte 36`,
 | `arpa up [NODE...\|all]`, `arpa down [--force] [NODE...\|all]` | start, halt properly |
 | `arpa console NODE` | the simulator console (tmux; control-B d detaches) |
 | `arpa tty NODE` | a terminal line of the host (telnet to its port) |
-| `arpa telnet [--crlf\|--crnul] HOST`, `arpa ftp HOST` | from the Linux host over the net (FTP commands: `login`, `put`, `get`, `dir`, `bye` ...); how TELNET sends Return: below |
+| `arpa telnet [--crlf\|--crnul] [--vt52] HOST`, `arpa ftp HOST` | from the Linux host over the net (FTP commands: `login`, `put`, `get`, `dir`, `bye` ...); how TELNET sends Return: below; `--vt52`: through `tools/vt52ansi.py`, for EMACS on a terminal without VT52 mode |
 | `arpa log [-n N] [-f] [NODE...]` | consoles and operator logs, merged, with times |
 | `arpa images [list]`, `arpa images fetch [--force] [NODE...]` | the ready disks of a release: what there is, and download, check and install them (below) |
 | `arpa images pack [--release TAG] [--manifest] [--private] DIR [NODE...]`, `arpa images unpack DIR` | the installed disks as release files (the owner, "Making a release"); a pack directory of your own installed elsewhere |
@@ -945,7 +987,7 @@ QuickStart's hash) and what it needs.  `arpa images list` shows them
 against this configuration:
 
     NODE         KIND     IMAGE                        STATE
-    BBN-TENEX    disk     bbn-tenex.tar.xz 1.2 MB      available: arpa images fetch bbn-tenex
+    BBN-TENEX    disk     bbn-tenex-2.tar.xz 1.8 MB    available: arpa images fetch bbn-tenex
     SRI-AI       disk     sri-ai.tar.xz 1.1 MB         available: arpa images fetch sri-ai
     UTAH-20      disk     utah-20.tar.xz 2.8 MB        available: arpa images fetch utah-20
     ELF          seed     -                            not installed: arpa images fetch elf (its prebuilt image is in the repository ...)
@@ -967,7 +1009,10 @@ is installed already (`--force` replaces its disks; what is on them is
 lost) or running.  `--keep` keeps the downloaded file.
 
 * **TENEX** (BBN-TENEX, SRI-AI): the packs as `arpa install` leaves them,
-  with the default network's host table on them.  They go into the
+  with the default network's host table on them; BBN-TENEX's with the
+  stuffed userland ("What is on BBN-TENEX"; `bbn-tenex-2.tar.xz` since 22
+  December 2026, `bbn-tenex.tar.xz` beside it is the plain one that older
+  checkouts fetch).  They go into the
   tenex-zoo checkout, so `arpa build` first.  With another table (an
   overlay of yours with more hosts) `arpa status` says the table is stale:
   `arpa hosts NODE` loads yours.
@@ -1066,6 +1111,19 @@ file the release does not have yet gets a 404):
     gh release edit images-2026-12-04 --repo aap/arpanet-zoo \
         --notes 'Ready-to-run disks for arpa images fetch (README, "Prebuilt images"): BBN-TENEX, SRI-AI, MIT-MULTICS, UTAH-20 (DEC TOPS-20AN V4), MIT-DMS, MIT-AI, MIT-ML (ITS from Oscar Vermeulen'"'"'s ARPANET reconstruction, github.com/obsolescence/arpanet), SU-AI (WAITS from the same, with [NET,SYS] from SAILDART).  SHA256SUMS lists the files.'
     git push            # (master, with the commit that changed images.json)
+
+On 22 December 2026 BBN-TENEX's image was replaced by the stuffed System
+C in the same release.  A file name of a release never gets other content
+(a checkout with the older `images.json` would fetch it and fail the
+checksum): `pack` keeps the name of an unchanged image, gives a changed
+one in the same release the next free name, `NODE-2.tar.xz`,
+`NODE-3.tar.xz`, ..., and starts from `NODE.tar.xz` again in a new
+release.  So the old `bbn-tenex.tar.xz` stays in the release for the older
+checkouts, and `SHA256SUMS` lists both:
+
+    gh release upload images-2026-12-04 --repo aap/arpanet-zoo --clobber \
+        /var/tmp/arpanet-zoo-release3/bbn-tenex-2.tar.xz \
+        /var/tmp/arpanet-zoo-release3/images.json /var/tmp/arpanet-zoo-release3/SHA256SUMS
 
 A new release from scratch is made the same way with `gh release create
 TAG --repo aap/arpanet-zoo --target master --title ... --notes ... DIR/*`
