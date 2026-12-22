@@ -13,14 +13,16 @@
              "patches/0004-KL10-AN20-IMP-interface-TOPS-20AN-device-AN.patch",
              "patches/0005-IMP-with-the-IMP-emulator-only-the-device-unit-takes.patch",
              "patches/0006-IMP-the-WAITS-interface-as-IMPSER-drives-it.patch",
-             "patches/0007-IMP-WAITS-interface-tell-a-restarted-IMP-that-the-ho.patch", "patches/0008-KA10-JSA-ORCBM-and-DFN-can-be-restarted-after-a-faul.patch"],
+             "patches/0007-IMP-WAITS-interface-tell-a-restarted-IMP-that-the-ho.patch", "patches/0008-KA10-JSA-ORCBM-and-DFN-can-be-restarted-after-a-faul.patch",
+             "patches/0009-IMP-MIT-interface-the-IMP-error-flag-when-the-IMP-s-.patch",
+             "patches/0010-IMP-the-host-s-ready-line-drops-when-the-simulator-l.patch"],
       "make": ["pdp10-ka", "pdp10-ki", "pdp10-kl"],
-      "note": "PDP-10 simulators: aap's branch fable/imp with the four KL10/AN20 commits of the TOPS-20 work and the three IMP commits of the WAITS work (0005 for every host in NCP mode, 0006-0007 the WAITS interface)"
+      "note": "PDP-10 simulators: aap's branch fable/imp with the four KL10/AN20 commits of the TOPS-20 work and the three IMP commits of the WAITS work (0005 for every host in NCP mode, 0006-0007 the WAITS interface), 0008 the KA10's JSA/ORCBM/DFN restart, 0009 ITS sees its IMP restart (the MIT interface's IMP error flag), 0010 a host's ready line drops when its simulator lets go"
     },
     "open-simh": {
       "git": "https://github.com/open-simh/simh", "ref": "87eb7d5e",
       "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/h316-status.patch", "patches/h316-idle.patch", "patches/h316-idle-rtc.patch", "patches/h316-ready.patch", "patches/h316-repeat.patch", "patches/h316-ncc.patch",
-                "patches/pdp11-ii.patch"],
+                "patches/pdp11-ii.patch", "patches/h316-down.patch"],
       "make": ["h316", "pdp11"], "makeargs": ["TESTS=0"],
       "note": "H316 (the IMPs, idling in their background loop, and the NCC 52 machine of cages/ncc with its panel and log printer) and PDP-11 (ELF, with the ISI/ANTS IMP interface II)"
     },

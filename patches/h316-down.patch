@@ -1,0 +1,50 @@
+The IMP's ready line drops toward its hosts when the H316 lets go of a host
+interface (the IMP stopped, or restarted): a datagram with the end-of-message
+flag and without the ready flag.  The host then sees the IMP go down and
+come up again: ITS (with ka10-simh patch 0009) cycles its interface, TENEX
+says "IMP was down", linux-ncp forgets its RFNMs.  And udp_send sends a
+packet in one write when the simulation is not running (at DETACH and QUIT):
+TMXR put each byte on the wire as it was buffered then, a one-byte datagram
+for every byte, and recursed until the simulator crashed.  arpanet-zoo, Dec
+2026 (the same change to udp_send is in ka10-simh patch 0010).
+
+--- a/H316/h316_hi.c
++++ b/H316/h316_hi.c
+@@ -927,6 +927,18 @@
+   // with its phone line unplugged.
+   t_stat ret;  uint16 line = uptr->hline;
+   if ((uptr->flags & UNIT_ATT) == 0) return SCPE_OK;
++  //   The IMP lets go of the line (it is stopped, or restarted): its ready
++  // line drops, as on the real interface when the IMP halts.  Over UDP the
++  // host learns that only from a datagram, so one goes out (end of message,
++  // no ready flag) unless the line is cross-patched.  The host's interface
++  // then sees the IMP go down and come up again with the new IMP: ITS's MIT
++  // interface sets its IMP error flag and ITS cycles the interface, TENEX's
++  // BBN interface says "IMP was down", linux-ncp's ncpd forgets the RFNMs
++  // it waited for.  Before, a host saw nothing of a restart of its IMP.
++  if ((PHIDB(line)->link != NOLINK) && !PHIDB(line)->iloop) {
++    uint16 tmp = PFLG_FINAL;
++    udp_send(PDEVICE(line), PHIDB(line)->link, &tmp, 1);
++  }
+   ret = udp_release(PDEVICE(line), PHIDB(line)->link);
+   if (ret != SCPE_OK) return ret;
+   PHIDB(line)->link = NOLINK;  uptr->flags &= ~UNIT_ATT;
+--- a/H316/h316_udp.c
++++ b/H316/h316_udp.c
+@@ -316,6 +316,16 @@
+   for (i = 0;  i < count;  ++i)  pkt.data[i] = htons(*pdata++);
+   pktlen = UDP_HEADER_LEN + count*sizeof(uint16);
+ 
++  //   Not running (a datagram sent from ATTACH, DETACH or at the end, such
++  // as the ready line dropping when the simulator lets go of the link): TMXR
++  // puts each byte on the wire as soon as it is buffered then, which on a
++  // datagram line is a datagram for each byte, and it recursed until the
++  // simulator crashed.  The packet goes out in one write instead.
++  if (!sim_is_running && udp_lines[link].sock != INVALID_SOCKET && udp_lines[link].conn) {
++    if (sim_write_sock (udp_lines[link].sock, (const char *)&pkt, pktlen) != pktlen)
++      sim_debug(IMP_DBG_UDP, dptr, "link %d - packet not sent (not running)\n", link);
++    return SCPE_OK;
++  }
+   // Send it and we're outta here ...
+   iret = tmxr_put_packet_ln (&udp_lines[link], (const uint8 *)&pkt, (size_t)pktlen);
+   //   A UDP link has no carrier: when nobody listens at the other end the
