@@ -184,6 +184,19 @@ def main():
         x = w.look()
         check('nothing-learned', not x['segments'] and [2, 'b'] in x['imps'] and 'SRI-AI' not in x['tenex'],
               'segments %s' % x['segments'])
+        # ---------------------------------------------------------------- what a border entry keeps
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
+        import arpaview
+        c = arpaview.clean_export({'segment': 'b', 'imps': [{'number': 12}], 'hosts': [], 'border': [
+            {'imps': [12, 6], 'mi': 2, 'via': {'id': 'x', 'listen': 4112}, 'address': '192.0.2.1', 'port': 1},
+            {'imps': [12, 7], 'mi': 'two'}, {'imps': [12, 8], 'mi': 9}]}, lambda m: None)
+        check('border-keeps-mi', c['border'] == [{'imps': [12, 6], 'via': {'id': 'x', 'listen': 4112}, 'mi': 2},
+                                                {'imps': [12, 7], 'via': None}, {'imps': [12, 8], 'via': None}],
+              repr(c['border']))
+    except Exception as e:           # (the finally's exit would hide it)
+        import traceback
+        traceback.print_exc()
+        check('no-exception', False, repr(e))
     finally:
         bad = [n for n, ok in RESULTS if not ok]
         if not bad:

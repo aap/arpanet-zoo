@@ -536,7 +536,10 @@ def clean_export(exp, warn):
               and len(l['imps']) == 2 and all(isinstance(x, int) for x in l['imps'])]
     return {'format': 'arpanet-zoo-segment', 'segment': exp.get('segment'), 'description': exp.get('description'),
             'exported': exp.get('exported'), 'contact': exp.get('contact'), 'imps': imps, 'hosts': hosts,
-            'lines': lines, 'border': [{'imps': l['imps'], 'via': l.get('via')} for l in border], 'udp': {}}
+            'lines': lines, 'border': [dict({'imps': l['imps'], 'via': l.get('via')},
+                                            # (their modem line number: BBN-NCC's table of lines)
+                                            **({'mi': l['mi']} if type(l.get('mi')) is int and 1 <= l['mi'] <= 5
+                                               else {})) for l in border], 'udp': {}}
 
 
 def import_learned(net, imps, hosts, lines_cfg):
