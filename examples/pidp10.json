@@ -1,0 +1,7 @@
+{
+  "note": "A real machine as a host (README, \"A real machine as a host\"): MIT-AI, host 2 of IMP 6 (0206), is a PiDP-10 at 192.0.2.10 running ITS in its own simulator, booted from its own front panel; the zoo runs IMP 6 and does not start or stop MIT-AI.  arpa external MIT-AI 192.0.2.10 --old-telnet writes the same into network.local.json (and prints the line for the PiDP-10's simulator: at -u imp 21206:ZOO-ADDRESS:20206 at port offset 0).  \"imp_options\": the ITS interface's conversion of leaders on IMP 6's hi3, as the its cage gives it; \"native_cage\": what runs there (where the zoo keeps the disks the Pi may copy).  \"address\" instead of \"link_address\" is taken too (Oscar Vermeulen's arpatest overlays).",
+  "hosts": [
+    {"name": "MIT-AI", "cage": "external", "link_address": "192.0.2.10", "imp_options": ["convert"],
+     "native_cage": "its", "old_telnet": true}
+  ]
+}
