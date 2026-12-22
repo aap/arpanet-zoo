@@ -381,9 +381,12 @@ class Cage(CageBase):
         built = {'tenex-zoo': r.stdout.strip() + ' + patches/tenex-zoo.diff',
                  'monitor': 'seed/%s' % node.get('system'),
                  'host_table_sha256': sha(t)}
+        meta = {'built_from': built}
         if os.path.exists(os.path.join(m, 'installed-stuffed')):
             built['userland'] = 'stuffed (userland/stuffed/MANIFEST, seed/userland-stuffed)'
-        return members, {'built_from': built}
+            meta['note'] = 'stuffed userland: System C with 47 more programs built from source on it ' \
+                           '(EMACS, TENEX BASIC, TECO 1.30, RUNOFF 10, ...: <DOC>STUFFED.INDEX)'
+        return members, meta
 
     def image_needs(self, node):
         if not os.path.isdir(os.path.join(self.zoo(), '.git')) or not os.path.isdir(self.seed(node)):
