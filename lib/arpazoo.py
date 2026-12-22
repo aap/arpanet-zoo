@@ -1222,6 +1222,23 @@ class Console:
         return False
 
 
+def _controlling_tty():
+    """(in the child, after setsid) stdin, the pty, becomes the controlling
+    terminal.  A simh built without SDL (no libsdl2-dev) makes its WRU
+    character the terminal's VINTR and stops on the SIGINT that the line
+    discipline sends to the terminal's foreground process group; without a
+    controlling terminal there is none, the character is swallowed and the
+    simulator never stops (arpa images fetch mit-ai's private boot on a
+    machine without SDL: "no sim> prompt").  Built with SDL, simh reads the
+    character itself and this changes nothing."""
+    import fcntl
+    import termios
+    try:
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    except OSError:
+        pass
+
+
 class PtyConsole:
     """A simulator run on a pseudo-terminal, with the methods of Console that
     a cage's dialogues use, for a private boot before the node has a window
@@ -1235,7 +1252,7 @@ class PtyConsole:
         self.logf = open(log, 'wb')
         self.master, slave = pty.openpty()
         self.p = subprocess.Popen(argv, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
-                                  start_new_session=True, close_fds=True)
+                                  start_new_session=True, close_fds=True, preexec_fn=_controlling_tty)
         os.close(slave)
         self.pos = 0
         threading.Thread(target=self._read, daemon=True).start()
