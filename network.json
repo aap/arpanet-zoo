@@ -15,7 +15,7 @@
              "patches/0006-IMP-the-WAITS-interface-as-IMPSER-drives-it.patch",
              "patches/0007-IMP-WAITS-interface-tell-a-restarted-IMP-that-the-ho.patch", "patches/0008-KA10-JSA-ORCBM-and-DFN-can-be-restarted-after-a-faul.patch",
              "patches/0009-IMP-MIT-interface-the-IMP-error-flag-when-the-IMP-s-.patch",
-             "patches/0010-IMP-the-host-s-ready-line-drops-when-the-simulator-l.patch"],
+             "patches/0010-IMP-the-host-s-ready-line-drops-when-the-simulator-l.patch", "patches/0011-PDP10-the-program-counter-is-linked-as-kx10_pc-not-P.patch"],
       "make": ["pdp10-ka", "pdp10-ki", "pdp10-kl"],
       "note": "PDP-10 simulators: aap's branch fable/imp with the four KL10/AN20 commits of the TOPS-20 work and the three IMP commits of the WAITS work (0005 for every host in NCP mode, 0006-0007 the WAITS interface), 0008 the KA10's JSA/ORCBM/DFN restart, 0009 ITS sees its IMP restart (the MIT interface's IMP error flag), 0010 a host's ready line drops when its simulator lets go"
     },
