@@ -136,6 +136,8 @@ def main():
     check('IMP silent', c.sent[-1] == ('ncc', [C.FINAL]) and not c.imp_ready, 'not ready after 5 s of nothing')
     C.time = time
 
+    joining_line()
+
     h316 = sys.argv[1] if len(sys.argv) > 1 else ''
     if h316 and os.access(h316, os.X_OK) and b'NCC_PANEL_STATUS' in open(h316, 'rb').read():
         ncc52(h316, msgs)
@@ -144,6 +146,37 @@ def main():
     ok = sum(1 for _, o in RESULTS if o)
     print('%d/%d PASS' % (ok, len(RESULTS)))
     return 0 if ok == len(RESULTS) else 1
+
+
+def joining_line():
+    """NCC 52's configuration in a segment that another segment joins
+    (profile playground-server, a laptop's IMP 12 on the line 12-6): the
+    other segment's IMP is one NCC 52 sums up, and the joining line is in its
+    table of lines (else it logs "IMP 12: MODEM 2 CONNECTED TO IMP 6" at
+    every report)."""
+    sys.path.insert(0, os.path.join(REPO, 'lib'))
+    import arpazoo as Z
+    with tempfile.TemporaryDirectory(prefix='arpa-ncc-test-', dir=os.environ.get('TMPDIR', '/var/tmp')) as t:
+        os.environ['ARPA_RUN'] = os.path.join(t, 'run')
+        exp = {'format': 'arpanet-zoo-segment', 'segment': 'laptop', 'exported': '2026-12-22 03:00',
+               'imps': [{'number': 12, 'name': 'IMP 12', 'site': 'ILLINOIS', 'state': 'active'}],
+               'hosts': [{'name': 'LINUX-LAPTOP', 'imp': 12, 'host': 1, 'server': True, 'user': True,
+                          'new': True, 'state': 'active'}],
+               'lines': [], 'border': [{'imps': [12, 6], 'mi': 2, 'address': '192.0.2.1', 'port': 11212}]}
+        json.dump(exp, open(os.path.join(t, 'laptop.json'), 'w'))
+        json.dump({'foreign': {'laptop': {'file': os.path.join(t, 'laptop.json'), 'imps': [12]}}},
+                  open(os.path.join(t, 'over.json'), 'w'))
+        profiles, _ = Z.load_profiles()
+        files = [f for f in Z.profile_files('playground-server', profiles) if not f.endswith('network.local.json')]
+        net = Z.Net(files + [os.path.join(t, 'over.json')])
+        node = net.find('bbn-ncc')
+        cfg = net.cage(node).config(node)
+        check('ncc joining line', 'IMP/modem 6/1-12/2' in cfg,
+              ' '.join(l for l in cfg.split('\n') if l.startswith('; line ')))
+        live = [l for l in cfg.split('\n') if 'live here' in l][0]
+        check('ncc foreign IMP', '12' in live.split('live here: ')[1].split(')')[0].split(', ')
+              and 'deposit %o 4' % (0o245 + 12) not in cfg.split('\n'),
+              [l for l in cfg.split('\n') if 'live here' in l][0])
 
 
 def ncc52(h316, msgs):

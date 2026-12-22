@@ -152,12 +152,16 @@ class Cage(CageBase):
             if not imp.active:
                 continue
             for k, peer, pk, ln in self.net.lines_of(imp):
+                p = self.net.impnum.get(peer)
+                if pk is None and p is not None and p.foreign:
+                    # a joining line: the other segment's end, from its description (border "mi")
+                    b = self.net.border_decl(p, imp.number)
+                    pk = b.get('mi') if b else None
                 key = tuple(sorted(((imp.number, k), (peer, pk))))
                 if key in seen or k is None or pk is None:
                     continue
                 seen.add(key)
-                p = self.net.impnum.get(peer)
-                if not (p is not None and p.active and self.net.line_active(ln)):
+                if not (p is not None and (p.active or p.foreign) and self.net.line_active(ln)):
                     continue
                 (ia, ka), (ib, kb) = key
                 if ia > 31 or ib > 31 or len(words) >= NLINES:
@@ -178,7 +182,8 @@ class Cage(CageBase):
     def config(self, node):
         conv, sim = self.ports(node)
         words, left = self.modlns(node)
-        imps = [i.number for i in self.net.imps if i.active and i.number <= 31]
+        # (the IMPs of the other segments too: their reports come here as well, and their joining lines)
+        imps = [i.number for i in self.net.imps if (i.active or i.foreign) and i.number <= 31]
         nitp = max(imps or [1])
         t = time.localtime()
         ips = int(self.s('ips', IPS))
