@@ -13,7 +13,8 @@
   arpa down [--force] [NODE...|all]  halt the systems properly, then the IMPs
   arpa console NODE                attach to the node's simulator console (C-b d detaches)
   arpa tty NODE                    a terminal line of the host (telnet to its port)
-  arpa telnet HOST                 TELNET to HOST over the ARPANET, from the Linux NCP host
+  arpa telnet [--vt52] HOST        TELNET to HOST over the ARPANET, from the Linux NCP host
+                                   (--vt52: VT52 screens, EMACS on TENEX, on a terminal without VT52 mode)
   arpa ftp HOST                    FTP to HOST from the Linux NCP host (commands on stdin)
   arpa log [-n N] [-f] [NODE...]   operator logs and consoles, merged, with times
   arpa images [list]               the prebuilt disk images (images.json): available, fetched, installed
@@ -692,8 +693,14 @@ def linux_node(net):
 
 
 def c_telnet(net, args, prog='ncp-telnet'):
+    if prog == 'ncp-telnet' and '--vt52' in args:
+        # EMACS on TENEX draws with VT52 sequences (xterm has that mode):
+        # tools/vt52ansi.py turns them into ANSI for the other terminals
+        rest = [a for a in args if a != '--vt52']
+        tr = os.path.join(Z.REPO, 'tools', 'vt52ansi.py')
+        os.execv(sys.executable, [sys.executable, tr, os.path.join(Z.REPO, 'arpa'), 'telnet'] + rest)
     if len(args) < 1:
-        Z.die('usage: arpa telnet [--crlf|--crnul] [CLIENT-OPTIONS] HOST' if prog == 'ncp-telnet' else 'usage: arpa ftp [CLIENT-OPTIONS] HOST')
+        Z.die('usage: arpa telnet [--crlf|--crnul] [--vt52] [CLIENT-OPTIONS] HOST' if prog == 'ncp-telnet' else 'usage: arpa ftp [CLIENT-OPTIONS] HOST')
     target = net.find(args[-1])
     if target.kind != 'host':
         Z.die('%s is not a host' % target)

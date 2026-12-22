@@ -1307,6 +1307,119 @@ class Test:
                     s.close()
         self.result(name, not why, '; '.join(why))
 
+    def t_tenex_stuffed(self, dst):
+        """The stuffed userland of System C (tenex-zoo userland/stuffed, the
+        default install of BBN-TENEX): <DOC>STUFFED.INDEX names the programs;
+        TENEX BASIC compiles and runs a two-line program, RUNOFF10 formats a
+        small file (both sent by FTP), DO adds a line to a list; and EMACS,
+        over `arpa telnet` itself (the merged ncp-telnet: it answers TENEX's
+        DONT BINARY, and Return goes as CR NUL): a file visited, two lines
+        typed, saved with ^X ^S, ^X ^Z back to the EXEC, the file typed with
+        no extra blank line between the lines."""
+        name = 'tenex-stuffed'
+        why = []
+        d = os.path.join(self.out, 'stuffed-' + dst.id)
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, 'zoob.bas'), 'w').write('10 PRINT "ZOO BASIC";6*7\n20 END\n')
+        open(os.path.join(d, 'zoor.rno'), 'w').write(
+            '.PAGE SIZE 20,60\n.CENTER;ZOO RUNOFF\n.SKIP 1\n.PARAGRAPH\n'
+            'THESE WORDS ARE FILLED\nBY RUNOFF TEN.\n')
+        cmds = ('login GUEST SECRET 1\nput zoob.bas ZOOB.BAS\nput zoor.rno ZOOR.RNO\nbye\n')
+        c = self.net.cage(self.linux)
+        r = subprocess.run(c.client(self.linux, 'ncp-ftp', dst, ['-t', '120']), input=cmds, cwd=d,
+                           capture_output=True, text=True, timeout=600, env=dict(os.environ, NCP=c.socket(self.linux)))
+        open(self.log(name + '-ftp'), 'w').write(cmds + '----\n' + r.stdout + r.stderr)
+        arpa = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'arpa')
+        s = Pty([arpa, 'telnet', dst.id], dict(os.environ, TERM='xterm'), self.log(name))
+
+        def cmd(line, want, t=60, what=None):
+            s.send(line + '\r')
+            if not s.expect(want, t):
+                why.append(what or '%s: no %r' % (line, want))
+                return False
+            return True
+
+        def exec_prompt(t=30):
+            return s.expect(r'\n@\s*$|\n@', t)
+        try:
+            e = self.tenex_login_only(s)
+            if e:
+                why.append(e)
+                return
+            cmd('TYPE <DOC>STUFFED.INDEX', r'EMACS[\s\S]*\n@', 60, '<DOC>STUFFED.INDEX: no EMACS in it')
+            idx = s.buf
+            for p in ('TBASIC', 'RUNOFF10', 'TECO'):
+                if p not in idx:
+                    why.append('<DOC>STUFFED.INDEX does not name %s' % p)
+            s.settle(1)
+            # TENEX BASIC: compile and go
+            if cmd('TBASIC', r'\*', 30, 'TBASIC did not start'):
+                cmd('ZOOB/G', r'ZOO BASIC\s+42', 60, 'TBASIC: ZOOB/G did not print ZOO BASIC 42')
+                s.expect(r'Program halted', 30)
+                exec_prompt()
+            s.settle(2)
+            # RUNOFF 10: a .MEM from the .RNO, typed
+            if cmd('RUNOFF10', r'\*', 30, 'RUNOFF10 did not start'):
+                cmd('ZOOR.MEM=ZOOR.RNO', r'ZOOR\s+\d+ pages?', 60, 'RUNOFF10 did not format ZOOR.RNO')
+                s.expect(r'\*', 10)
+                s.send('\003')
+                exec_prompt()
+                s.settle(2)
+                cmd('TYPE ZOOR.MEM', r'ZOO RUNOFF[\s\S]*THESE WORDS ARE FILLED BY RUNOFF TEN\.', 30,
+                    'ZOOR.MEM is not the formatted text')
+            s.settle(2)
+            # DO: a dated line into ZOO.LIST
+            s.send('DO\r')
+            s.settle(3)
+            s.send('ZOO ')
+            s.settle(2)
+            s.send('feed the tenex\r')
+            s.settle(3)
+            cmd('TYPE ZOO.LIST', r'\d\d/\d\d/\d\d \d\d:\d\d\s+FEED THE TENEX', 30, 'DO: no line in ZOO.LIST')
+            s.settle(2)
+            # EMACS over arpa telnet, on a new file (the EXEC's DELETE of a file
+            # that is not there waits on its "?": a name of this run instead)
+            em = 'EMZ%d' % (int(time.time()) % 100000)
+            if not cmd('EMACS', r'EMACS Editor, version 133', 90, 'EMACS did not start'):
+                return
+            s.settle(3)
+            s.send('\030\026')                                   # ^X ^V: visit a file
+            if not s.expect(r'Visit File', 30):
+                why.append('EMACS: no "Visit File" after ^X ^V')
+            if not s.expect(r'EMACS  \(Fundamental\)', 30):
+                why.append('EMACS: no mode line "EMACS  (Fundamental)"')
+            s.send(em + '.TXT\r')
+            if not s.expect(r'\(New File\)', 30):
+                why.append('EMACS: %s.TXT not visited as a new file' % em)
+            s.settle(2)
+            s.send('EDITED OVER ARPA TELNET\r')
+            s.send('SECOND LINE')
+            s.settle(2)
+            s.send('\030\023')                                   # ^X ^S: save
+            if not s.expect(r'Written: .*%s\.TXT' % em, 30):
+                why.append('EMACS: ^X ^S did not write %s.TXT' % em)
+            s.settle(2)
+            s.send('\030\032')                                   # ^X ^Z: back to the EXEC
+            s.settle(3)
+            s.send('\r')
+            s.settle(1)
+            s.send('TYPE %s.TXT\r' % em)
+            if not s.expect(r'EDITED OVER ARPA TELNET\r?\nSECOND LINE', 30):
+                why.append('%s.TXT is not the two lines as typed (Return as CR LF gives a blank line '
+                           'and an indent)' % em if 'EDITED OVER' in s.buf[-600:] else '%s.TXT not typed' % em)
+            s.settle(1)
+            cmd('DELETE ZOOB.BAS,ZOOR.RNO,ZOOR.MEM,%s.TXT,ZOO.LIST' % em, r'@', 20)
+            s.settle(1)
+            cmd('EXPUNGE', r'@', 20)
+            s.settle(1)
+            s.send('LOGOUT\r')
+            s.expect(r'KILLED JOB|LOGOUT JOB', 30)
+        finally:
+            time.sleep(1)
+            s.send(b'\x1d')
+            s.close()
+            self.result(name, not why, '; '.join(why) + ' (%s)' % self.log(name) if why else '')
+
     def tenex_login_only(self, s):
         if not s.expect(r'TENEX|Tenex', 240):
             return 'no herald'
@@ -1667,6 +1780,13 @@ def main(net, args):
         checks.append(('tenex-macro-build', lambda: t.t_tenex_macro(h('bbn-tenex'))))
         checks.append(('telnet-dont-answer', lambda: t.t_telnet_dont(h('bbn-tenex'))))
         checks.append(('telnet-return', lambda: t.t_telnet_return(h('bbn-tenex'))))
+        bt = h('bbn-tenex')
+        if bt.here and net.cage(bt).has_stuffed(bt):
+            checks.append(('tenex-stuffed', lambda: t.t_tenex_stuffed(h('bbn-tenex'))))
+        elif '--list' not in args:
+            print('(no tenex-stuffed check: %s)' % ('BBN-TENEX has the plain userland (settings.tenex.stuffed '
+                                                     'false, or installed before; arpa status says)' if bt.here
+                                                     else 'BBN-TENEX is on machine %s' % bt.machine))
     if h('bbn-tenex') and h('sri-ai'):
         checks.append(('mail-bbn-tenex-sri-ai', lambda: t.t_mail(h('bbn-tenex'), h('sri-ai'))))
     checks.append(('dummy-cage', t.t_dummy))
