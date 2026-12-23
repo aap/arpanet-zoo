@@ -644,6 +644,9 @@ class Helper:
                 slot[0].set()
         # the connection ended: every question waiting fails now
         why = (list(self.stderr) or ['connection closed'])[-1]
+        if p is self.p:
+            print('arpa: the helper on %s ended (%s)' % (self.m, ' | '.join(list(self.stderr)[-3:]) or
+                                                        'connection closed'), file=sys.stderr, flush=True)
         for rid in list(self.pending):
             slot = self.pending.pop(rid, None)
             if slot is not None:
@@ -785,7 +788,18 @@ def serve(net):
     it), or when arpa's own files change here (arpa deploy: the control
     starts the new one)."""
     import hashlib
-    out = sys.stdout.buffer
+    # the connection is ours alone: the programs this starts (tmux above all) get /dev/null as
+    # stdin and stderr as stdout.  (A tmux client hands its stdin to the server, which makes it
+    # non-blocking -- the requests stalled and broke -- and a stray print would garble answers.)
+    pin, pout = os.dup(0), os.dup(1)
+    nul = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nul, 0)
+    os.dup2(2, 1)
+    os.close(nul)
+    os.set_blocking(pin, True)
+    os.set_blocking(pout, True)
+    sys.stdout = sys.stderr
+    out = os.fdopen(pout, 'wb')
     olock = threading.Lock()
 
     def send(d):
@@ -899,7 +913,7 @@ def serve(net):
 
     threading.Thread(target=watchdog, daemon=True).start()
     send({'hello': 1, 'pid': os.getpid(), 'python': sys.version.split()[0], 'machine': str(net.here)})
-    inp = sys.stdin.buffer
+    inp = os.fdopen(pin, 'rb')
     while True:
         line = inp.readline()
         if not line:

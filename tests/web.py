@@ -152,15 +152,35 @@ class Client:
             return
         return self.post('/api/term/%s/keys' % tid, {'text': text})
 
-    def expect(self, tid, pattern, timeout=60):
-        """Wait until PATTERN appears on the screen of terminal TID."""
+    def lines(self, tid):
+        """The lines on the screen of terminal TID now (for expect's BEFORE)."""
+        s = self.screen(tid, '', 0)
+        return [re.sub(r'\x1b\[[0-9;]*m', '', l) for l in s.get('lines', [])]
+
+    def expect(self, tid, pattern, timeout=60, before=None):
+        """Wait until PATTERN appears on the screen of terminal TID; with
+        BEFORE (its lines before something was typed), only in lines that
+        are new since (a console shows what an earlier run left)."""
         rx = re.compile(pattern)
         end = time.time() + timeout
         h = ''
+        txt = ''
         while time.time() < end:
             s = self.screen(tid, h, 5)
             h = s.get('hash', '')
-            txt = '\n'.join(re.sub(r'\x1b\[[0-9;]*m', '', l) for l in s.get('lines', []))
+            ls = [re.sub(r'\x1b\[[0-9;]*m', '', l) for l in s.get('lines', [])]
+            if before is not None:
+                left = {}
+                for l in before:
+                    left[l] = left.get(l, 0) + 1
+                new = []
+                for l in ls:
+                    if left.get(l):
+                        left[l] -= 1
+                    else:
+                        new.append(l)
+                ls = new
+            txt = '\n'.join(ls)
             m = rx.search(txt)
             if m:
                 return m, txt
@@ -467,20 +487,28 @@ def do_terminal(R, C, tenex):
     code, r = C.post('/api/term/%s/simh' % tid, {})
     if code != 400:
         why.append('simh without confirm: %s' % code)
+    # (each reply looked for in the lines that are new since the keys: the screen still shows
+    # what the last run left, and an EXEC that is still starting drops what is typed)
+    b = C.lines(tid)
     C.type(tid, '\003')
-    m, txt = C.expect(tid, r'@\s*$|@ *\n', 20)
+    m, txt = C.expect(tid, r'EXEC|@', 20, before=b)
+    time.sleep(2)
+    b = C.lines(tid)
     C.type(tid, 'LOGIN GUEST SECRET 1\r')
-    m, txt = C.expect(tid, r'JOB \d+ ON TTY', 60)
+    m, txt = C.expect(tid, r'JOB \d+ ON TTY', 60, before=b)
     if not m:
         why.append('no login: %r' % txt[-300:])
     else:
+        time.sleep(1)
+        b = C.lines(tid)
         C.type(tid, 'SYSTAT\r')
-        m, txt = C.expect(tid, r'LOAD AV', 60)
+        m, txt = C.expect(tid, r'LOAD AV', 60, before=b)
         if not m:
             why.append('no SYSTAT')
         time.sleep(1)
+        b = C.lines(tid)
         C.type(tid, 'LOGOUT\r')
-        m, txt = C.expect(tid, r'KILLED JOB|LOGOUT JOB', 60)
+        m, txt = C.expect(tid, r'KILLED JOB|LOGOUT JOB', 60, before=b)
         if not m:
             why.append('no LOGOUT')
     R.result('terminal', not why, '; '.join(why) or '%s console: login, SYSTAT, logout' % tenex.name)

@@ -1456,6 +1456,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             u = urllib.parse.urlsplit(self.path)
             q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
             path = u.path
+            if path.startswith(('/api/log', '/api/term/', '/api/screens')):
+                RM.page_seen()        # (a console or the log in use: somebody looks, also without /api/state)
             if method == 'POST':
                 if not self.token_ok() or not self.origin_ok():
                     return self.error(403, 'missing or wrong X-Arpa-Token: state-changing requests need '
