@@ -497,8 +497,10 @@ def main(net, args):
     if '--url' in args:
         url = args[args.index('--url') + 1]
     H = {h.id: h for h in net.hosts if h.active or h.foreign}
+    # (an external TENEX, a real machine on our IMP, is a destination only: its terminal lines are not ours)
     tenex = [h for h in H.values() if h.get('cage') == 'tenex' or (h.foreign and h.get('type') == 'TENEX'
-                                                                    and h.get('their_state') == 'active')]
+                                                                    and h.get('their_state') == 'active')
+             or (h.external and h.get('native_cage') == 'tenex')]
     deadline, args = nettest.deadline_arg(args)
     checks = []
     remote = [m for m in net.machines.values() if m is not net.here and
@@ -522,9 +524,9 @@ def main(net, args):
     # whose terminal lines we may use)
     for a in tenex:
         for b in tenex:
-            if a is b or a.foreign:
+            if a is b or a.foreign or a.external:
                 continue
-            if a.machine != b.machine or a.foreign or b.foreign:
+            if a.machine != b.machine or a.foreign or b.foreign or b.external:
                 checks.append(('tenex-telnet-%s-%s' % (a.id, b.id), lambda a=a, b=b: t.t_tenex_telnet(a, b)))
                 checks.append(('tenex-ftp-%s-%s' % (a.id, b.id), lambda a=a, b=b: t.t_tenex_ftp(a, b)))
     # TELNET and FTP from the Linux host to the hosts elsewhere, mail
@@ -539,7 +541,7 @@ def main(net, args):
     # TELNET to them by name from a TENEX of ours and from the Linux host
     its = [h for h in H.values() if (h.get('cage') == 'its' or h.get('type') == 'ITS') and
            ((h.foreign and h.get('their_state') == 'active') or (not h.foreign and not h.here))]
-    src = [a for a in tenex if not a.foreign and a.here]
+    src = [a for a in tenex if not a.foreign and not a.external and a.here]
     for b in its:
         if src:
             checks.append(('tenex-telnet-%s-%s' % (src[0].id, b.id), lambda a=src[0], b=b: t.t_tenex_telnet_its(a, b)))
@@ -547,7 +549,8 @@ def main(net, args):
             checks.append(('linux-telnet-' + b.id, lambda b=b: t.t_linux_telnet(b)))
     for a in tenex:
         for b in tenex:
-            if a is not b and not a.foreign and (a.machine != b.machine or b.foreign) and t.linux:
+            if a is not b and not a.foreign and not a.external and (a.machine != b.machine or b.foreign) \
+                    and t.linux:
                 checks.append(('mail-%s-%s' % (a.id, b.id), lambda a=a, b=b: t.t_mail(a, b)))
     for m in remote:
         checks.append(('unplug-' + m.name, lambda m=m: t.t_unplug(m.name)))

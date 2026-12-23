@@ -1655,6 +1655,16 @@ def serve(port, bind='127.0.0.1', quiet=False):
     # run/web.pid: 'PID PORT CWD', for arpa web --stop
     pidf = os.path.join(app.net.run, 'web.pid')
     try:
+        # another arpa web that runs keeps its file (arpa test --web starts a server of its own beside it)
+        old = open(pidf).read().split()
+        if old and old[0] != str(os.getpid()) and \
+                b'arpa' in open('/proc/%d/cmdline' % int(old[0]), 'rb').read().split(b'\0')[1:2][0]:
+            pidf = None
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        if pidf is None:
+            raise OSError
         with open(pidf, 'w') as f:
             f.write('%d %d %s\n' % (os.getpid(), port, os.getcwd()))
     except OSError:
