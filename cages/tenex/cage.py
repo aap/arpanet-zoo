@@ -131,7 +131,23 @@ class Cage(CageBase):
             os.path.exists(os.path.join(self.media(node), 'installed-mon'))
 
     def command(self, node):
+        self.seed_here(node)
         return 'exec ./run.sh net'
+
+    def seed_here(self, node):
+        """media/installed-mon names the monitor the packs were installed
+        from by its absolute path; packs that arpa deploy copied from a
+        machine with another runtime name the seed there, which run.sh does not
+        find here: the same seed of this checkout then."""
+        p = os.path.join(self.media(node), 'installed-mon')
+        try:
+            mon = open(p).read().strip()
+        except OSError:
+            return
+        here = self.seed(node)
+        if mon and not os.path.isdir(mon) and os.path.isdir(here) and \
+                mon.rstrip('/').endswith(os.path.join('ext', 'tenex-zoo', 'seed', node.get('system'))):
+            open(p, 'w').write(here + '\n')
 
     def install_command(self, node):
         return 'exec ./run.sh install'

@@ -1781,12 +1781,12 @@ def main(net, args):
         checks.append(('telnet-dont-answer', lambda: t.t_telnet_dont(h('bbn-tenex'))))
         checks.append(('telnet-return', lambda: t.t_telnet_return(h('bbn-tenex'))))
         bt = h('bbn-tenex')
-        if bt.here and net.cage(bt).has_stuffed(bt):
+        # (on another machine: the packs here are the ones arpa deploy copied there)
+        if net.cage(bt).has_stuffed(bt):
             checks.append(('tenex-stuffed', lambda: t.t_tenex_stuffed(h('bbn-tenex'))))
         elif '--list' not in args:
-            print('(no tenex-stuffed check: %s)' % ('BBN-TENEX has the plain userland (settings.tenex.stuffed '
-                                                     'false, or installed before; arpa status says)' if bt.here
-                                                     else 'BBN-TENEX is on machine %s' % bt.machine))
+            print('(no tenex-stuffed check: BBN-TENEX has the plain userland (settings.tenex.stuffed '
+                  'false, or installed before; arpa status says)')
     if h('bbn-tenex') and h('sri-ai'):
         checks.append(('mail-bbn-tenex-sri-ai', lambda: t.t_mail(h('bbn-tenex'), h('sri-ai'))))
     checks.append(('dummy-cage', t.t_dummy))
