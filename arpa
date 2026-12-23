@@ -202,9 +202,10 @@ def c_list(net, args):
     multi = len(net.machines) > 1
     if multi:
         for m in net.machines.values():
-            print('machine %-10s %s%s, address %s, port offset %d%s' % (
+            print('machine %-10s %s%s, address %s%s, port offset %d%s' % (
                 m.name, 'control' if m.control else 'ssh ' + m.ssh, ' (here)' if m is net.here else '',
-                m.address or '-', m.offset, '' if m.control else ', runtime %s' % (m.runtime or net.run)))
+                m.address or '-', ''.join(' (%s for %s)' % (a, p) for p, a in sorted(m.addresses.items())),
+                m.offset, '' if m.control else ', runtime %s' % (m.runtime or net.run)))
     import arpaview
     for sg in net.segments.values():
         d = sg['data']
@@ -983,7 +984,7 @@ def c_machines(net, args):
     for m in net.machines.values():
         nodes = [n for n in net.imps + net.hosts if n.machine == m.name and n.active]
         e = {'name': m.name, 'control': m.control, 'here': m is net.here, 'ssh': m.ssh, 'address': m.address,
-             'portoffset': m.offset, 'nodes': [n.id for n in nodes]}
+             'addresses': m.addresses, 'portoffset': m.offset, 'nodes': [n.id for n in nodes]}
         if m is not net.here:
             r = R.Remote(net, m)
             t0 = time.time()
@@ -1247,7 +1248,7 @@ def c_probe(net, args):
         if 'error' in res[k]:
             Z.die('the probe on %s did not run: %s' % (mach, res[k]['error']))
     bad = 0
-    print('UDP between %s (%s) and %s (%s), %d s each way:' % (m1, m1.address or '127.0.0.1', m, m.address, secs))
+    print('UDP between %s (%s) and %s (%s), %d s each way:' % (m1, net.addr(m, m1), m, net.addr(m1, m), secs))
     for a, b, what in pairs:
         h = res['1'].get(str(a), {})
         x = res['2'].get(str(b), {})

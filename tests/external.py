@@ -4,7 +4,9 @@
 A real machine as a host (cages/external; README, "A real machine as a
 host"): `arpa external` and what it writes, the description's
 "link_address" and its synonym "address", the IMP configuration, the
-JSON of arpa list and arpa status, the refusals of the admin commands.  No
+JSON of arpa list and arpa status, the refusals of the admin commands; and
+for two machines of ours, a machine's "addresses" by peer (a LAN and a VPN)
+and a line kept plain with "via": false.  No
 simulator runs: the IMP of an external host is down here, so its state is
 "unknown".
 
@@ -105,6 +107,7 @@ def main():
     S = Sandbox()
     try:
         tests(S)
+        tests_machines(S)
     finally:
         S.close()
     bad = [n for n, ok in RESULTS if not ok]
@@ -298,6 +301,48 @@ def tests(S):
     check('overridden', rc != 0 and 'another overlay' in out and open(S.local).read() == snap, out)
     S.arpa('use', 'single')
     os.unlink(prof)
+
+
+
+def tests_machines(S):
+    """Two machines of ours that reach each other over two networks (a LAN
+    and a VPN): a machine's "addresses" by peer, and a line kept plain with
+    "via": false while links.local.json has a bridged link for it."""
+    m6, m12 = 11000 + 100 * 1 + 6 + OFF, 11000 + 100 * 2 + 12 + OFF      # IMP 6 mi1, IMP 12 mi2 (line 12-6)
+    mach = {'here': {'control': True, 'address': '192.0.2.1', 'addresses': {'east': '198.51.100.1'}},
+            'east': {'ssh': 'east.invalid', 'address': '192.0.2.2', 'portoffset': OFF}}
+    S.write_local(dict(S.base_local, machines=mach, imps=[{'number': 6, 'machine': 'east'}]))
+    rc, out = S.arpa('gen')
+    g12, g6 = S.gen('imp12.simh'), S.gen('imp6.simh')
+    check('addresses-gen', rc == 0 and 'attach -u mi2 %d:192.0.2.2:%d' % (m12, m6) in g12 and
+          'attach -u mi1 %d:198.51.100.1:%d' % (m6, m12) in g6, out + g12[-300:] + g6[-300:])
+    lst = S.json('list', '--json')
+    me = [m for m in lst.get('machines', []) if m.get('name') == 'here']
+    check('addresses-json', me and me[0].get('addresses') == {'east': '198.51.100.1'}, str(me))
+    for bad, why in (({'nowhere': '198.51.100.1'}, 'not another machine'), ({'east': 'vpn.example'}, 'not an IPv4')):
+        m2 = json.loads(json.dumps(mach))
+        m2['here']['addresses'] = bad
+        S.write_local(dict(S.base_local, machines=m2, imps=[{'number': 6, 'machine': 'east'}]))
+        rc, out = S.arpa('list')
+        check('addresses-refused-%s' % why.split()[-1].lower(), rc != 0 and why in out, out[-300:])
+    # "via": false: the line stays plain although links.local.json has a link for it
+    links = os.path.join(S.dir, 'links.json')
+    json.dump({'links': {'line-6-12-test': {'id': 'line-6-12-test', 'line': [6, 12], 'secret': '00' * 32,
+                                            'via': {'id': 'line-6-12-test', 'rendezvous': 'rv.example:4004'}}}},
+              open(links, 'w'))
+    def line126(extra):
+        S.write_local(dict(S.base_local, machines=mach, imps=[{'number': 6, 'machine': 'east'}], **extra))
+        rc, out = S.arpa('list', '--json', env={'ARPA_LINKS': links})
+        try:
+            d = json.loads(out)
+        except ValueError:
+            return {'_error': out[-300:]}
+        return ([l for l in d['lines'] if sorted(l['imps']) == [6, 12]] or [{}])[0]
+    ln = line126({})
+    check('via-from-links', (ln.get('via') or {}).get('rendezvous') == 'rv.example:4004', str(ln))
+    ln = line126({'lines': [{'imps': [12, 6], 'via': False}]})
+    check('via-false', '_error' not in ln and ln.get('via') is None and ln.get('ports') == [m12, m6], str(ln))
+    S.write_local(S.base_local)
 
 
 if __name__ == '__main__':

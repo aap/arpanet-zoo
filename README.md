@@ -598,7 +598,9 @@ machines and say where nodes run, in an overlay (machine-specific, so a
 
 `address` is the IPv4 address the other machines reach it by (and that its
 datagrams come from); ssh to the other machine must work without a
-password.  Then, on the control machine:
+password.  A machine that one peer reaches on the LAN and another over a
+VPN gets the second address by peer: `"addresses": {"board": "198.51.100.2"}`
+(machine board sends to that one, the others to `address`).  Then, on the control machine:
 
     arpa machines                 # reachable? deployed? which programs are there
     arpa deploy soma              # this checkout, the simulators built here, SRI-AI's disks
@@ -735,7 +737,9 @@ BRIDGE DEAD) and the bridge's addresses and counters among the IMP's
 facts.  A bridge that died is started again by `arpa up IMPNAME` (the IMP
 keeps running).  Instead of links.local.json the description may say it
 itself: `{"imps": [12, 6], "via": {"rendezvous": "HOST:PORT", "id": "ID",
-"relay": true}}` (the secret stays in links.local.json under that id).
+"relay": true}}` (the secret stays in links.local.json under that id),
+and `{"imps": [12, 6], "via": false}` keeps the line a plain one in a
+profile of yours, whatever links.local.json has for it.
 
 **One side reachable** (say yours, UDP 4100 forwarded to this machine):
 

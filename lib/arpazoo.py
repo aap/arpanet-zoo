@@ -452,6 +452,8 @@ class Machine:
         self.control = bool(cfg.get('control'))
         self.ssh = cfg.get('ssh') or name                 # the ssh destination
         self.address = cfg.get('address')                 # how other machines reach it (IPv4)
+        # per peer machine, when it reaches this one at another address (a LAN and a VPN): {peer: IPv4}
+        self.addresses = dict(cfg.get('addresses') or {})
         self.runtime = cfg.get('runtime')                 # None: the same path as on the control
         self.repo = cfg.get('repo') or '~/arpanet-zoo'    # the deployed checkout there
         self.python = cfg.get('python') or 'python3'
@@ -652,6 +654,12 @@ class Net:
             self.machines['local'] = Machine('local', {'control': True, 'address': '127.0.0.1'}, self)
             ctl = [self.machines['local']]
         self.control = ctl[0]
+        for m in self.machines.values():
+            for peer, a in m.addresses.items():
+                if peer not in self.machines or peer == m.name:
+                    die('machine %s: "addresses" names %r, which is not another machine of "machines"' % (m, peer))
+                if not ipv4_literal(a):
+                    die('machine %s: "addresses" of %s is %r, not an IPv4 literal' % (m, peer, a))
         here = os.environ.get('ARPA_MACHINE') or self.control.name
         if here not in self.machines:
             die('ARPA_MACHINE=%s: no such machine in "machines"' % here)
@@ -730,9 +738,13 @@ class Net:
 
     def line_via(self, c, a, b):
         """The "via" of the line between A and B (lib/arpalink.py): from the
-        description, else from a link in links.local.json for that line."""
+        description, else from a link in links.local.json for that line.
+        "via": false in the description: a plain line, whatever links.local.json
+        has for it (a profile in which the line does not go through a bridge)."""
         import arpalink
         via = c.get('via')
+        if via is False:
+            return None
         where = 'line %d-%d' % (a, b)
         if via is None:
             for e in self.links.get('links', {}).values():
@@ -971,12 +983,14 @@ class Net:
 
     def addr(self, frm, to):
         """The address machine FRM sends to, to reach machine TO (names or
-        Machines): loopback on one machine, else TO's address."""
+        Machines): loopback on one machine, else TO's address for FRM
+        ("addresses": {FRM: ...}, a machine that FRM reaches over another
+        network than the rest), else TO's "address"."""
         frm = frm.name if isinstance(frm, Machine) else frm
         to = to.name if isinstance(to, Machine) else to
         if frm == to:
             return '127.0.0.1'
-        a = self.machines[to].address
+        a = self.machines[to].addresses.get(frm) or self.machines[to].address
         if not a:
             die('machine %s has no "address"' % to)
         return a
@@ -1109,7 +1123,8 @@ class Net:
             return None
         own = _own_names()
         def ids(m):
-            return {x.lower() for x in (m.ssh.split('@')[-1], m.address or '', m.name) if x}
+            return {x.lower() for x in (m.ssh.split('@')[-1], m.address or '', m.name) + tuple(m.addresses.values())
+                    if x}
         if ids(self.control) & own:
             return None
         for m in others:
@@ -2217,7 +2232,7 @@ def resolved(net):
             if ln['cfg'].get(k) is not None:
                 lines[-1][k] = ln['cfg'].get(k)
     machines = [{'name': m.name, 'control': m.control, 'ssh': m.ssh if not m.control else None,
-                 'address': m.address, 'portoffset': m.offset, 'here': m is net.here,
+                 'address': m.address, 'addresses': m.addresses, 'portoffset': m.offset, 'here': m is net.here,
                  'runtime': m.runtime or net.run if not m.control else net.run,
                  'nodes': [n.id for n in net.imps + net.hosts if n.machine == m.name and n.cfgstate != 'offline']}
                 for m in net.machines.values()]

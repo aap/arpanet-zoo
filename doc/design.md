@@ -291,7 +291,11 @@ stops, watches and opens consoles on every node, wherever it runs.
   datagrams really come from.  `runtime` (default: the same path as on the
   control) and `repo` (default `~/arpanet-zoo`) are where things live
   there, `portoffset` its own offset (default: the network's).  `python`
-  and `ssh_options` are there for odd machines.
+  and `ssh_options` are there for odd machines.  `addresses` (`{PEER:
+  IPv4}`) is for a machine that some peers reach over another network than
+  the rest (a LAN for one, a VPN for another): PEER sends to that address
+  instead of `address`, and the datagrams to PEER must come from it (the
+  kernel's route towards PEER; `arpa probe PEER` shows it).
 * `"machine"` on an IMP or a host (default: the control machine) says where
   it runs.  (Until now hosts used `machine` for the emulated hardware; that
   is `hardware` now.)
@@ -559,7 +563,10 @@ its config `bridge-miK.json` (mode 600) holds the secret.
   side.  IPv6 did not change the token: its via may now hold a list, which
   only this arpa reads (an older one refuses it with "give HOST:PORT";
   with one server string a token is the same as before).  A line without `via` in the description takes the via of the link
-  for its IMP pair.  `arpa deploy` copies links.local.json (mode 600) to
+  for its IMP pair; `"via": false` in the description keeps it a plain
+  line whatever links.local.json has for that pair (a profile in which the
+  two IMPs are joined directly, while a link of another profile is kept).
+  `arpa deploy` copies links.local.json (mode 600) to
   a machine that runs such an IMP.
 * Without `via` nothing changes: the generated IMP configs, host tables
   and `arpa list` of every profile were compared before and after
