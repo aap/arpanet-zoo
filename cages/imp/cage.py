@@ -8,6 +8,7 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 
 from arpazoo import CageBase, imp_config
@@ -148,7 +149,13 @@ class Cage(CageBase):
                 x['mi%d' % k] = d.get('mi%d' % k, {}).get('rx')
             return x
         cur = sample(d, ver)
-        if not old or old.get('ver') == cur['ver'] or cur['t'] - old.get('t', 0) > 300:
+        saved = old
+        if old and old.get('ver') == cur['ver']:
+            # the file has not changed since the last look (somebody asks often: the web page's
+            # helper): compare with the version before that one, kept as 'prev', instead of waiting
+            p = old.get('prev')
+            old = p if p and p.get('pid') == pid and p.get('ver') != cur['ver'] else {}
+        if not old or cur['t'] - old.get('t', 0) > 300:
             old = cur
             end = time.time() + 12
             while time.time() < end:
@@ -157,8 +164,14 @@ class Cage(CageBase):
                 if d2 is not None and list(v2) != cur['ver']:
                     cur = sample(d2, v2)
                     break
-        if cur['ver'] != old.get('ver'):
-            json.dump(cur, open(sf, 'w'))
+        if cur['ver'] != saved.get('ver'):
+            x = dict(cur)
+            if saved and saved.get('ver') != cur['ver']:
+                x['prev'] = {k: v for k, v in saved.items() if k != 'prev'}
+            tmp = '%s.%d.%d' % (sf, os.getpid(), threading.get_ident())
+            with open(tmp, 'w') as f:
+                json.dump(x, f)
+            os.replace(tmp, sf)
         for k, peer in mls:
             a, b = old.get('mi%d' % k), cur.get('mi%d' % k)
             if a is None or b is None or cur['ver'] == old.get('ver'):

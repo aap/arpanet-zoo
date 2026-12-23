@@ -117,9 +117,16 @@ def basic_needs():
     return out
 
 
+_HAVE_TMUX = []
+
+
 def need_tmux():
     """Die with the message of arpa build's check when there is no tmux."""
-    if not shutil.which('tmux'):
+    if _HAVE_TMUX:
+        return                  # (once found: not a search of PATH before every tmux command)
+    if shutil.which('tmux'):
+        _HAVE_TMUX.append(True)
+    else:
         die('tmux is not installed: arpa runs every node in a window of its own tmux server (screen will not do).  '
             'Install it: %s' % packages_line(['tmux']))
 
@@ -2563,6 +2570,10 @@ def network_status(net, nodes=None):
         res, err = arparemote.remote_status(net, m, ns)
         st.update(res)
         machines[m] = {'reachable': err is None, 'error': err, 'took': round(time.time() - t0, 1)}
+        h = (arparemote.HELPERS or {}).get(m)
+        if h is not None and err is None:
+            # through the web page's helper: judged there at most every few seconds, this long ago
+            machines[m]['age'] = h.age([n.id for n in ns])
     for m, ns in remote.items():
         threads.append(threading.Thread(target=far, args=(m, ns)))
     for t in threads:

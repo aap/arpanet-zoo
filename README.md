@@ -359,6 +359,7 @@ whatever state the console is in.
     tests/ncc.py            arpa test --ncc: BBN-NCC's converter on captured reports, and NCC 52 taking them, offline
     tests/compat.py         arpa test --compat: what a small, older machine needs (Python 3.6, tmux 2.6, simh without SDL)
     tests/external.py       arpa test --external: external hosts (arpa external, the description, JSON, refusals), offline
+    tests/helper.py         arpa test --helper: the web page's helper on another machine (start, questions, restart, no orphans, unreachable), offline
     tests/external-fake.sh  an external host without a second machine: SRI-AI booted by hand on 127.0.0.1 (live)
     networks/               the ARPANET of 1973 and of 1975, complete (doc/historical.md); tools/historical.py made them
     tests/natlink.py        the same through real NAT (netfilter in a user namespace, no root)

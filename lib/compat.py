@@ -67,6 +67,32 @@ if OLD:
         http.server.ThreadingHTTPServer = ThreadingHTTPServer
 
 
+def utf8_locale_env():
+    """What utf8_locale sets: {'LC_CTYPE': 'C.UTF-8', ...} on 3.6 in an ASCII
+    locale (the locale is also set for this process), else {}.  For a
+    program that starts another arpa and wants to spare it the second start
+    (the remote agent)."""
+    if not OLD or os.environ.get('ARPA_LOCALE_COERCED'):
+        return {}
+    import codecs
+    import locale
+    try:
+        if codecs.lookup(locale.getpreferredencoding(False)).name != 'ascii':
+            return {}
+    except LookupError:
+        return {}
+    for loc in ('C.UTF-8', 'C.utf8', 'en_US.UTF-8'):
+        try:
+            locale.setlocale(locale.LC_CTYPE, loc)
+        except locale.Error:
+            continue
+        env = {'LC_CTYPE': loc, 'ARPA_LOCALE_COERCED': '1'}
+        if os.environ.get('LC_ALL'):
+            env['LC_ALL'] = loc
+        return env
+    return {}
+
+
 def utf8_locale():
     """Python 3.7 and later run in a UTF-8 locale when the locale is C or
     POSIX (PEP 538: an ssh session or cron job without LANG); 3.6 does not,
@@ -75,24 +101,9 @@ def utf8_locale():
     (and LC_ALL, if set) to C.UTF-8 and runs the same program again; the
     child processes (cages, helpers, tmux) inherit it.  Call it at the start
     of a program, before anything is read."""
-    if not OLD or os.environ.get('ARPA_LOCALE_COERCED'):
-        return
-    import codecs
-    import locale
-    try:
-        if codecs.lookup(locale.getpreferredencoding(False)).name != 'ascii':
-            return
-    except LookupError:
-        return
-    for loc in ('C.UTF-8', 'C.utf8', 'en_US.UTF-8'):
-        try:
-            locale.setlocale(locale.LC_CTYPE, loc)
-        except locale.Error:
-            continue
-        os.environ['LC_CTYPE'] = loc
-        if os.environ.get('LC_ALL'):
-            os.environ['LC_ALL'] = loc
-        os.environ['ARPA_LOCALE_COERCED'] = '1'
+    env = utf8_locale_env()
+    if env:
+        os.environ.update(env)
         sys.stdout.flush()
         sys.stderr.flush()
         os.execv(sys.executable, [sys.executable] + sys.argv)

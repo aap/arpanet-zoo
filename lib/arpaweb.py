@@ -563,14 +563,15 @@ class Terminals:
     def capture(self, t):
         return self.tmux.screen(t.window)
 
-    def remote(self, t):
-        net = self.holder.get()
-        return RM.Remote(net, t.machine)
+    def remote(self, t, op, timeout=30, **args):
+        """OP on T's machine, through its helper (one ssh connection and one
+        arpa there for everything this page asks of that machine)."""
+        return RM.helper(t.machine).call(self.holder.get(), op, timeout=timeout, **args)
 
     def remote_screen(self, t, known, wait):
+        wait = min(max(wait, 0), 15)
         try:
-            s = self.remote(t).json(['_screen', t.window, known or '-', '%.1f' % min(max(wait, 0), 15)],
-                                    timeout=30)
+            s = self.remote(t, 'screen', timeout=wait + 20, window=t.window, known=known or None, wait=wait)
         except RM.Unreachable as e:
             s = {'lines': ['[arpa web: %s]' % e], 'cursor': [0, 0], 'width': 80, 'height': 1, 'missing': True,
                  'rhash': 'unreachable'}
@@ -630,7 +631,8 @@ class Terminals:
                     data = bytes(t.queue)
                     t.queue.clear()
                 try:
-                    self.remote(t).json(['_keys', t.window, data.hex(), str(delay)], timeout=30 + len(data) * delay)
+                    self.remote(t, 'keys', timeout=30 + len(data) * delay, window=t.window, hex=data.hex(),
+                                delay=delay)
                 except RM.Unreachable as e:
                     print('arpa web: keys to %s: %s' % (t.title, e), file=sys.stderr)
         while True:
@@ -646,7 +648,7 @@ class Terminals:
         if not t.wru or not t.simh:
             raise BadRequest('%s is not a simulator console' % t.title)
         if t.machine:
-            self.remote(t).json(['_keys', t.window, t.wru.hex(), '0'], timeout=30)
+            self.remote(t, 'keys', window=t.window, hex=t.wru.hex(), delay=0)
             return
         self.tmux.send(t.window, t.wru)
 
@@ -739,16 +741,24 @@ class LogTail(threading.Thread):
 
 
 class RemoteLogs(threading.Thread):
-    """Every few seconds, the logs (and IMP status files) of the nodes on
-    other machines into their mirror directories here, for LogTail and the
-    IMP panel; a machine the last status found unreachable is skipped."""
+    """Every few seconds while a page looks (every IDLE s when none does),
+    what grew of the logs (and IMP status files) of the nodes on other
+    machines into their mirror directories here, for LogTail and the IMP
+    panel: through the machine's helper, from the sizes the mirror has (no
+    log read twice there); a machine the last status found unreachable is
+    skipped."""
 
-    def __init__(self, holder, poller, interval=3):
+    def __init__(self, holder, poller, interval=3, idle=30):
         super().__init__(daemon=True, name='remote-logs')
-        self.holder, self.poller, self.interval = holder, poller, interval
+        self.holder, self.poller, self.interval, self.idle = holder, poller, interval, idle
 
     def run(self):
+        last = 0
         while True:
+            time.sleep(self.interval)
+            if not RM.viewed() and time.time() - last < self.idle:
+                continue
+            last = time.time()
             try:
                 net = self.holder.get()
                 far = {}
@@ -757,11 +767,17 @@ class RemoteLogs(threading.Thread):
                         far.setdefault(n.machine, []).append(n)
                 ms = (self.poller.status or {}).get('machines', {})
                 for m, ns in far.items():
-                    if ms.get(m, {}).get('reachable', True):
-                        RM.Remote(net, m).sync_logs(ns, timeout=10)
+                    if not ms.get(m, {}).get('reachable', True):
+                        continue
+                    r = RM.Remote(net, m)
+                    spec = RM.logs_spec(ns, os.path.join(r.runtime, 'nodes'))
+                    try:
+                        got = RM.helper(m).call(net, 'logs', timeout=20, spec=spec)
+                    except RM.Unreachable:
+                        continue
+                    RM.logs_apply(ns, got)
             except Exception as e:
                 print('arpa web: remote logs: %r' % e, file=sys.stderr)
-            time.sleep(self.interval)
 
 
 # ---------------------------------------------------------------------------
@@ -1119,6 +1135,7 @@ class App:
         self.port, self.bind = port, bind
         self.token = secrets.token_hex(16)
         self.holder = NetHolder()
+        RM.enable_helpers()           # other machines: one long-lived helper each (lib/arparemote.py)
         self.poller = Poller(self.holder)
         self.jobs = Jobs(self.poller)
         self.terms = Terminals(self.holder)
@@ -1214,6 +1231,7 @@ class App:
         return None
 
     def state(self):
+        RM.page_seen()            # a page looks: the other machines' status every few seconds
         st = self.poller.status
         self.net          # (reloads the description when its files changed)
         if st is not None and getattr(self.poller, 'version', None) != self.holder.version:

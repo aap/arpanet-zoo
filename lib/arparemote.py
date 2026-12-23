@@ -18,6 +18,8 @@ a timeout on every call.  A machine that does not answer makes its nodes
 """
 
 import base64
+import collections
+import copy
 import json
 import os
 import select
@@ -39,38 +41,41 @@ class Unreachable(Exception):
 # {ssh destination: True|False}: whether the machine has rsync (else tar and python over ssh)
 HAS_RSYNC = {}
 
-# the other machine's side of sync_logs without rsync: SPEC (argv[1], JSON) is
-# {"base", "ids", "have": {path: [size, mtime]}}; prints JSON {path: [offset,
-# base64, mtime]} for what changed: a log from the size we have on (logs only
-# grow; a shorter one is sent whole), status and pid whole.  The mtimes go
-# along (like rsync -a): the status file's age and the pid file's are judged
-# by them.
-LOGS_PY = r'''
-import base64, json, os, sys
-spec = json.loads(sys.argv[1])
-out = {}
-for i in spec["ids"]:
-    d = os.path.join(spec["base"], i)
-    for top, dirs, files in os.walk(d):
-        for f in files:
-            if not (f.endswith(".log") or f in ("status", "pid")):
-                continue
-            p = os.path.join(top, f)
-            rel = os.path.relpath(p, spec["base"])
-            try:
-                st = os.stat(p)
-                have = spec["have"].get(rel)
-                if have is not None and have[0] == st.st_size and abs(have[1] - st.st_mtime) < 0.001:
+# the other machine's side of the log mirror (sync_logs without rsync, and the
+# helper's "logs"): SPEC is {"base", "ids", "have": {path: [size, mtime]}};
+# the result {path: [offset, base64, mtime]} for what changed: a log from the
+# size we have on (logs only grow; a shorter one is sent whole), status and
+# pid whole.  The mtimes go along (like rsync -a): the status file's age and
+# the pid file's are judged by them.  Source text, so that a bare python
+# there can run it too (LOGS_PY).
+LOGS_FN = r'''
+def logs_changed(spec, limit=4 << 20):
+    import base64, os
+    out = {}
+    for i in spec["ids"]:
+        d = os.path.join(spec["base"], i)
+        for top, dirs, files in os.walk(d):
+            for f in files:
+                if not (f.endswith(".log") or f in ("status", "pid")):
                     continue
-                off = have[0] if f.endswith(".log") and have is not None and have[0] <= st.st_size else 0
-                with open(p, "rb") as fh:
-                    fh.seek(off)
-                    data = fh.read(max(0, st.st_size - off))
-            except OSError:
-                continue
-            out[rel] = [off, base64.b64encode(data).decode(), st.st_mtime]
-print(json.dumps(out))
+                p = os.path.join(top, f)
+                rel = os.path.relpath(p, spec["base"])
+                try:
+                    st = os.stat(p)
+                    have = spec["have"].get(rel)
+                    if have is not None and have[0] == st.st_size and abs(have[1] - st.st_mtime) < 0.001:
+                        continue
+                    off = have[0] if f.endswith(".log") and have is not None and have[0] <= st.st_size else 0
+                    with open(p, "rb") as fh:
+                        fh.seek(off)
+                        data = fh.read(max(0, min(st.st_size - off, limit)))
+                except OSError:
+                    continue
+                out[rel] = [off, base64.b64encode(data).decode(), st.st_mtime]
+    return out
 '''
+exec(LOGS_FN)
+LOGS_PY = 'import json, sys\n' + LOGS_FN + '\nprint(json.dumps(logs_changed(json.loads(sys.argv[1]))))\n'
 
 
 def control_tz():
@@ -304,16 +309,7 @@ class Remote:
     def _sync_logs_py(self, nodes, base, timeout):
         """sync_logs on a machine without rsync: what grew since the last
         time, in one ssh call (LOGS_PY there)."""
-        here = os.path.dirname(nodes[0].dir)
-        have = {}
-        for n in nodes:
-            for top, _, files in os.walk(n.dir):
-                for f in files:
-                    if f.endswith('.log') or f in ('status', 'pid'):
-                        p = os.path.join(top, f)
-                        st = os.stat(p)
-                        have[os.path.relpath(p, here)] = [st.st_size, st.st_mtime]
-        spec = json.dumps({'base': base, 'ids': [n.id for n in nodes], 'have': have})
+        spec = json.dumps(logs_spec(nodes, base))
         cmd = '%s -c %s %s' % (shlex.quote(self.m.python), shlex.quote(LOGS_PY), shlex.quote(spec))
         try:
             r = self.shell(cmd, timeout=timeout + 5)
@@ -322,24 +318,49 @@ class Remote:
             return False
         if got is None:
             return False
-        for rel, (off, b64, mtime) in got.items():
-            p = os.path.join(here, rel)
-            if os.path.relpath(p, here).startswith('..'):
-                continue
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            data = base64.b64decode(b64)
-            if off:
-                with open(p, 'r+b') as fh:
-                    fh.seek(off)
-                    fh.write(data)
-                    fh.truncate()
-            else:
-                tmp = p + '.sync'
-                with open(tmp, 'wb') as fh:
-                    fh.write(data)
-                os.replace(tmp, p)
-            os.utime(p, (mtime, mtime))
+        logs_apply(nodes, got)
         return True
+
+
+def logs_spec(nodes, base):
+    """What the mirror of NODES (their node.dir here) has: the request of
+    logs_changed for the logs under BASE there."""
+    here = os.path.dirname(nodes[0].dir)
+    have = {}
+    for n in nodes:
+        os.makedirs(n.dir, exist_ok=True)
+        for top, _, files in os.walk(n.dir):
+            for f in files:
+                if f.endswith('.log') or f in ('status', 'pid'):
+                    p = os.path.join(top, f)
+                    try:
+                        st = os.stat(p)
+                    except OSError:
+                        continue            # (a temporary file gone meanwhile)
+                    have[os.path.relpath(p, here)] = [st.st_size, st.st_mtime]
+    return {'base': base, 'ids': [n.id for n in nodes], 'have': have}
+
+
+def logs_apply(nodes, got):
+    """The answer of logs_changed into the mirror directories of NODES."""
+    here = os.path.dirname(nodes[0].dir)
+    for rel, (off, b64, mtime) in got.items():
+        p = os.path.join(here, rel)
+        if os.path.relpath(p, here).startswith('..'):
+            continue
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        data = base64.b64decode(b64)
+        if off:
+            with open(p, 'r+b') as fh:
+                fh.seek(off)
+                fh.write(data)
+                fh.truncate()
+        else:
+            tmp = p + '.sync'
+            with open(tmp, 'wb') as fh:
+                fh.write(data)
+            os.replace(tmp, p)
+        os.utime(p, (mtime, mtime))
 
 
 class ConsoleStream:
@@ -429,11 +450,17 @@ class ConsoleStream:
 
 
 def remote_status(net, machine, nodes, timeout=30):
-    """node_status of NODES on MACHINE, from its agent; 'unreachable' ones if
-    it does not answer."""
-    t0 = time.time()
+    """node_status of NODES on MACHINE, from its agent (from its helper when
+    this program keeps helpers: the web page); 'unreachable' ones if it does
+    not answer."""
     try:
-        res = Remote(net, machine).json(['_status'] + [n.id for n in nodes], timeout=timeout)
+        h = HELPERS.get(machine) if HELPERS is not None else None
+        if HELPERS is not None and h is None:
+            h = helper(machine)
+        if h is not None:
+            res = h.status(net, [n.id for n in nodes], timeout=timeout)
+        else:
+            res = Remote(net, machine).json(['_status'] + [n.id for n in nodes], timeout=timeout)
         out = {}
         for s in res:
             if isinstance(s.get('lines'), dict):
@@ -457,6 +484,402 @@ def unreachable(n, machine, why):
     if n.kind == 'host':
         r['address'] = {'imp': n.imp, 'host': n.index, 'number': n.number, 'octal': n.octal}
     return r
+
+
+# ---------------------------------------------------------------------------
+# The helper: one long-lived `arpa _serve` per machine for a program that asks
+# often (the web page), over one ssh connection: no ssh session and no Python
+# start-up per question.  Requests and answers are JSON lines on the
+# connection's stdin/stdout, each with an id; the helper answers each request
+# in a thread of its own (a screen is a long poll there).
+
+SERVE_IDLE = float(os.environ.get('ARPA_SERVE_IDLE') or 90)   # s without a request: the helper ends (pings: every PING s)
+PING = 20
+RETRY = 10               # s after a failed start before the next try (the machine shown unreachable)
+HELLO = CONNECT_TIMEOUT + 25     # s for a helper to start (ssh, then Python there)
+
+# {machine name: Helper} once enable_helpers() was called (arpa web), else None
+HELPERS = None
+HELPERS_LOCK = threading.Lock()
+
+# what the page wants: remote status at most every ACTIVE s while a page
+# looks (polls /api/state), every IDLE s when none does
+VIEW = {'seen': 0.0, 'active': 4.0, 'idle': 60.0, 'window': 12.0}
+
+
+def enable_helpers():
+    global HELPERS
+    with HELPERS_LOCK:
+        if HELPERS is None:
+            HELPERS = {}
+            import atexit
+            atexit.register(stop_helpers)
+
+
+def helper(machine):
+    with HELPERS_LOCK:
+        if HELPERS is None:
+            return None
+        h = HELPERS.get(machine)
+        if h is None:
+            h = HELPERS[machine] = Helper(machine)
+        return h
+
+
+def stop_helpers():
+    for h in list((HELPERS or {}).values()):
+        h.stop('the control ends')
+
+
+def page_seen():
+    VIEW['seen'] = time.time()
+
+
+def viewed():
+    return time.time() - VIEW['seen'] < VIEW['window']
+
+
+class Helper:
+    def __init__(self, machine):
+        self.m = machine
+        self.lock = threading.Lock()         # start/stop
+        self.wlock = threading.Lock()        # writes to the connection
+        self.p = None
+        self.req = None                      # the agent request it was started with (the description)
+        self.req_cache = (None, 0, None)     # (net, time, request)
+        self.pending = {}
+        self.n = 0
+        self.down_until = 0
+        self.error = None
+        self.started = None
+        self.heard = 0
+        self.sent = 0
+        self.stderr = collections.deque(maxlen=20)
+        self.cache = {}                      # status: (ids) -> (time, result)
+        self.slock = threading.Lock()        # one status question at a time
+        threading.Thread(target=self._pinger, daemon=True, name='helper-%s' % machine).start()
+
+    # -- the connection
+    def _request(self, net):
+        n, t, r = self.req_cache
+        if n is not net or time.time() - t > 30:
+            r = Remote(net, self.m).request(['_serve'])
+            self.req_cache = (net, time.time(), r)
+        return r
+
+    def _start(self, net, req):
+        rm = Remote(net, self.m)
+        cmd = '%s %s/arpa _agent %s' % (shlex.quote(rm.m.python), rm.repo(), req)
+        p = subprocess.Popen(rm.ssh_argv(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, bufsize=0)
+        hello = threading.Event()
+        self.p, self.req, self.started, self.heard = p, req, time.time(), time.time()
+        self.stderr.clear()
+        threading.Thread(target=self._reader, args=(p, hello), daemon=True).start()
+        threading.Thread(target=self._errs, args=(p,), daemon=True).start()
+        if not hello.wait(HELLO) or p.poll() is not None:
+            err = (list(self.stderr) or ['no answer within %d s' % HELLO])[-1]
+            self._kill(p, grace=0.2)
+            self.p = None
+            self._failed('helper did not start: %s' % err)
+
+    def _failed(self, why):
+        self.error = why
+        self.down_until = time.time() + RETRY
+        seen(self.m, False, why)
+        raise Unreachable('%s: %s' % (self.m, why))
+
+    def _reader(self, p, hello):
+        for line in iter(p.stdout.readline, b''):
+            self.heard = time.time()
+            try:
+                d = json.loads(line.decode('utf-8', 'replace'))
+            except ValueError:
+                self.stderr.append('stdout: ' + line.decode('utf-8', 'replace').strip()[:200])
+                continue
+            if 'hello' in d:
+                hello.set()
+                continue
+            if 'bye' in d:
+                self.stderr.append('helper: ' + str(d['bye']))
+                continue
+            slot = self.pending.pop(d.get('id'), None)
+            if slot is not None:
+                slot[1], slot[2] = d.get('result'), d.get('error')
+                slot[0].set()
+        # the connection ended: every question waiting fails now
+        why = (list(self.stderr) or ['connection closed'])[-1]
+        for rid in list(self.pending):
+            slot = self.pending.pop(rid, None)
+            if slot is not None:
+                slot[2] = slot[2] or 'connection ended: %s' % why
+                slot[3] = True
+                slot[0].set()
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            self._kill(p)
+
+    def _errs(self, p):
+        for line in iter(p.stderr.readline, b''):
+            t = line.decode('utf-8', 'replace').strip()
+            if t and 'post-quantum' not in t and 'store now, decrypt' not in t and 'openssh.com/pq' not in t \
+                    and 'may need to be upgraded' not in t:
+                self.stderr.append(t[:300])
+
+    @staticmethod
+    def _kill(p, grace=3):
+        """End the connection P: the end of its stdin ends the helper there
+        (and with it ssh) within GRACE s, else ssh is terminated."""
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(grace)
+        except subprocess.TimeoutExpired:
+            p.terminate()
+            try:
+                p.wait(3)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+
+    def stop(self, why='stopped'):
+        with self.lock:
+            p, self.p = self.p, None
+        if p is not None:
+            self._kill(p)
+
+    def _pinger(self):
+        while True:
+            time.sleep(PING / 2)
+            p = self.p
+            if p is None or p.poll() is not None:
+                continue
+            if time.time() - max(self.sent, self.heard) < PING:
+                continue
+            try:
+                self.call(None, 'ping', timeout=15)
+            except Unreachable:
+                pass
+
+    def call(self, net, op, timeout=30, **args):
+        """The helper's answer to OP(ARGS); Unreachable when the machine
+        cannot be reached, the helper does not start or does not answer in
+        TIMEOUT s.  NET: the description (a changed one starts the helper
+        afresh); None only for a ping."""
+        with self.lock:
+            p = self.p
+            if p is not None and p.poll() is not None:
+                p = self.p = None
+            if net is not None:
+                req = self._request(net)
+                if p is not None and req != self.req:
+                    self._kill(p)                # the description changed: a helper that has it
+                    p = self.p = None
+                if p is None:
+                    if time.time() < self.down_until:
+                        raise Unreachable('%s: %s (next try in %.0f s)' % (
+                            self.m, self.error, self.down_until - time.time()))
+                    self._start(net, req)
+                    p = self.p
+            elif p is None:
+                raise Unreachable('%s: no helper' % self.m)
+            self.n += 1
+            rid = self.n
+            slot = [threading.Event(), None, None, False]
+            self.pending[rid] = slot
+        line = (json.dumps(dict(args, id=rid, op=op)) + '\n').encode()
+        try:
+            with self.wlock:
+                p.stdin.write(line)
+                p.stdin.flush()
+            self.sent = time.time()
+        except (BrokenPipeError, OSError, ValueError) as e:
+            self.pending.pop(rid, None)
+            self._kill(p)
+            self._failed('connection lost (%s)' % e)
+        if not slot[0].wait(timeout):
+            self.pending.pop(rid, None)
+            if time.time() - self.heard > timeout:
+                self._kill(p)                    # nothing at all heard: a dead connection
+            seen(self.m, False, 'no answer within %d s' % timeout)
+            raise Unreachable('%s: no answer within %d s' % (self.m, timeout))
+        if slot[3]:
+            self.down_until = time.time() + 2    # (a broken connection: again soon, not at once)
+            self.error = slot[2]
+            seen(self.m, False, slot[2])
+            raise Unreachable('%s: %s' % (self.m, slot[2]))
+        seen(self.m, True, took=None)
+        if slot[2]:
+            raise Unreachable('%s: %s' % (self.m, slot[2]))
+        return slot[1]
+
+    # -- what the page asks
+    def status(self, net, ids, timeout=30):
+        """node_status of IDS there: judged at most every VIEW['active'] s
+        while a page looks, every VIEW['idle'] s when none does (else the
+        last answer, its age in self.age)."""
+        key = tuple(ids)
+        with self.slock:
+            t, res = self.cache.get(key, (0, None))
+            every = VIEW['active'] if viewed() else VIEW['idle']
+            if res is not None and time.time() - t < every:
+                return copy.deepcopy(res)        # (the caller changes what it gets)
+            t0 = time.time()
+            try:
+                res = self.call(net, 'status', timeout=timeout, ids=list(ids))
+            except Unreachable:
+                self.cache.pop(key, None)
+                raise
+            # (the time of the question, not of the answer: what it judged is that old at least)
+            self.cache = {key: (t0, res)}
+            return copy.deepcopy(res)
+
+    def age(self, ids):
+        t, res = self.cache.get(tuple(ids), (0, None))
+        return round(time.time() - t, 1) if res is not None else None
+
+
+def serve(net):
+    """`arpa _serve`, the helper's remote end (run by the agent): JSON lines
+    on stdin, answers on stdout, each request in a thread of its own.  Ends
+    at the end of stdin (the control or the connection gone), after
+    SERVE_IDLE s without a request (a connection that died without closing
+    it), or when arpa's own files change here (arpa deploy: the control
+    starts the new one)."""
+    import hashlib
+    out = sys.stdout.buffer
+    olock = threading.Lock()
+
+    def send(d):
+        b = (json.dumps(d) + '\n').encode()
+        with olock:
+            try:
+                out.write(b)
+                out.flush()
+            except (BrokenPipeError, OSError, ValueError):
+                os._exit(0)
+
+    def stamp():
+        fs = [Z.ARPA] + [os.path.join(Z.REPO, 'lib', f) for f in os.listdir(os.path.join(Z.REPO, 'lib'))
+                         if f.endswith('.py')]
+        cd = os.path.join(Z.REPO, 'cages')
+        for c in os.listdir(cd):
+            fs.append(os.path.join(cd, c, 'cage.py'))
+        st = []
+        for f in sorted(fs):
+            try:
+                x = os.stat(f)
+                st.append((f, x.st_mtime_ns, x.st_size))
+            except OSError:
+                pass
+        return st
+
+    mine = stamp()
+    last = [time.time()]
+    wake = {}                   # window -> Event: keys were typed into it (its screen will change)
+
+    def watchdog():
+        while True:
+            time.sleep(min(5, SERVE_IDLE / 3))
+            if time.time() - last[0] > SERVE_IDLE:
+                os._exit(0)
+            if stamp() != mine:
+                send({'bye': 'arpa changed on this machine: the helper ends (the control starts it again)'})
+                os._exit(0)
+
+    def screen(window, known=None, wait=0):
+        end = time.time() + min(max(float(wait), 0), 20)
+        try:
+            raw = os.path.join(net.find(window).dir, 'console.raw')
+        except SystemExit:
+            raw = None
+        ev = wake.setdefault(window, threading.Event())
+        tm = net.tmux
+        while True:
+            ev.clear()
+            size = Z.fsize(raw) if raw else 0
+            s = tm.screen(window)
+            if s is None:
+                s = {'lines': [], 'cursor': [0, 0], 'width': 80, 'height': 0, 'missing': True}
+            h = hashlib.sha1(json.dumps(s, sort_keys=True).encode()).hexdigest()[:16]
+            if h != known or time.time() >= end:
+                s['rhash'] = h
+                return s
+            # nothing new: wait for the console to print (console.raw grows) or a key typed into
+            # it, or 2 s (a screen that changes otherwise) -- no tmux call meanwhile
+            nxt = min(end, time.time() + 2)
+            while time.time() < nxt:
+                if ev.wait(0.04):
+                    break
+                if raw and Z.fsize(raw) != size:
+                    break
+            time.sleep(0.02)            # (a burst of output in one capture)
+
+    def keys(window, hex, delay=0.025):
+        data = bytes.fromhex(hex)
+        tm = net.tmux
+        for i, b in enumerate(data):
+            tm.send(window, bytes([b]))
+            if i == 0 and window in wake:
+                wake[window].set()
+            if delay and i < len(data) - 1:
+                time.sleep(float(delay))
+        if window in wake:
+            wake[window].set()
+        return {'sent': len(data)}
+
+    def status(ids):
+        nodes = [net.find(i) for i in ids]
+        bad = [str(n) for n in nodes if not n.here]
+        if bad:
+            raise ValueError('not on this machine (%s): %s' % (net.here, ', '.join(bad)))
+        st = Z.network_status(net, nodes)
+        return st['imps'] + st['hosts']
+
+    ops = {'ping': lambda: {'t': time.time(), 'pid': os.getpid()},
+           'status': status, 'screen': screen, 'keys': keys,
+           'logs': lambda spec: logs_changed(spec)}
+    kq = {}                     # window -> queue of its keys requests: typed in order, one window not waiting for another
+
+    def typist(q):
+        while True:
+            handle(q.get())
+
+    def handle(req):
+        rid = req.pop('id', None)
+        op = req.pop('op', None)
+        try:
+            r = ops[op](**req)
+            send({'id': rid, 'result': r})
+        except SystemExit as e:
+            send({'id': rid, 'error': 'arpa: %s' % e})
+        except Exception as e:
+            send({'id': rid, 'error': '%s: %r' % (op, e)})
+
+    threading.Thread(target=watchdog, daemon=True).start()
+    send({'hello': 1, 'pid': os.getpid(), 'python': sys.version.split()[0], 'machine': str(net.here)})
+    inp = sys.stdin.buffer
+    while True:
+        line = inp.readline()
+        if not line:
+            os._exit(0)
+        last[0] = time.time()
+        try:
+            req = json.loads(line.decode('utf-8', 'replace'))
+        except ValueError:
+            continue
+        if req.get('op') == 'keys':
+            w = str(req.get('window'))
+            if w not in kq:
+                import queue
+                kq[w] = queue.Queue()
+                threading.Thread(target=typist, args=(kq[w],), daemon=True).start()
+            kq[w].put(req)
+        else:
+            threading.Thread(target=handle, args=(req,), daemon=True).start()
 
 
 # ---------------------------------------------------------------------------
@@ -524,7 +947,7 @@ def agent(arg):
     own = os.path.join(netdir, 'machine.json')
     if os.path.exists(own):
         try:
-            d = json.load(open(own))
+            d = json.load(open(own, encoding='utf-8'))
         except ValueError as e:
             Z.die('%s: %s' % (own, e))
         bad = [k for k in d if k not in ('sources', 'settings', 'note')]
@@ -532,6 +955,8 @@ def agent(arg):
             Z.die('%s may only hold "sources" and "settings" (has %s)' % (own, ', '.join(bad)))
         paths.append(own)
     env = dict(os.environ, ARPA_MACHINE=r['machine'], ARPA_NETWORK=':'.join(paths), ARPA_RUN=run)
+    import compat
+    env.update(compat.utf8_locale_env())     # (Python 3.6 in a C locale: no second start for that)
     if r.get('view_in') is not None:
         # the control's learned descriptions (its bridges'), not this machine's own
         vd = os.path.join(netdir, 'view-in')

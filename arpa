@@ -27,6 +27,7 @@
   arpa test --multi [--url URL] [CHECK...]    several machines, foreign segments (tests/multi.py)
   arpa test --link                 line bridges and rendezvous server on loopback (tests/link.py)
   arpa test --view                 the shared view's import rules, offline (tests/view.py)
+  arpa test --helper               the web page's helper on another machine, offline (tests/helper.py)
   arpa test --historical           the historical networks: limits, ports, islands, segments, offline (tests/historical.py)
   arpa test --images               the image mechanism: manifest, archives, downloads, offline (tests/images.py)
   arpa test --ncc                  BBN-NCC's converter on captured reports, NCC 52 taking them, offline (tests/ncc.py)
@@ -81,7 +82,10 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib'))
 import arpazoo as Z  # noqa: E402
 import compat  # noqa: E402
-compat.utf8_locale()     # Python 3.6 in a C locale: UTF-8 as 3.7 does (lib/compat.py)
+if sys.argv[1:2] != ['_agent']:
+    compat.utf8_locale()     # Python 3.6 in a C locale: UTF-8 as 3.7 does (lib/compat.py)
+# (the agent reads and writes its files as UTF-8 by name and gives the
+# command it becomes the locale: one Python start fewer per remote call)
 import arparemote as R  # noqa: E402
 
 
@@ -867,6 +871,9 @@ def c_test(net, args):
     if '--external' in args:
         # external hosts (a real machine on our IMP): arpa external, the description, JSON, refusals, offline
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'external.py')]))
+    if '--helper' in args:
+        # the web page's helper on another machine (one arpa _serve over one connection), offline
+        sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'helper.py')]))
     if '--view' in args:
         # the shared view's import rules, offline (no simulator, no bridge)
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'view.py')]))
@@ -1477,6 +1484,12 @@ def c__keys(net, args):
     print(json.dumps({'sent': len(data)}))
 
 
+def c__serve(net, args):
+    """_serve: the helper of a program that asks often (arpa web): requests
+    as JSON lines on stdin, answers on stdout (lib/arparemote.py serve)."""
+    R.serve(net)
+
+
 def c__console(net, args):
     """_console NODE [DELAY [LIMIT]]: the console of a node of this machine
     as one two-way stream, for the control's tests (tests/nettest.py,
@@ -1531,7 +1544,7 @@ CMDS = {'list': c_list, 'status': c_status, 'graph': c_graph, 'gen': c_gen, 'bui
         'hosts': c_hosts, 'profiles': c_profiles, 'use': c_use, 'machines': c_machines, 'deploy': c_deploy, 'remote': c_remote, 'probe': c_probe, 'export': c_export, 'link': c_link,
         'peers': c_peers, 'ping': c_ping, 'external': c_external, '_view': c__view,
         '_send': c__send, '_expect': c__expect, '_status': c__status, '_screen': c__screen, '_keys': c__keys,
-        '_console': c__console, '_udp': c__udp}
+        '_console': c__console, '_serve': c__serve, '_udp': c__udp}
 
 
 def main():

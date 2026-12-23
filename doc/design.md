@@ -353,10 +353,29 @@ only `sources` and `settings`, i.e. its own paths, never topology).
 * `log`: the remote nodes' `*.log` (and an IMP's status file) are mirrored
   with rsync (or, on a machine without it, what grew since the last time,
   by a few lines of Python there) into `run/machines/M/nodes/ID` on the control, which is what
-  `arpa log` and the web page read.
-* the web page's consoles of remote nodes: `arpa _screen ID HASH WAIT` (a
-  long poll on the remote side: it returns when the screen changes) and
-  `arpa _keys ID HEX DELAY` (all keys queued so far in one call).
+  `arpa log` and the web page read (the page's mirror goes through its helper, below).
+* the web page (which asks every few seconds) does not start an agent per
+  question: it keeps one **helper** per machine, `arpa _serve` started once
+  by the agent over one ssh connection (`R.Helper`, `R.serve`).  Requests
+  and answers are JSON lines on that connection's stdin/stdout, each with
+  an id, each answered in a thread there: `status IDS` (the same judgement
+  as `_status`), `screen WINDOW HASH WAIT` (a long poll there: it captures
+  the pane again only when the node's console.raw grows, a key was typed
+  into it, or every 2 s), `keys WINDOW HEX DELAY` (typed in order, at
+  once), `logs` (the log mirror: what grew since the sizes the mirror has)
+  and `ping`.  Before, every one of these was an ssh session and three
+  Python start-ups there (about 2 s of CPU on a small ARM board): the page
+  cost such a machine about half a core, a key took 2 s to echo.  Now the
+  page costs it a few per cent and a key echoes in about 0.15 s over a
+  24 ms VPN.  The other machines' status is judged at most every 4 s while
+  a page looks (asks for /api/state; a hidden page asks every 15 s) and
+  every 60 s when none does; the page says how old it is.  The helper ends
+  at the end of its stdin (the control or the connection gone), after 90 s
+  without a request (a connection that died without closing; the control
+  pings every 20 s), and when arpa's files change there (arpa deploy: the
+  control starts the new one).  A helper that does not start within 30 s,
+  or a connection that breaks, makes the machine unreachable; it is tried
+  again 10 s later.  A changed description starts a new helper.
 * `arpa test`'s checks that type on a console (ELF's, an ITS's):
   `arpa _console ID DELAY LIMIT`, one ssh call for the whole session
   (`R.ConsoleStream`): its stdout is what the console prints from then on

@@ -1131,6 +1131,10 @@ function drawHeader() {
   Object.keys(ms).filter((m) => !ms[m].reachable).forEach((m) => {
     parts.push(`<b class="st-unreachable" title="${esc(ms[m].error || '')}">machine ${esc(m)} unreachable</b>`);
   });
+  // another machine's nodes are judged there every few seconds: said when that is getting old
+  Object.keys(ms).filter((m) => ms[m].reachable && ms[m].age > 8).forEach((m) => {
+    parts.push(`<span class="muted" title="the status of ${esc(m)}'s nodes comes from its helper, judged there every few seconds while a page looks">${esc(m)} ${Math.round(ms[m].age)} s old</span>`);
+  });
   setHTML($('summary'), parts.join(' · '));
   $('summary').title = $('summary').textContent;
   const busy = S.st.busy || {};
@@ -2470,7 +2474,10 @@ async function refresh() {
       } else {
         live.textContent = `status ${st.status.time.slice(11)}`;
         live.className = 'live' + (st.status_age > 30 ? ' bad' : '');
-        live.title = `the status was judged ${st.status_age} s ago (took ${st.status_took} s)${st.status_error ? '; ' + st.status_error : ''}`;
+        const ms = st.machines || {};
+        const far = Object.keys(ms).filter((m) => ms[m].reachable && ms[m].age !== undefined && ms[m].age !== null)
+          .map((m) => `${m}'s nodes ${ms[m].age} s ago (judged there by its helper every few seconds while a page looks)`);
+        live.title = `the status was judged ${st.status_age} s ago (took ${st.status_took} s)${far.length ? '; ' + far.join('; ') : ''}${st.status_error ? '; ' + st.status_error : ''}`;
       }
       if (S.sel && !topoNode(S.sel)) S.sel = null;
       if (!S.sel && st.status) {
@@ -2492,10 +2499,12 @@ async function refresh() {
 }
 
 async function stateLoop() {
+  // a hidden page asks seldom (the server then also asks other machines seldom); shown again, at once
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
   for (;;) {
     await refresh();
     const busy = S.st && S.st.busy && Object.keys(S.st.busy).length;
-    await sleep(busy ? 1200 : 2500);
+    await sleep(document.visibilityState !== 'visible' ? 15000 : busy ? 1200 : 2500);
   }
 }
 
