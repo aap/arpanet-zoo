@@ -959,6 +959,8 @@ def fullnet_page(webshot, url, name, size, st, shots):
         if run and not hid:
             why.append('no running host named on the map')
         if hid:
+            # (a click only selects: the terminal panel stays as it was, the console opens by its button)
+            js("S.tabs = []; S.term = null; termGen++; drawTermTabs(); renderScreen()")
             cc = b.centre('#graph .lh[data-id="%s"] rect' % hid)
             b.click(cc[0], cc[1])
             time.sleep(0.6)
@@ -966,6 +968,14 @@ def fullnet_page(webshot, url, name, size, st, shots):
                 why.append('click on %s selected %s' % (hid, js('S.sel')))
             elif not js("document.querySelectorAll('#sel-body [data-act]').length"):
                 why.append('%s selected without actions' % hid)
+            if js('S.term') is not None:
+                why.append('a click on %s opened the terminal %s' % (hid, js('S.term')))
+            elif js("!!document.querySelector('#sel-body [data-act=console]:not([disabled])')"):
+                js("document.querySelector('#sel-body [data-act=console]:not([disabled])').click()")
+                time.sleep(0.6)
+                if js('S.term') != 'con-' + hid:
+                    why.append('the CONSOLE button of %s opened %s' % (hid, js('S.term')))
+                js("S.tabs = []; S.term = null; termGen++; drawTermTabs(); renderScreen()")
         # a dark IMP: selected, no actions
         dark = js("(() => { const g = [...document.querySelectorAll('#graph .limp-g')].find((e) => S.topo.imps.find((i) => i.id === e.dataset.id).config === 'historical'); return g ? g.dataset.id : null; })()")
         if dark:
@@ -1018,6 +1028,8 @@ def fullnet_page(webshot, url, name, size, st, shots):
             time.sleep(0.5)
             if js('S.sel') != rid:
                 why.append('lamp row click selected %s, not %s' % (js('S.sel'), rid))
+            if js('S.term') is not None:
+                why.append('a lamp row click opened the terminal %s' % js('S.term'))
         con = b.contrast()
         if con['bad']:
             why.append('lamps: low contrast: %s' % ['%(text)s %(colour)s %(ratio)s' % x for x in con['bad'][:3]])
@@ -1038,6 +1050,23 @@ def fullnet_page(webshot, url, name, size, st, shots):
             time.sleep(0.5)
         if sorted(tiles or []) != sorted(want):
             why.append('tiles %s, running %s' % (tiles, want))
+        elif tiles:
+            # a click on a tile selects its host, a double-click also shows its console
+            js("S.tabs = []; S.term = null; termGen++; drawTermTabs(); renderScreen()")
+            withterm = js("[...document.querySelectorAll('#tiles .tile')].filter((t) => t.dataset.term).map((t) => t.dataset.id)") or []
+            t0 = (withterm or tiles)[0]
+            js("document.querySelector('#tiles .tile[data-id=\"%s\"]').click()" % t0)
+            time.sleep(0.4)
+            if js('S.sel') != t0 or js('S.term') is not None:
+                why.append('a click on the tile of %s: selected %s, terminal %s' % (t0, js('S.sel'), js('S.term')))
+            if withterm:
+                # (only a tile with a screen of its own: one that shows log lines has no terminal to open)
+                tterm = js("document.querySelector('#tiles .tile[data-id=\"%s\"]').dataset.term" % t0)
+                js("document.querySelector('#tiles .tile[data-id=\"%s\"]').dispatchEvent(new MouseEvent('dblclick', {bubbles: true}))" % t0)
+                time.sleep(0.4)
+                if js('S.term') != tterm:
+                    why.append('a double-click on the tile of %s opened %s, not %s' % (t0, js('S.term'), tterm))
+            js("S.tabs = []; S.term = null; termGen++; drawTermTabs(); renderScreen()")
         errs = b.errors()
         if errs:
             why.append('console: %s' % errs[:3])

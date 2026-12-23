@@ -2079,10 +2079,9 @@ function select(id) {
   S.imp = null;
   drawAll();
   drawImp();
-  // the console panel follows the selection unless a session is shown
-  const con = consoleOf(id);
-  const cur = termInfo(S.term);
-  if (con && (!cur || cur.kind === 'console' || !cur.alive)) openTab(con.id, false);
+  // a click only selects (the card shows the node): its console opens by the card's CONSOLE
+  // button (or a double-click on its console tile), not by every click -- a console of a node on
+  // another machine is read over the network for as long as it is shown
 }
 
 async function nodeAction(act) {
@@ -2480,10 +2479,6 @@ async function refresh() {
         if (h) { S.sel = h.id; }
       }
       drawAll();
-      if (S.term === null && S.sel) {
-        const con = consoleOf(S.sel);
-        if (con) openTab(con.id, false);
-      }
     } catch (e) {
       const live = $('live');
       live.textContent = 'no server';

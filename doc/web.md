@@ -100,7 +100,9 @@ network at once.
   with the host's name and message counters, five modem lamps (lit = words
   received since the last look) with the neighbour and word counters, the
   words per second, the file's age.
-* **Terminal** — the consoles and sessions as tabs.  The server reads the
+* **Terminal** — the consoles and sessions as tabs.  A console opens by the
+  CONSOLE button of the selected node's card (or a double-click on its
+  console tile), not by selecting the node.  The server reads the
   tmux pane (`capture-pane -p -e`, colours and the cursor) by long poll; the
   page draws it at a font size that fits the pane's 132 columns and shows
   the rows around the cursor.  Click into it to type: printable keys,
@@ -232,9 +234,10 @@ The second round of the mock-ups of wip/ui/fullnet (A, D and E), for 42 and
   every 3 s for the tiles in view while the page is visible (10 s hidden),
   one request for all of them; a console on another machine shows its last
   console lines of the operator log instead (no ssh per tile).  A click
-  selects the host and shows its console (or the session) in the terminal
-  panel.  On by default beside the logical map when the map panel is at
-  least 960 px wide; CONSOLES switches (remembered per profile).
+  selects the host (its card); a double-click also shows its console (or
+  the session) in the terminal panel.  On by default beside the logical
+  map when the map panel is at least 960 px wide; CONSOLES switches
+  (remembered per profile).
 
 | | |
 |---|---|

@@ -848,7 +848,7 @@ function drawTiles() {
         chips.push(`<span class="tchip" data-id="${esc(h.id)}" title="${esc(`${h.name}: ${v.word}${h.config === 'foreign' ? ' — another segment\'s: TELNET from its card shows it here' : ''}`)}"><i class="${lampCls(hc)}"></i><span class="lt-${hc}">${esc(h.name)}</span></span>`);
         return '';
       }
-      return `<div class="tile${S.sel === h.id ? ' sel' : ''}" data-id="${esc(h.id)}" data-term="${esc(tid || '')}" title="${esc(`${h.name}: ${v.word} — click: select it${tid ? ' and show ' + (h.config === 'foreign' ? 'the TELNET session' : 'its console') + ' in the terminal panel' : ''}`)}">`
+      return `<div class="tile${S.sel === h.id ? ' sel' : ''}" data-id="${esc(h.id)}" data-term="${esc(tid || '')}" title="${esc(`${h.name}: ${v.word} — click: select it${tid ? '; double-click: show ' + (h.config === 'foreign' ? 'the TELNET session' : 'its console') + ' in the terminal panel' : ''}`)}">`
         + `<div class="tt"><span class="lt-${hc}">${esc(h.name)}</span><span class="tw lt-${hc}">${esc(v.word)}</span></div><pre class="tp"></pre></div>`;
     }).join('');
     return `<div class="tgrp${S.sel === i.id ? ' sel' : ''}" data-imp="${i.number}"><div class="tg" data-id="${esc(i.id)}"><i class="${lampCls(c)}"></i>IMP ${esc(fnImpLabel(i))}${i.segment ? ` <span class="lt-foreign">· ${esc(i.segment)}</span>` : ''}</div>${tiles}${chips.length ? `<div class="tchips">${chips.join('')}</div>` : ''}</div>`;
@@ -944,13 +944,14 @@ function setupFullnet() {
     const jb = e.target.closest('[data-join]');
     if (jb) { FN.joinHi = FN.joinHi === +jb.dataset.join ? null : +jb.dataset.join; G.html = ''; drawGraph(); return; }
     const tl = e.target.closest('.tile');
-    if (tl) {
-      select(tl.dataset.id);
-      if (tl.dataset.term) openTab(tl.dataset.term, true);
-      return;
-    }
+    if (tl) { select(tl.dataset.id); return; }
     const sel = e.target.closest('#lamps [data-id], #tiles [data-id]');
     if (sel && sel.dataset.id) select(sel.dataset.id);
+  });
+  // a console tile shows the console: a double-click opens it in the terminal panel (a click only selects)
+  $('p-net').addEventListener('dblclick', (e) => {
+    const tl = e.target.closest('#tiles .tile');
+    if (tl && tl.dataset.term) { select(tl.dataset.id); openTab(tl.dataset.term, true); }
   });
   $('g-kind').addEventListener('click', () => {
     fnSetProfPref('logical', !fnLogical());
