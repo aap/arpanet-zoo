@@ -242,7 +242,7 @@ IMP's next status file):
                 "external": true, "link_address" (external hosts only)}],
      "lines": [{"imps": [a, b], "state": "up|half|down|planned|inactive", "evidence": [...]}],
      "machines": {M: {"reachable", "error", "took", "age" (from the web page's helper)}},
-     "address_notes": ["machine vishnu reaches maya from ... now, but ..."]}
+     "address_notes": ["machine here reaches there from ... now, but ..."]}
 
 `address_notes`: an address written for one of the machines that it does
 not have, or that is not the source of its route to that peer (a VPN that
