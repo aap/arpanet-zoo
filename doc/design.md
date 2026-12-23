@@ -351,7 +351,8 @@ only `sources` and `settings`, i.e. its own paths, never topology).
   machine's address (the terminal port listens on all addresses);
   `telnet/ftp HOST` run where the Linux NCP host is.
 * `log`: the remote nodes' `*.log` (and an IMP's status file) are mirrored
-  with rsync into `run/machines/M/nodes/ID` on the control, which is what
+  with rsync (or, on a machine without it, what grew since the last time,
+  by a few lines of Python there) into `run/machines/M/nodes/ID` on the control, which is what
   `arpa log` and the web page read.
 * the web page's consoles of remote nodes: `arpa _screen ID HASH WAIT` (a
   long poll on the remote side: it returns when the screen changes) and
@@ -375,7 +376,8 @@ token and loopback rules; it reaches other machines only through the agent.
 
 ### arpa deploy MACHINE
 
-Copies what a machine needs, never anything else:
+Copies what a machine needs, never anything else (with rsync; on a
+machine without rsync with tar over the same ssh connection):
 
 1. the checkout (`git ls-files -co --exclude-standard`) to `repo` there;
 2. **binaries** (default): what the cages of the nodes assigned there need,

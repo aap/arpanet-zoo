@@ -1064,17 +1064,21 @@ def c_deploy(net, args):
     files = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard'], cwd=Z.REPO, capture_output=True,
                            text=True).stdout
     print('%s: checkout -> %s:%s' % (m, m.ssh, rrepo), flush=True)
-    p = subprocess.run(['rsync', '-e', r.rsync_e(), '-a', '--files-from=-', '--stats'] + dry + [Z.REPO + '/',
-                        r.dest(rrepo + '/')], input=files, capture_output=True, text=True)
+    if r.has_rsync():
+        p = subprocess.run(['rsync', '-e', r.rsync_e(), '-a', '--files-from=-', '--stats'] + dry + [Z.REPO + '/',
+                            r.dest(rrepo + '/')], input=files, capture_output=True, text=True)
+    else:
+        p = r.put(Z.REPO, [f for f in files.splitlines() if os.path.lexists(os.path.join(Z.REPO, f))], rrepo,
+                  dry=bool(dry))
     if p.returncode:
-        Z.die('rsync of the checkout: %s' % p.stderr.strip())
+        Z.die('copy of the checkout: %s' % p.stderr.strip())
     # the secrets of the joining lines whose bridges run there (never in git)
     import arpalink
     lp = arpalink.links_path()
     if os.path.exists(lp) and os.path.dirname(os.path.realpath(lp)) == os.path.realpath(Z.REPO) and \
             any(ln.get('via') for ln in net.lines):
         print('%s: %s (the links\' secrets, mode 600)' % (m, os.path.basename(lp)), flush=True)
-        q = r.rsync(['-a', '--chmod=F600'] + dry + [lp, r.dest(rrepo + '/' + os.path.basename(lp))], quiet=True)
+        q = r.put(os.path.dirname(lp), [os.path.basename(lp)], rrepo, mode='600', dry=bool(dry))
         if q.returncode:
             Z.die('rsync of %s: %s' % (lp, q.stderr.strip()))
     nodes, plan = deploy_plan(net, m, o['--sources'])
@@ -1128,11 +1132,9 @@ def c_deploy(net, args):
                 continue
             rel = [os.path.relpath(pth, net.run) for pth in paths]
             print('%s: cage %s: %s' % (m, c.spec, ', '.join(rel)), flush=True)
-            args2 = ['-aS', '-R', '--stats', '--exclude=.arpa-recipe'] + dry + ['--exclude=' + e for e in excl] + \
-                [os.path.join(net.run, '.', x) for x in rel] + [r.dest(r.runtime + '/')]
-            q = r.rsync(args2, quiet=True)
+            q = r.put(net.run, rel, r.runtime, sparse=True, excludes=['.arpa-recipe'] + list(excl), dry=bool(dry))
             if q.returncode:
-                Z.die('rsync for cage %s failed: %s' % (c.spec, q.stderr.strip()))
+                Z.die('copy for cage %s failed: %s' % (c.spec, q.stderr.strip()))
             st = [l for l in q.stdout.splitlines() if 'Total transferred file size' in l]
             print('%s: cage %s: %s' % (m, c.spec, st[0] if st else 'done'))
     if not o['--dry-run']:
@@ -1147,7 +1149,11 @@ def c_deploy(net, args):
         if not o['--sources']:
             own = dict(old, note=own['note'])
         json.dump(own, open(tmp, 'w'), indent=1)
-        r.rsync([tmp, r.dest(os.path.join(r.runtime, 'net', 'machine.json'))])
+        q = r.put(os.path.dirname(tmp), [os.path.basename(tmp)], os.path.join(r.runtime, 'tmp'))
+        q = q if q.returncode else r.shell('mv %s %s' % (shlex.quote(os.path.join(r.runtime, 'tmp', os.path.basename(tmp))),
+                                                    shlex.quote(os.path.join(r.runtime, 'net', 'machine.json'))))
+        if q.returncode:
+            Z.die('%s: net/machine.json: %s' % (m, q.stderr.strip()))
     # 3. the disks of its nodes: when there are none there yet, or --disks
     for c, _, _, states, ns in plan:
         for path in states:
@@ -1169,10 +1175,9 @@ def c_deploy(net, args):
                       'started with, then deploy again)' % (m, rel, busy[0], busy[0].id))
                 continue
             print('%s: disks %s' % (m, rel), flush=True)
-            q = r.rsync(['-aS', '-R', '--stats'] + dry + [os.path.join(net.run, '.', rel), r.dest(r.runtime + '/')],
-                        quiet=True)
+            q = r.put(net.run, [rel], r.runtime, sparse=True, dry=bool(dry))
             if q.returncode:
-                Z.die('rsync of %s failed: %s' % (rel, q.stderr.strip()))
+                Z.die('copy of %s failed: %s' % (rel, q.stderr.strip()))
     if o['--sources'] and not o['--no-build'] and not o['--dry-run']:
         print('%s: arpa build there (its own compiler)' % m, flush=True)
         rc = r.stream(['build'], prefix='[%s] ' % m)

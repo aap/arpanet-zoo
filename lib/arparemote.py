@@ -36,6 +36,43 @@ class Unreachable(Exception):
     pass
 
 
+# {ssh destination: True|False}: whether the machine has rsync (else tar and python over ssh)
+HAS_RSYNC = {}
+
+# the other machine's side of sync_logs without rsync: SPEC (argv[1], JSON) is
+# {"base", "ids", "have": {path: [size, mtime]}}; prints JSON {path: [offset,
+# base64, mtime]} for what changed: a log from the size we have on (logs only
+# grow; a shorter one is sent whole), status and pid whole.  The mtimes go
+# along (like rsync -a): the status file's age and the pid file's are judged
+# by them.
+LOGS_PY = r'''
+import base64, json, os, sys
+spec = json.loads(sys.argv[1])
+out = {}
+for i in spec["ids"]:
+    d = os.path.join(spec["base"], i)
+    for top, dirs, files in os.walk(d):
+        for f in files:
+            if not (f.endswith(".log") or f in ("status", "pid")):
+                continue
+            p = os.path.join(top, f)
+            rel = os.path.relpath(p, spec["base"])
+            try:
+                st = os.stat(p)
+                have = spec["have"].get(rel)
+                if have is not None and have[0] == st.st_size and abs(have[1] - st.st_mtime) < 0.001:
+                    continue
+                off = have[0] if f.endswith(".log") and have is not None and have[0] <= st.st_size else 0
+                with open(p, "rb") as fh:
+                    fh.seek(off)
+                    data = fh.read(max(0, st.st_size - off))
+            except OSError:
+                continue
+            out[rel] = [off, base64.b64encode(data).decode(), st.st_mtime]
+print(json.dumps(out))
+'''
+
+
 def control_tz():
     """The control machine's time zone (TZ, else the name /etc/localtime
     links to): the remote machines stamp their logs in it, so that arpa log
@@ -184,6 +221,56 @@ class Remote:
         r = subprocess.run(argv, capture_output=quiet, text=True, timeout=timeout)
         return r
 
+    def has_rsync(self):
+        """Whether rsync is there (asked once per run of arpa); without it
+        deploy and the logs go with tar and python over ssh."""
+        if self.m.ssh not in HAS_RSYNC:
+            r = self.shell('command -v rsync >/dev/null 2>&1 && echo yes || echo no', timeout=20)
+            if r.returncode == 255:
+                raise Unreachable('%s (ssh %s): %s' % (self.m, self.m.ssh, r.stderr.strip()))
+            HAS_RSYNC[self.m.ssh] = r.stdout.strip().endswith('yes')
+        return HAS_RSYNC[self.m.ssh]
+
+    def put(self, base, rels, dest, sparse=False, excludes=(), mode=None, dry=False, timeout=3600):
+        """Copy the files and trees RELS (relative to BASE here) to the
+        directory DEST there, under the same relative paths: rsync -a (-S)
+        -R when the machine has it, else tar over ssh.  MODE: the files'
+        mode there (e.g. '600').  A CompletedProcess (returncode, stdout,
+        stderr)."""
+        rels = list(rels)
+        if self.has_rsync():
+            args = ['-a', '-R', '--stats'] + (['-S'] if sparse else []) + \
+                (['--chmod=F' + mode] if mode else []) + (['--dry-run'] if dry else []) + \
+                ['--exclude=' + e for e in excludes] + [os.path.join(base, '.', x) for x in rels] + \
+                [self.dest(dest.rstrip('/') + '/')]
+            return self.rsync(args, timeout=timeout, quiet=True)
+        if dry:
+            return subprocess.CompletedProcess([], 0, 'dry run (tar): %d paths' % len(rels), '')
+        tar = ['tar', '-C', base, '-cf', '-'] + (['-S'] if sparse else []) + \
+            ['--exclude=' + e for e in excludes] + ['--null', '-T', '-']
+        there = 'mkdir -p %s && tar -C %s -xpf -%s' % (
+            shlex.quote(dest), shlex.quote(dest),
+            ''.join(' && chmod %s %s' % (mode, ' '.join(shlex.quote(os.path.join(dest, x)) for x in rels))
+                    if mode else ''))
+        t = subprocess.Popen(tar, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        sp = subprocess.Popen(self.ssh_argv(there), stdin=t.stdout, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE)
+        t.stdout.close()
+        t.stdin.write(b''.join(x.encode() + b'\0' for x in rels))
+        t.stdin.close()
+        try:
+            out, err = sp.communicate(timeout=timeout)
+            terr = t.stderr.read()
+            t.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            sp.kill()
+            t.kill()
+            return subprocess.CompletedProcess(tar, 124, '', 'tar over ssh: no end within %d s' % timeout)
+        rc = t.returncode or sp.returncode
+        return subprocess.CompletedProcess(tar, rc, 'tar over ssh (no rsync there)%s' % (
+            ': %d files' % len(rels) if len(rels) > 1 else ''), (terr.decode(errors='replace') +
+                                                                 err.decode(errors='replace')).strip())
+
     def dest(self, path):
         return '%s:%s' % (self.m.ssh, path)
 
@@ -201,6 +288,11 @@ class Remote:
                 '--include=pid', '--exclude=*']
         for n in nodes:
             os.makedirs(n.dir, exist_ok=True)
+        try:
+            if not self.has_rsync():
+                return self._sync_logs_py(nodes, base, timeout)
+        except Unreachable:
+            return False
         srcs = [self.dest(os.path.join(base, n.id)) for n in nodes]
         try:
             r = self.rsync(args + srcs + [os.path.dirname(nodes[0].dir) + '/'], timeout=timeout + 5, quiet=True)
@@ -208,6 +300,46 @@ class Remote:
         except subprocess.TimeoutExpired:
             ok = False
         return ok
+
+    def _sync_logs_py(self, nodes, base, timeout):
+        """sync_logs on a machine without rsync: what grew since the last
+        time, in one ssh call (LOGS_PY there)."""
+        here = os.path.dirname(nodes[0].dir)
+        have = {}
+        for n in nodes:
+            for top, _, files in os.walk(n.dir):
+                for f in files:
+                    if f.endswith('.log') or f in ('status', 'pid'):
+                        p = os.path.join(top, f)
+                        st = os.stat(p)
+                        have[os.path.relpath(p, here)] = [st.st_size, st.st_mtime]
+        spec = json.dumps({'base': base, 'ids': [n.id for n in nodes], 'have': have})
+        cmd = '%s -c %s %s' % (shlex.quote(self.m.python), shlex.quote(LOGS_PY), shlex.quote(spec))
+        try:
+            r = self.shell(cmd, timeout=timeout + 5)
+            got = json.loads(r.stdout) if r.returncode == 0 else None
+        except (Unreachable, ValueError):
+            return False
+        if got is None:
+            return False
+        for rel, (off, b64, mtime) in got.items():
+            p = os.path.join(here, rel)
+            if os.path.relpath(p, here).startswith('..'):
+                continue
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            data = base64.b64decode(b64)
+            if off:
+                with open(p, 'r+b') as fh:
+                    fh.seek(off)
+                    fh.write(data)
+                    fh.truncate()
+            else:
+                tmp = p + '.sync'
+                with open(tmp, 'wb') as fh:
+                    fh.write(data)
+                os.replace(tmp, p)
+            os.utime(p, (mtime, mtime))
+        return True
 
 
 class ConsoleStream:
