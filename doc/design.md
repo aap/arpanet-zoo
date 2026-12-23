@@ -240,7 +240,17 @@ IMP's next status file):
                 "address": {...}, "pid", "since", "evidence": [...],
                 "imp_sees_ready": true|false|null, "installed": false (only when not),
                 "external": true, "link_address" (external hosts only)}],
-     "lines": [{"imps": [a, b], "state": "up|half|down|planned|inactive", "evidence": [...]}]}
+     "lines": [{"imps": [a, b], "state": "up|half|down|planned|inactive", "evidence": [...]}],
+     "machines": {M: {"reachable", "error", "took", "age" (from the web page's helper)}},
+     "address_notes": ["machine vishnu reaches maya from ... now, but ..."]}
+
+`address_notes`: an address written for one of the machines that it does
+not have, or that is not the source of its route to that peer (a VPN that
+renumbered it), one line each with the cure; each machine judges its own
+(the other machines' come with their agent's answer).  An IMP whose UDP
+socket still sends from an old address (`/proc/net/udp` against the route
+now) has `stale_sockets` (`{"mi2": why}`) and a `restart`, and the line's
+evidence says it.
 
 With foreign segments: a foreign node's `state` is one of `seen`,
 `reachable`, `silent`, `no route`, `unknown`; it has `reach` (`{reachable,

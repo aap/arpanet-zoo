@@ -108,6 +108,7 @@ def main():
     try:
         tests(S)
         tests_machines(S)
+        tests_addresses(S)
     finally:
         S.close()
     bad = [n for n, ok in RESULTS if not ok]
@@ -343,6 +344,114 @@ def tests_machines(S):
     ln = line126({'lines': [{'imps': [12, 6], 'via': False}]})
     check('via-false', '_error' not in ln and ln.get('via') is None and ln.get('ports') == [m12, m6], str(ln))
     S.write_local(S.base_local)
+
+
+# the stale-socket check in a network namespace of our own (no root): a socket
+# connected from 10.9.0.2, then the address renumbered to 10.9.0.3
+STALE_PY = r"""
+import socket, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import arpazoo as Z
+def sh(c):
+    subprocess.run(c, shell=True, check=True, capture_output=True)
+sh('ip link set lo up; ip link add d0 type dummy; ip link set d0 up; ip addr add 10.9.0.2/24 dev d0')
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(('', 11612))
+s.connect(('10.9.0.9', 11706))
+cfg = 'attach -u mi2 11612:10.9.0.9:11706\nattach -u mi1 11512:127.0.0.1:11604\n'
+before = Z.stale_sockets(cfg)
+sh('ip addr del 10.9.0.2/24 dev d0; ip addr add 10.9.0.3/24 dev d0')
+after = Z.stale_sockets(cfg)
+try:
+    s.send(b'x')
+    sent = 'ok'
+except OSError as e:
+    sent = str(e)
+print(repr((before, after, sent)))
+"""
+
+
+def tests_addresses(S):
+    """A per-peer address "auto" (the source of the route to that peer,
+    resolved where arpa gen runs), the notes on an address this machine
+    does not have, and an IMP's socket that still sends from an old one."""
+    m6, m12 = 11000 + 100 * 1 + 6 + OFF, 11000 + 100 * 2 + 12 + OFF
+    sys.path.insert(0, os.path.join(S.repo, 'lib'))
+    import arpazoo as Z
+    peer = '192.0.2.2'
+    src = Z.route_source(peer)
+    mach = {'here': {'control': True, 'address': '192.0.2.1', 'addresses': {'east': 'auto'}},
+            'east': {'ssh': 'east.invalid', 'address': peer, 'portoffset': OFF}}
+    S.write_local(dict(S.base_local, machines=mach, imps=[{'number': 6, 'machine': 'east'}]))
+    rc, out = S.arpa('gen')
+    g6 = S.gen('imp6.simh')
+    if src is None:
+        check('addresses-auto-gen', rc != 0 and 'no route' in out, out[-300:])
+    else:
+        check('addresses-auto-gen', rc == 0 and 'attach -u mi1 %d:%s:%d' % (m6, src, m12) in g6, out + g6[-300:])
+        lst = S.json('list', '--json')
+        me = [m for m in lst.get('machines', []) if m.get('name') == 'here']
+        check('addresses-auto-json', me and me[0].get('addresses') == {'east': src}, str(me))
+    # the agent gives the other machine the control's value
+    rc, out = S.arpa('gen', env={'ARPA_MACHINE': 'east', 'ARPA_AUTO_ADDRESSES': json.dumps({'here': {'east': '203.0.113.7'}})})
+    check('addresses-auto-agent', 'attach -u mi1 %d:203.0.113.7:%d' % (m6, m12) in S.gen('imp6.simh'),
+          out[-300:] + S.gen('imp6.simh')[-300:])
+    m2 = json.loads(json.dumps(mach))
+    m2['east']['addresses'] = {'here': 'auto'}
+    S.write_local(dict(S.base_local, machines=m2, imps=[{'number': 6, 'machine': 'east'}]))
+    rc, out = S.arpa('list')
+    check('addresses-auto-control-only', rc != 0 and 'only the control machine' in out, out[-300:])
+    # notes: a written address that is not the source of the route to the peer
+    if src is not None:
+        m3 = json.loads(json.dumps(mach))
+        wrong = '198.51.100.1' if src != '198.51.100.1' else '198.51.100.2'
+        m3['here']['addresses'] = {'east': wrong}
+        S.write_local(dict(S.base_local, machines=m3, imps=[{'number': 6, 'machine': 'east'}]))
+        rc, out = S.arpa('status', '--json')
+        try:
+            notes = json.loads(out).get('address_notes')
+        except ValueError:
+            notes = out[-300:]
+        check('addresses-note-wrong', isinstance(notes, list) and len(notes) == 1 and
+              'reaches east from %s now' % src in notes[0] and '"east": "auto"' in notes[0], str(notes))
+        m3['here']['addresses'] = {'east': src}
+        S.write_local(dict(S.base_local, machines=m3, imps=[{'number': 6, 'machine': 'east'}]))
+        rc, out = S.arpa('status', '--json')
+        try:
+            notes = json.loads(out).get('address_notes')
+        except ValueError:
+            notes = out[-300:]
+        check('addresses-note-right', notes == [], str(notes))
+        # a machine without its "address" (and no per-peer one): said, with the addresses it has
+        n2 = _two(Z, S, {'here': {'control': True, 'address': '192.0.2.250'},
+                         'east': {'ssh': 'east.invalid', 'address': peer}})
+        notes = Z.address_notes(n2, n2.machines['here'], {'192.0.2.1', '127.0.0.1'}, lambda ip: src)
+        check('addresses-note-missing', len(notes) == 1 and 'has no address 192.0.2.250' in notes[0] and
+              '192.0.2.1' in notes[0] and '127.0.0.1' not in notes[0], str(notes))
+    S.write_local(S.base_local)
+    # the IMP's socket that keeps the old source address (a user and network namespace; no root)
+    r = subprocess.run(['unshare', '-rn', sys.executable, '-c', STALE_PY, os.path.join(S.repo, 'lib')],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode or not r.stdout.strip():
+        print('SKIP addresses-stale-socket: no network namespace here (%s)' % (r.stderr.strip()[-200:]))
+        return
+    before, after, sent = eval(r.stdout.strip())
+    check('addresses-stale-socket', before == {} and set(after) == {'mi2'} and 'sends from 10.9.0.2' in after['mi2']
+          and 'from 10.9.0.3 now' in after['mi2'] and sent != 'ok', r.stdout)
+
+
+def _two(Z, S, machines):
+    """A Net of the sandbox with MACHINES, and its machine "here"."""
+    S.write_local(dict(S.base_local, machines=machines))
+    old = dict(os.environ)
+    try:
+        for k in ('ARPA_NETWORK', 'ARPA_RUN', 'ARPA_MACHINE'):
+            os.environ.pop(k, None)
+        net = Z.Net()
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+    return net
 
 
 if __name__ == '__main__':

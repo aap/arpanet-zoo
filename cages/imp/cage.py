@@ -11,7 +11,7 @@ import socket
 import threading
 import time
 
-from arpazoo import CageBase, imp_config
+from arpazoo import CageBase, imp_config, stale_sockets
 
 # IMP 3050's route use table RUT (location 165, one word per IMP 0-63;
 # listing c-listing-ps.txt): RUTDED (100000) set when that IMP is down or
@@ -202,4 +202,26 @@ class Cage(CageBase):
             out['restart'] = 'its configuration changed since it started: restart it to pick that up ' \
                              '(arpa down %s; arpa up %s)' % (node.id, node.id)
             out['evidence'].insert(0, 'RESTART: ' + out['restart'])
+        stale = self.stale_sockets(node)
+        if stale:
+            out['stale_sockets'] = stale
+            why = '; '.join('%s %s' % (k, v) for k, v in sorted(stale.items()))
+            out['restart'] = (out['restart'] + '; also ' if out.get('restart') else '') + \
+                '%s (arpa down %s; arpa up %s)' % (why, node.id, node.id)
+            out['evidence'] = [e for e in out['evidence'] if not e.startswith('RESTART: ')]
+            out['evidence'].insert(0, 'RESTART: ' + out['restart'])
         return out
+
+    def stale_sockets(self, node):
+        """{'mi2': why} for the UDP sockets of the running IMP (started.simh's
+        attach -u lines to another computer) that send from an address this
+        computer no longer reaches the peer from: simh connects its UDP
+        socket, and Linux then keeps the source address of that moment, also
+        for what it receives -- after the address changed (a VPN that
+        renumbered this machine), the line is dead until the simulator starts
+        again, and nothing else would say so."""
+        try:
+            started = open(os.path.join(node.dir, 'started.simh')).read()
+        except OSError:
+            return {}
+        return stale_sockets(started)

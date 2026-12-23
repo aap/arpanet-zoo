@@ -317,6 +317,8 @@ def c_status(net, args):
     for m, x in sorted(st.get('machines', {}).items()):
         if not x['reachable']:
             print('machine %s UNREACHABLE: %s' % (m, x['error']))
+    for t in st.get('address_notes') or []:
+        print('ADDRESS: ' + t)
     if not nodes:
         for ln, nl in zip(st['lines'], net.lines):
             if dark_line(net, nl) and not o['--all']:
@@ -1013,6 +1015,12 @@ def c_machines(net, args):
             except R.Unreachable as err:
                 e['reachable'], e['error'] = False, str(err)
         out.append(e)
+    for e in out:
+        m = net.machines[e['name']]
+        if m is net.here:
+            e['address_notes'] = Z.address_notes(net, m, Z.local_ipv4(), Z.route_source) if len(out) > 1 else []
+        elif e.get('reachable'):
+            e['address_notes'] = R.address_notes(net, m)
     if o['--json']:
         print(json.dumps(out, indent=1))
         return
@@ -1028,6 +1036,12 @@ def c_machines(net, args):
                     e['ssh_ms'], e['system'], e['python'],
                     'deployed' if e['deployed'] else 'NOT deployed (arpa deploy %s)' % e['name'],
                     ' '.join(e['programs'])))
+        if e.get('addresses'):
+            print('           addresses by peer: %s' % ', '.join(
+                '%s %s%s' % (p, a, ' (now %s)' % net.addr(e['name'], p) if a == 'auto' else '')
+                for p, a in sorted(e['addresses'].items())))
+        for t in e.get('address_notes') or []:
+            print('           ADDRESS: ' + t)
 
 
 def deploy_plan(net, m, sources):
@@ -1238,6 +1252,9 @@ def c_probe(net, args):
             m1, m, ' (arpa probe %s %s for those between the two)' % (m.name, others[0])
             if len(args) == 1 and others else ''))
         return
+    for mach in (m1, m):
+        for t in (Z.machine_notes(net) if mach is net.here else R.address_notes(net, mach)):
+            print('ADDRESS: ' + t)
     secs = 6
     spec_1 = ','.join('%d:%d' % (a, b) for a, b, _ in pairs)
     spec_2 = ','.join('%d:%d' % (b, a) for a, b, _ in pairs)
@@ -1452,7 +1469,10 @@ def c__status(net, args):
         if not n.here:
             Z.die('_status: %s is not on this machine (%s)' % (n, net.here))
     st = Z.network_status(net, nodes)
-    print(json.dumps(st['imps'] + st['hosts']))
+    out = st['imps'] + st['hosts']
+    if out and st.get('address_notes'):
+        out[0]['machine_notes'] = st['address_notes']     # (the control gathers them: lib/arpazoo.py)
+    print(json.dumps(out))
 
 
 def c__screen(net, args):

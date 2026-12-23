@@ -1131,6 +1131,10 @@ function drawHeader() {
   Object.keys(ms).filter((m) => !ms[m].reachable).forEach((m) => {
     parts.push(`<b class="st-unreachable" title="${esc(ms[m].error || '')}">machine ${esc(m)} unreachable</b>`);
   });
+  // an address written for a machine that it does not have (a VPN renumbered it): lines die silently
+  (st.address_notes || []).forEach((t) => {
+    parts.push(`<b class="st-unreachable" title="${esc(t)}">ADDRESS: ${esc(t.split(':')[0])}</b>`);
+  });
   // another machine's nodes are judged there every few seconds: said when that is getting old
   Object.keys(ms).filter((m) => ms[m].reachable && ms[m].age > 8).forEach((m) => {
     parts.push(`<span class="muted" title="the status of ${esc(m)}'s nodes comes from its helper, judged there every few seconds while a page looks">${esc(m)} ${Math.round(ms[m].age)} s old</span>`);

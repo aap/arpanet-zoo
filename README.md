@@ -601,7 +601,17 @@ machines and say where nodes run, in an overlay (machine-specific, so a
 datagrams come from); ssh to the other machine must work without a
 password.  A machine that one peer reaches on the LAN and another over a
 VPN gets the second address by peer: `"addresses": {"board": "198.51.100.2"}`
-(machine board sends to that one, the others to `address`).  Then, on the control machine:
+(machine board sends to that one, the others to `address`).  On the
+control machine such an address may be `"auto"`: the source address of its
+route to that peer, resolved by `arpa gen` (and handed to the other
+machine's agent), so that a VPN that gives the laptop another address
+needs no edit: `arpa gen`, and the peer's IMP shows RESTART.  `arpa status`,
+`arpa machines` and `arpa probe` say (ADDRESS: ...) when an address written
+for a machine is not one it has or not the one it reaches that peer from,
+with the cure; and an IMP whose UDP socket still sends from an address the
+machine no longer has (simh connects its socket, which then keeps the old
+source address, also for receiving) shows RESTART with the reason, on the
+line's evidence too.  Then, on the control machine:
 
     arpa machines                 # reachable? deployed? which programs are there
     arpa deploy soma              # this checkout, the simulators built here, SRI-AI's disks

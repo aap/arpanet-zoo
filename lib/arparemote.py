@@ -153,6 +153,10 @@ class Remote:
             if src.get('kind') == 'line' and os.path.exists(src['file']):
                 vin[os.path.basename(src['file'])] = open(src['file'], encoding='utf-8').read()
         r['view_in'] = vin
+        # "auto" addresses are resolved where the control runs: the other machine uses ours
+        auto = self.net.auto_addresses()
+        if auto:
+            r['auto'] = auto
         if os.environ.get('ARPA_PORTOFFSET') not in (None, ''):
             r['portoffset'] = os.environ['ARPA_PORTOFFSET']
         tz = control_tz()
@@ -475,6 +479,37 @@ def remote_status(net, machine, nodes, timeout=30):
         return out, None
     except Unreachable as e:
         return {n.id: unreachable(n, machine, str(e)) for n in nodes}, str(e)
+
+
+def address_notes(net, machine, timeout=15):
+    """Z.address_notes of another MACHINE, from its own interfaces and
+    routes (one ssh call: `ip -4 -o addr`, `ip -4 route get` for each peer);
+    [] when it cannot be asked."""
+    m = net.machines[machine] if not isinstance(machine, Z.Machine) else machine
+    dests = []
+    for p in net.machines.values():
+        if p is not m:
+            try:
+                dests.append(net.addr(m, p))
+            except SystemExit:
+                pass
+    cmd = "ip -4 -o addr show 2>/dev/null | awk '{print \"A \" $4}'; for d in %s; do printf 'R %%s ' $d; " \
+          "ip -4 route get $d 2>/dev/null | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p' | head -1; echo; done" % \
+          ' '.join(shlex.quote(d) for d in dests if Z.ipv4_literal(d))
+    try:
+        r = Remote(net, m).shell(cmd, timeout=timeout)
+    except Unreachable:
+        return []
+    if r.returncode == 255:
+        return []
+    have, src = set(), {}
+    for l in r.stdout.splitlines():
+        w = l.split()
+        if len(w) >= 2 and w[0] == 'A':
+            have.add(w[1].split('/')[0])
+        elif len(w) >= 3 and w[0] == 'R':
+            src[w[1]] = w[2]
+    return Z.address_notes(net, m, have or None, src.get)
 
 
 def unreachable(n, machine, why):
@@ -837,7 +872,10 @@ def serve(net):
         if bad:
             raise ValueError('not on this machine (%s): %s' % (net.here, ', '.join(bad)))
         st = Z.network_status(net, nodes)
-        return st['imps'] + st['hosts']
+        out = st['imps'] + st['hosts']
+        if out and st.get('address_notes'):
+            out[0]['machine_notes'] = st['address_notes']   # (the control gathers them)
+        return out
 
     ops = {'ping': lambda: {'t': time.time(), 'pid': os.getpid()},
            'status': status, 'screen': screen, 'keys': keys,
@@ -972,6 +1010,9 @@ def agent(arg):
             os.replace(os.path.join(vd, fn + '.tmp'), os.path.join(vd, fn))
         env['ARPA_VIEW_IN'] = vd
     env.pop('ARPA_PORTOFFSET', None)
+    env.pop('ARPA_AUTO_ADDRESSES', None)
+    if r.get('auto'):
+        env['ARPA_AUTO_ADDRESSES'] = json.dumps(r['auto'])
     if r['argv'] and r['argv'][0] in ('up', 'down', 'install', 'hosts', 'build', 'images'):
         # an action goes on to its end when the ssh connection breaks
         env['ARPA_AGENT_ACTION'] = os.path.join(run, 'agent.log')

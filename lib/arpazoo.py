@@ -449,6 +449,130 @@ def _own_names():
     return {n for n in names if n and n not in ('localhost', '::1') and not n.startswith('127.')}
 
 
+def local_ipv4():
+    """This computer's IPv4 addresses (`ip -4 -o addr`), or None when that
+    cannot be told."""
+    try:
+        r = subprocess.run(['ip', '-4', '-o', 'addr', 'show'], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode:
+        return None
+    out = set()
+    for l in r.stdout.splitlines():
+        w = l.split()
+        if 'inet' in w and w.index('inet') + 1 < len(w):
+            out.add(w[w.index('inet') + 1].split('/')[0])
+    return out
+
+
+def route_source(dest):
+    """The source address this computer's route to DEST uses (what `ip -4
+    route get DEST` says as "src"), None without a route.  Sends nothing."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as k:
+            k.connect((dest, 9))
+            return k.getsockname()[0]
+    except (OSError, ValueError):
+        return None
+
+
+def udp_local_addresses():
+    """{port: {local IPv4 address}} of this computer's UDP sockets
+    (/proc/net/udp): a simulator's socket that was connected to its peer
+    keeps the source address it got then."""
+    out = {}
+    try:
+        lines = open('/proc/net/udp').read().splitlines()[1:]
+    except OSError:
+        return out
+    for l in lines:
+        w = l.split()
+        if len(w) < 3 or ':' not in w[1]:
+            continue
+        a, p = w[1].split(':')
+        try:
+            ip = '.'.join(str(int(a[i:i + 2], 16)) for i in (6, 4, 2, 0))
+            out.setdefault(int(p, 16), set()).add(ip)
+        except ValueError:
+            continue
+    return out
+
+
+def stale_sockets(config):
+    """{'mi2': why} for the attach -u lines of a simulator's CONFIG (an
+    IMP's started.simh) to another computer whose socket here sends from an
+    address this computer no longer reaches that peer from (see the IMP
+    cage's stale_sockets)."""
+    socks = None
+    out = {}
+    for m in re.finditer(r'^\s*attach\s+-u\s+(\w+)\s+(\d+):([\d.]+):(\d+)', config, re.M | re.I):
+        iface, lport, host = m.group(1).lower(), int(m.group(2)), m.group(3)
+        if host.startswith('127.'):
+            continue
+        if socks is None:
+            socks = udp_local_addresses()
+        bound = [a for a in socks.get(lport, ()) if a != '0.0.0.0']
+        now = route_source(host)
+        if bound and now and now not in bound:
+            out[iface] = 'to %s: its socket sends from %s, but this machine reaches %s from %s now ' \
+                         '(its address changed since the IMP started): restart it' % (host, bound[0], host, now)
+    return out
+
+
+_NOTES = {}
+
+
+def machine_notes(net, every=10):
+    """address_notes of this machine (several machines only), looked at
+    at most every EVERY s (an `ip` call)."""
+    if len(net.machines) < 2:
+        return []
+    key = (id(net), net.here.name)
+    t, notes = _NOTES.get(key, (0, None))
+    if notes is None or time.time() - t > every:
+        notes = address_notes(net, net.here, local_ipv4(), route_source)
+        _NOTES.clear()
+        _NOTES[key] = (time.time(), notes)
+    return list(notes)
+
+
+def address_notes(net, m, have, src):
+    """What is wrong with the addresses written for machine M, as seen on M:
+    HAVE, M's IPv4 addresses (None: not known); SRC(ip), the source address
+    M's route to ip uses.  One line each, with the cure."""
+    notes = []
+    where = os.path.basename((m.cfg.get('_file') or '') if isinstance(m.cfg, dict) else '') or 'the description'
+    for p in net.machines.values():
+        if p is m:
+            continue
+        written = m.addresses.get(p.name)
+        if written == 'auto':
+            continue                          # (resolved from the route: right by itself)
+        try:
+            dest = net.addr(m, p)
+        except SystemExit:
+            continue
+        if dest.startswith('127.'):
+            continue
+        now = src(dest)
+        if written:
+            if now and now != written:
+                fix = ('"%s": "auto" there (or "%s")' % (p, now)) if m.control else ('"%s": "%s" there' % (p, now))
+                notes.append('machine %s reaches %s from %s now, but the description has %s send to %s '
+                             '("addresses": {"%s": "%s"} of %s in %s): lines from %s die silently.  Cure: '
+                             '%s, arpa gen, then restart the IMPs that show RESTART'
+                             % (m, p, now, p, written, p, written, m, where, p, fix))
+        elif m.address and not m.address.startswith('127.') and have is not None and m.address not in have:
+            notes.append('machine %s has no address %s (its "address" in %s), which %s sends to: lines and '
+                         'links from %s die silently.  Cure: its address (one of %s)%s, then arpa gen and restart '
+                         'the IMPs that show RESTART'
+                         % (m, m.address, where, p, p, ', '.join(sorted(a for a in have if not a.startswith('127.')))
+                            or 'none', ', or "addresses": {"%s": "auto"}' % p if m.control else ''))
+    return notes
+
+
 class Machine:
     """A computer that runs nodes of this network (doc/design.md, Machines).
     The control machine is where `arpa` and `arpa web` are used; the others
@@ -665,8 +789,13 @@ class Net:
             for peer, a in m.addresses.items():
                 if peer not in self.machines or peer == m.name:
                     die('machine %s: "addresses" names %r, which is not another machine of "machines"' % (m, peer))
+                if a == 'auto':
+                    if not m.control:
+                        die('machine %s: "addresses" of %s is "auto": only the control machine\'s may be (it is '
+                            'resolved where arpa gen runs); write the address' % (m, peer))
+                    continue
                 if not ipv4_literal(a):
-                    die('machine %s: "addresses" of %s is %r, not an IPv4 literal' % (m, peer, a))
+                    die('machine %s: "addresses" of %s is %r, not an IPv4 literal (or "auto")' % (m, peer, a))
         here = os.environ.get('ARPA_MACHINE') or self.control.name
         if here not in self.machines:
             die('ARPA_MACHINE=%s: no such machine in "machines"' % here)
@@ -998,9 +1127,53 @@ class Net:
         if frm == to:
             return '127.0.0.1'
         a = self.machines[to].addresses.get(frm) or self.machines[to].address
+        if a == 'auto':
+            a = self.auto_address(to, frm)
         if not a:
             die('machine %s has no "address"' % to)
         return a
+
+    def auto_address(self, m, peer):
+        """The address machine M (the control) is reached at from PEER when
+        its "addresses" say "auto": the source address of M's route to PEER
+        (a VPN that renumbers M needs no edit; arpa gen gives PEER's IMPs the
+        new one).  Resolved on M; on another machine it comes with the
+        agent's request (ARPA_AUTO_ADDRESSES)."""
+        cache = self.__dict__.setdefault('_auto', {})
+        if (m, peer) in cache:
+            return cache[(m, peer)]
+        env = os.environ.get('ARPA_AUTO_ADDRESSES')
+        a = None
+        if env:
+            try:
+                a = json.loads(env).get(m, {}).get(peer)
+            except ValueError:
+                a = None
+        if a is None and m == self.here.name:
+            dest = self.addr(m, peer)
+            a = route_source(dest)
+            if a is None:
+                die('machine %s: "addresses" of %s is "auto", but this machine has no route to %s (%s)'
+                    % (m, peer, peer, dest))
+        if a is None:
+            die('machine %s: "addresses" of %s is "auto", which is resolved on %s (the control): run this '
+                'through it' % (m, peer, m))
+        cache[(m, peer)] = a
+        return a
+
+    def auto_addresses(self):
+        """{machine: {peer: address}} of the "auto" addresses resolved here,
+        for the agents' requests (the other machines must give their IMPs
+        the same)."""
+        out = {}
+        for m in self.machines.values():
+            for peer, a in m.addresses.items():
+                if a == 'auto' and m is self.here:
+                    try:
+                        out.setdefault(m.name, {})[peer] = self.auto_address(m.name, peer)
+                    except SystemExit:
+                        pass
+        return out
 
     def find(self, name):
         name = name.lower()
@@ -2164,6 +2337,20 @@ def gen(net, quiet=False):
     return changed
 
 
+def resolved_addresses(net, m):
+    """M's "addresses" with "auto" resolved (as the IMPs get them); one
+    that cannot be resolved here stays "auto"."""
+    out = {}
+    for peer, a in m.addresses.items():
+        if a == 'auto':
+            try:
+                a = net.auto_address(m.name, peer)
+            except SystemExit:
+                pass
+        out[peer] = a
+    return out
+
+
 def resolved(net):
     """The merged network with everything derived (also arpa list --json)."""
     imps, hosts, lines = [], [], []
@@ -2239,7 +2426,8 @@ def resolved(net):
             if ln['cfg'].get(k) is not None:
                 lines[-1][k] = ln['cfg'].get(k)
     machines = [{'name': m.name, 'control': m.control, 'ssh': m.ssh if not m.control else None,
-                 'address': m.address, 'addresses': m.addresses, 'portoffset': m.offset, 'here': m is net.here,
+                 'address': m.address, 'addresses': resolved_addresses(net, m), 'portoffset': m.offset,
+                 'here': m is net.here,
                  'runtime': m.runtime or net.run if not m.control else net.run,
                  'nodes': [n.id for n in net.imps + net.hosts if n.machine == m.name and n.cfgstate != 'offline']}
                 for m in net.machines.values()]
@@ -2525,7 +2713,7 @@ def node_status(net, n):
         r['imp_sees_ready'] = v
         if v is not None:
             r['evidence'].append('IMP %d hi%d: host %sready' % (n.imp, n.index + 1, '' if v else 'not '))
-    for k in ('lines', 'interfaces', 'notes', 'routes', 'ncc', 'restart'):
+    for k in ('lines', 'interfaces', 'notes', 'routes', 'ncc', 'restart', 'stale_sockets'):
         if k in s:
             r[k] = s[k]
     if n.kind == 'imp':
@@ -2580,6 +2768,13 @@ def network_status(net, nodes=None):
         t.start()
     for t in threads:
         t.join()
+    # addresses written for this machine that it does not have (a VPN that renumbered it), and
+    # those the other machines found about theirs (their agent's answer carries them)
+    notes = machine_notes(net)
+    for x in st.values():
+        for t in x.pop('machine_notes', None) or []:
+            if t not in notes:
+                notes.append(t)
     lines = []
     for ln in net.lines:
         a, b = net.impnum[ln['a']], net.impnum[ln['b']]
@@ -2600,6 +2795,10 @@ def network_status(net, nodes=None):
                 ends.append(li)
                 if li is not None:
                     e['evidence'].append('IMP %d mi%d: %s' % (imp.number, k, li))
+            for imp, k in ((a, ln['ka']), (b, ln['kb'])):
+                stale = (st.get(imp.id, {}).get('stale_sockets') or {}).get('mi%d' % k)
+                if stale and not imp.foreign:
+                    e['evidence'].append('IMP %d mi%d: %s' % (imp.number, k, stale))
             got = [x for x in ends if x is not None]
             recv = [x for x in got if x.startswith('receiving')]
             if ln.get('via'):
@@ -2668,7 +2867,7 @@ def network_status(net, nodes=None):
         st[n.id] = foreign_status(net, n, lines, reach)
     r = {'network': net.name, 'time': datetime.datetime.now().isoformat(timespec='seconds'),
          'portoffset': net.offset, 'runtime': net.run, 'machine': net.here.name,
-         'tmux': os.path.join(net.run, 'tmux.sock'), 'machines': machines,
+         'tmux': os.path.join(net.run, 'tmux.sock'), 'machines': machines, 'address_notes': notes,
          'imps': [st[i.id] for i in net.imps if i.id in st and i.id in want],
          'hosts': [st[h.id] for h in net.hosts if h.id in st and h.id in want],
          'lines': lines}
