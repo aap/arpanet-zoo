@@ -146,6 +146,14 @@ release served from the same machine; from GitHub add the time of about
     ./arpa telnet mit-multics    # enter Guest; help visitor; logout
     ./arpa telnet su-ai          # WAITS: LOGIN NET,GUE, a name; KJOB
 
+**After every `git pull`: `./arpa build`.**  A pull can bring new simulator
+patches; the programs in the runtime stay as they were built until `arpa
+build` builds them again (only what changed), and a running node keeps its
+old program until it is restarted.  `arpa status` says both: a line "BUILD:
+..." names what was built before the last change (`arpa build --check` does
+the same for scripts, exit 1), and a node shows "OLD BUILD: ..." while it
+still runs a program that has been built again since it started.
+
 After a `git pull` with a network running, `arpa status` marks an IMP whose
 configuration the description now gives differently from the one it was
 started with ("RESTART: ..."; the page's alarm line says it too): `arpa

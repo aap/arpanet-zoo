@@ -319,6 +319,12 @@ def c_status(net, args):
             print('machine %s UNREACHABLE: %s' % (m, x['error']))
     for t in st.get('address_notes') or []:
         print('ADDRESS: ' + t)
+    if st.get('stale_builds'):
+        print('BUILD: %s here %s built before the last change of %s recipe (new patches): ./arpa build, then '
+              'restart the nodes that use %s' % (', '.join(st['stale_builds']),
+                                                 'was' if len(st['stale_builds']) == 1 else 'were',
+                                                 'its' if len(st['stale_builds']) == 1 else 'their',
+                                                 'it' if len(st['stale_builds']) == 1 else 'them'))
     if not nodes:
         for ln, nl in zip(st['lines'], net.lines):
             if dark_line(net, nl) and not o['--all']:
@@ -442,6 +448,15 @@ def c_gen(net, args):
 
 
 def c_build(net, args):
+    o, args = opts(args, '--check')
+    if o['--check']:
+        # for scripts: nothing is built; exit 1 when something would be
+        sb = Z.stale_builds(net)
+        for name in sb:
+            print('%s: built from an older recipe than the description gives now' % name)
+        if not sb:
+            print('every source the active nodes here need is built from its current recipe')
+        sys.exit(1 if sb else 0)
     names = args or None
     # what every use of arpa needs, before anything is fetched or built
     lack = Z.basic_needs()

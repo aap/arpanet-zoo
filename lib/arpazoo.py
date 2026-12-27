@@ -2630,6 +2630,67 @@ def imp_hi(net, h):
     return None
 
 
+def old_binary(net, pid):
+    """The process PID, or one below it, runs a program from the runtime's
+    ext/ that has been built again since it started (arpa build after a
+    pull): the program's name, or None.  The running process keeps the old
+    build until its node is restarted."""
+    kids = {}
+    for d in os.listdir('/proc'):
+        if d.isdigit():
+            try:
+                st = open('/proc/%s/stat' % d).read()
+                kids.setdefault(int(st[st.rindex(')') + 2:].split()[1]), []).append(int(d))
+            except (OSError, ValueError):
+                pass
+    todo, ext = [pid], os.path.join(net.ext, '')
+    while todo:
+        q = todo.pop()
+        todo += kids.get(q, [])
+        try:
+            exe = os.readlink('/proc/%d/exe' % q)
+            gone = exe.endswith(' (deleted)')
+            if gone:
+                exe = exe[:-len(' (deleted)')]
+            if not exe.startswith(ext):
+                continue
+            if gone or os.path.getmtime(exe) > os.stat('/proc/%d' % q).st_mtime + 2:
+                return os.path.basename(exe)
+        except OSError:
+            pass
+    return None
+
+
+def stale_builds(net):
+    """Sources that the active nodes here need and that were built from
+    another recipe than the description's now (a pull brought new patches;
+    arpa build has not been run since): [name]."""
+    out = []
+    for n in net.imps + net.hosts:
+        if not (n.active and n.here) or n.external:
+            continue
+        c = net.cage(n)
+        for name in (c.sources if c else ()):
+            src = net.sources.get(name)
+            if not src or name in out:
+                continue
+            try:
+                old = open(os.path.join(net.ext, name, '.arpa-recipe')).read().strip()
+            except OSError:
+                continue            # never built here: a node that needs it says "not installed"
+            if old != recipe_id(src):
+                out.append(name)
+    return out
+
+
+def console_quiet(con):
+    """Seconds since the node's console last printed anything, or None."""
+    try:
+        return max(0, time.time() - os.path.getmtime(con.raw))
+    except (OSError, AttributeError):
+        return None
+
+
 def notes_of(cage, n):
     try:
         return list(cage.install_notes(n))
@@ -2711,8 +2772,9 @@ def node_status(net, n):
     except OSError:
         pass
     r['evidence'].append('pid %d alive, cwd %s' % (pid, cage.workdir(n)))
+    con = Console(net, n)
     try:
-        s = cage.status(n, Console(net, n))
+        s = cage.status(n, con)
     except Exception as e:      # a cage's judgement must not break status
         s = {'state': 'unknown', 'evidence': ['cage status failed: %r' % e]}
     r['state'] = s.get('state', 'unknown')
@@ -2722,8 +2784,26 @@ def node_status(net, n):
     if n.kind == 'host':
         v = imp_view(net, n)
         r['imp_sees_ready'] = v
+        if r['state'] == 'starting':
+            # (the IMP's ready line is the interface, not the system: it is up long before the
+            # system is; a boot that prints nothing any more is stuck, not slow)
+            q = console_quiet(con)
+            if q is not None and q > 120:
+                last = [x for x in con.tail(400).split('\n') if x.strip()]
+                r['stuck'] = int(q)
+                r['evidence'].insert(1, 'BOOT STUCK? the console has printed nothing for %d min%s: '
+                                     'arpa console %s to look, arpa down %s; arpa up %s to boot again' % (
+                                         q // 60, ' (last: "%s")' % last[-1].strip()[:40] if last else '',
+                                         n.id, n.id, n.id))
         if v is not None:
-            r['evidence'].append('IMP %d hi%d: host %sready' % (n.imp, n.index + 1, '' if v else 'not '))
+            r['evidence'].append('IMP %d hi%d sees the host interface %sready%s' % (
+                n.imp, n.index + 1, '' if v else 'not ',
+                ' (the system itself is not up yet)' if v and r['state'] == 'starting' else ''))
+    ob = old_binary(net, pid)
+    if ob:
+        r['old_binary'] = ob
+        r['evidence'].insert(1, 'OLD BUILD: %s was built again since this started: arpa down %s; arpa up %s '
+                             'runs the new one' % (ob, n.id, n.id))
     for k in ('lines', 'interfaces', 'notes', 'routes', 'ncc', 'restart', 'stale_sockets'):
         if k in s:
             r[k] = s[k]
@@ -2893,6 +2973,9 @@ def network_status(net, nodes=None):
                     if b.get('line') == p['line'] or '%s-%s' % (b.get('imp'), b.get('peer_imp')) == p['line'] \
                             or '%s-%s' % (b.get('peer_imp'), b.get('imp')) == p['line']:
                         p['bridge'] = {'state': b.get('state'), 'view': b.get('view')}
+    sb = stale_builds(net)
+    if sb:
+        r['stale_builds'] = sb
     if want == {n.id for n in net.imps + net.hosts}:
         tr = arpaview.table_report(net, st)
         if any(t['state'] == 'stale' for t in tr) or net.view.get('sources'):

@@ -65,7 +65,7 @@ def main(argv):
                     # a real machine elsewhere (cages/external): no process here, judged by its IMP
                     r.update(pid=None, since=None, external=True, link_address=n.get('link_address'),
                              evidence=['external host at %s: a real machine, not run by arpa' % n.get('link_address'),
-                                       'IMP %d hi%d: host ready (fixture)' % (n['address']['imp'],
+                                       'IMP %d hi%d sees the host interface ready (fixture)' % (n['address']['imp'],
                                                                              n['address']['host'] + 1)])
                     pid[0] -= 1
             else:
@@ -78,7 +78,7 @@ def main(argv):
             r.update(state='starting', net=None, imp_sees_ready=False)
         elif m == 'down' and n.get('external'):
             r.update(state='down', net=None, imp_sees_ready=False,
-                     evidence=r['evidence'][:1] + ['IMP %d hi%d: host not ready (fixture)' % (
+                     evidence=r['evidence'][:1] + ['IMP %d hi%d sees the host interface not ready (fixture)' % (
                          n['address']['imp'], n['address']['host'] + 1)])
         elif m == 'down':
             r.update(state='down', pid=None, since=None, net=None, imp_sees_ready=None, installed=True)
