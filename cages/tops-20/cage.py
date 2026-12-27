@@ -101,7 +101,7 @@ class Cage(CageBase):
         if 'Shutdown complete' in txt:
             st = 'halted'
             ev.append('"Shutdown complete"')
-        if re.search(r'sim> ?$', con.tail(60).rstrip()):
+        if re.search(r'sim> ?(\^[@-_])*$', con.tail(60).rstrip()):
             ev.append('at sim>')
             if st != 'up':
                 st = 'halted'
@@ -125,8 +125,8 @@ class Cage(CageBase):
         return r.stdout.strip() + r.stderr.strip()
 
     def stop(self, node, con):
-        if re.search(r'sim> ?$', con.tail(60).rstrip()):
-            con.send('quit\r')
+        if re.search(r'sim> ?(\^[@-_])*$', con.tail(60).rstrip()):
+            con.send('\025quit\r')
             return True, 'was at sim>'
         m = con.mark()
         if 'Shutdown complete' not in con.text(since=0):

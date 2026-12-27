@@ -125,7 +125,7 @@ class Cage(CageBase):
         if 'ISI VOICE ELF SYSTEM' in txt:
             st = 'up'
             ev.append('herald "ISI VOICE ELF SYSTEM"')
-        if re.search(r'sim> ?$', con.tail(60).rstrip()):
+        if re.search(r'sim> ?(\^[@-_])*$', con.tail(60).rstrip()):
             st = 'halted'
             ev.append('at sim>')
         # no simh remote console here (its single commands can repeat for

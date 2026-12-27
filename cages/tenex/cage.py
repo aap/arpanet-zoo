@@ -197,7 +197,7 @@ class Cage(CageBase):
             st = 'halted'
             ev.append('"HALT TENEX" on the console')
         tail = con.tail(80).rstrip()
-        if re.search(r'sim> ?$', tail):
+        if re.search(r'sim> ?(\^[@-_])*$', tail):
             st = 'halted' if st == 'halted' else 'stopped'
             ev.append('at sim>')
         # (another job's line may come into the middle of it: "NETWORK ON, IMP O" "RUN <SUBSYS>MAILER"
@@ -340,8 +340,8 @@ class Cage(CageBase):
                 return False, why + '; no sim> prompt'
             con.send('q\r')
             return True, why
-        if at(r'sim> ?$'):
-            con.send('q\r')
+        if at(r'sim> ?(\^[@-_])*$'):
+            con.send('\025q\r')
             return True, 'was at sim>; simulator left'
         if 'HALT TENEX' in con.text(since=0) and at(r'\n\.$'):
             return quit_simh('TENEX was halted')

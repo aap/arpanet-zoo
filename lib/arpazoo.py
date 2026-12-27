@@ -1494,13 +1494,24 @@ class Console:
     def simh_prompt(self, wru=b'\034', tries=2):
         """Get the simulator's sim> prompt with its WRU character; with a
         do-file ending in `continue` the first may only end the do-file."""
+        if self.at_sim():
+            return True
         for _ in range(tries):
             m = self.mark()
             self.send(wru, 0)
             if self.wait(r'sim> ', 5, since=m):
                 self.quiet(1, 5)
                 return True
-        return False
+        return self.at_sim()
+
+    def at_sim(self):
+        """The simulator is at its sim> prompt already (it halted, or was
+        left there): a WRU character typed at it is only echoed ("sim> ^E^E")
+        and no new prompt comes.  Clears what was typed at the prompt."""
+        if not re.search(r'sim> ?(\^[@-_])*$', self.tail(80).rstrip('\r\n')):
+            return False
+        self.send(b'\025', 0)
+        return True
 
 
 def _controlling_tty():

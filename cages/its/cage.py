@@ -468,7 +468,7 @@ class Cage(CageBase):
         elif ops and re.search(r'BUGDDT|YOU ARE NOW IN DDT', after):
             st = 'halted'
             ev.append('ITS fell into DDT (BUGDDT): crashed or halted')
-        if re.search(r'sim> ?$', con.tail(80).rstrip()):
+        if re.search(r'sim> ?(\^[@-_])*$', con.tail(80).rstrip()):
             st = 'halted'
             ev.append('at sim>')
         netst = None
@@ -487,8 +487,8 @@ class Cage(CageBase):
                 return False, why + '; no sim> prompt'
             con.send('q\r')
             return True, why
-        if at(r'sim> ?$'):
-            con.send('q\r')
+        if at(r'sim> ?(\^[@-_])*$'):
+            con.send('\025q\r')
             return True, 'was at sim>; simulator left'
         txt = con.text(since=0).replace('\007', '')
         last = txt.rfind('IN OPERATION')

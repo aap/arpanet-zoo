@@ -474,7 +474,7 @@ class Cage(CageBase):
         if up >= 0:
             st = 'up'
             ev.append('"DDT STARTS AT"')
-        if re.search(r'sim> ?$', con.tail(80).rstrip()):
+        if re.search(r'sim> ?(\^[@-_])*$', con.tail(80).rstrip()):
             st = 'halted'
             ev.append('at sim>')
         if st == 'up':
@@ -553,8 +553,8 @@ class Cage(CageBase):
         System?" checklist): log out the CTY's job (after ^C^C, which also
         leaves a program such as T), wait until the packs have not been
         written for 10 s, then leave the simulator."""
-        if re.search(r'sim> ?$', con.tail(80).rstrip()):
-            con.send('q\r')
+        if re.search(r'sim> ?(\^[@-_])*$', con.tail(80).rstrip()):
+            con.send('\025q\r')
             return True, 'was at sim>; simulator left'
         txt = con.text(since=0)
         notes = []
