@@ -168,8 +168,7 @@
     "origin": "aap's v6ken RP03 pack (Ken Thompson's updated V6 kernel, 2BSD, Lisp-11, B) with the Illinois/NOSC NCP built in (kernel, programs, /etc)"
    },
    "requires": "arpa build (open-simh: pdp11 with pdp11-int64.patch and pdp11-imp.patch)",
-   "note": "Unix V6.5 with the NCP: accounts root (no password), guest/guest (csh), ftp/foo; the cage writes the node's host table and name onto it",
-   "uploaded": false
+   "note": "Unix V6.5 with the NCP: accounts root (no password), guest/guest (csh), ftp/foo; the cage writes the node's host table and name onto it"
   },
   {
    "node": "UTAH-20",
