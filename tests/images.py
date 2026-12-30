@@ -139,7 +139,9 @@ def run(t):
         name = 'ILL-UNIX'
     anyc = I.entry_for({'images': [dict(e, node='ILLINOIS', any_of_cage='v6')]}, FakeNode(cage='v6'))
     none = I.entry_for({'images': [dict(e, node='ILLINOIS', any_of_cage='v6')]}, FakeNode(cage='elf'))
-    result('zip-member-and-any-of-cage', zok and anyc is not None and none is None)
+    # (not for a node of the cage's other system: cages/v6's "v65" has a pack of its own)
+    other = I.entry_for({'images': [dict(e, node='ILLINOIS', any_of_cage='v6')]}, FakeNode(cage='v6', system='v65'))
+    result('zip-member-and-any-of-cage', zok and anyc is not None and none is None and other is None)
 
     # 3. members that must not be unpacked
     bad_ok = True
@@ -218,6 +220,24 @@ def run(t):
             os.environ['ARPA_IMAGES_URL'] = old
     result('base-url', u1 == 'https://github.com/aap/arpanet-zoo/releases/download/r1/a%20b.tar.xz' and
            u2 == 'http://h/x/r1/a%20b.tar.xz' and u3 == 'file:///srv/imgs/a%20b.tar.xz', '%s %s %s' % (u1, u2, u3))
+
+    # an image not yet in its release ("uploaded": false): refused from the
+    # manifest's base, fetched from a directory given instead
+    old = os.environ.pop('ARPA_IMAGES_URL', None)
+    try:
+        nu = dict(e, uploaded=False)
+        w1 = I.not_uploaded(Net(), {'release': 'r1'}, nu)
+        w2 = I.not_uploaded(Net(), {'release': 'r1'}, nu, base='/srv/imgs')
+        w3 = I.not_uploaded(Net({'images': {'base_url': 'http://h/'}}), {'release': 'r1'}, nu)
+        os.environ['ARPA_IMAGES_URL'] = '/srv/imgs'
+        w4 = I.not_uploaded(Net(), {'release': 'r1'}, nu)
+        w5 = I.not_uploaded(Net(), {'release': 'r1'}, e)
+    finally:
+        os.environ.pop('ARPA_IMAGES_URL', None)
+        if old is not None:
+            os.environ['ARPA_IMAGES_URL'] = old
+    result('not-uploaded-yet', w1 and 'r1' in w1 and 'ARPA_IMAGES_URL' in w1 and not (w2 or w3 or w4 or w5),
+           '%r %r %r %r %r' % (w1, w2, w3, w4, w5))
 
     # 5. downloads
     srv = os.path.join(t, 'srv')
