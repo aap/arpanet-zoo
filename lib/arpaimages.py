@@ -80,8 +80,14 @@ def load_manifest(path=None):
 
 
 def entry_for(man, node):
+    """NODE's entry: the one that names it, else one for any node of its
+    cage ("any_of_cage": the same disk for every node, as for Unix V6,
+    whose cage writes each node's identity onto it)."""
     for e in man.get('images', []):
         if e['node'].upper() == node.name.upper():
+            return e
+    for e in man.get('images', []):
+        if e.get('any_of_cage') and e['any_of_cage'] == node.get('cage'):
             return e
     return None
 
@@ -94,6 +100,11 @@ def base_url(net, man):
 
 
 def url_of(net, man, e, base=None):
+    """Where E's file is: base_url + file; an entry with its own "url" (a
+    file somebody else publishes, at a pinned commit) is fetched from there
+    unless ARPA_IMAGES_URL, settings.images.base_url or BASE say otherwise."""
+    if e.get('url') and not (base or os.environ.get('ARPA_IMAGES_URL') or net.setting('images', 'base_url')):
+        return e['url']
     b = base or base_url(net, man)
     rel = e.get('release') or man.get('release') or ''
     b = b.replace('{release}', rel)
@@ -330,9 +341,33 @@ def write_sparse(fi, path, size):
         fo.truncate(size)
 
 
-def unpack_archive(archive, roots):
-    """Unpack ARCHIVE (tar.xz) into ROOTS (see member_target), sparse;
+def unpack_zip_member(archive, e, roots):
+    """An entry with "zip_member": that member of the zip ARCHIVE becomes
+    the file "as" (media/... or node/...), checked against "member_sha256";
     the list of files written."""
+    import zipfile
+    p = member_target(e.get('as') or 'media/' + e['zip_member'], roots)
+    try:
+        with zipfile.ZipFile(archive) as z:
+            info = z.getinfo(e['zip_member'])
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with z.open(info) as fi:
+                write_sparse(fi, p, info.file_size)
+    except (zipfile.BadZipFile, KeyError) as x:
+        raise ImageError('%s: %s' % (os.path.basename(archive), x))
+    if e.get('member_sha256') and sha256_file(p) != e['member_sha256']:
+        os.unlink(p)
+        raise ImageError('%s in %s: SHA-256 is not the one images.json says' % (e['zip_member'], e['file']))
+    os.chmod(p, 0o644)
+    return [p]
+
+
+def unpack_archive(archive, roots, e=None):
+    """Unpack ARCHIVE (tar.xz; a zip member when the entry E says
+    "zip_member") into ROOTS (see member_target), sparse; the list of files
+    written."""
+    if e and e.get('zip_member'):
+        return unpack_zip_member(archive, e, roots)
     out = []
     with tarfile.open(archive, 'r|xz') as t:
         for m in t:
@@ -407,6 +442,10 @@ def pack(net, outdir, names=None, private=False, release=None, manifest=False, s
             continue
         if not pol['publish'] and not private:
             say('%-12s not packed: %s (--private packs it for yourself, never for a release)' % (n.name, pol['why']))
+            continue
+        e0 = entry_for(man, n)
+        if e0 and e0.get('url'):
+            say('%-12s not packed: its image is fetched from %s' % (n.name, e0['url']))
             continue
         if not c.installed(n):
             say('%-12s not installed: nothing to pack' % n.name)
@@ -593,7 +632,7 @@ def fetch(net, names=None, force=False, keep=False, explicit=None, say=print, ma
         os.makedirs(os.path.join(stage, 'media'))
         os.makedirs(os.path.join(stage, 'node'))
         try:
-            unpack_archive(dest, {'media': os.path.join(stage, 'media'), 'node': os.path.join(stage, 'node')})
+            unpack_archive(dest, {'media': os.path.join(stage, 'media'), 'node': os.path.join(stage, 'node')}, e)
             ok, msg = c.image_install(n, stage, e)
         except (ImageError, OSError, tarfile.TarError, lzma.LZMAError) as x:
             ok, msg = False, 'unpack failed: %s' % x

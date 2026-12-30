@@ -114,6 +114,33 @@ def run(t):
     result('unpack-sparse', st.st_blocks * 512 < 1 << 20,
            '%d bytes allocated for 8 MB with 5 KB of data' % (st.st_blocks * 512))
 
+    # 2b. a member of a zip (an entry with "zip_member": Unix V6's disk in
+    # its author's zip), checked by its own SHA-256; and "any_of_cage"
+    import zipfile
+    zp = os.path.join(t, 'disks.zip')
+    with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('a.dsk', open(disk, 'rb').read())
+        z.writestr('b.dsk', b'other')
+    e = {'node': 'X', 'file': 'disks.zip', 'zip_member': 'a.dsk', 'as': 'media/v6.dsk',
+         'member_sha256': I.sha256_file(disk)}
+    zout = os.path.join(t, 'zout')
+    I.unpack_archive(zp, {'media': os.path.join(zout, 'media'), 'node': os.path.join(zout, 'node')}, e)
+    zgot = os.path.join(zout, 'media', 'v6.dsk')
+    zok = open(zgot, 'rb').read() == open(disk, 'rb').read() and os.stat(zgot).st_blocks * 512 < 1 << 20
+    try:
+        I.unpack_archive(zp, {'media': os.path.join(zout, 'm2'), 'node': os.path.join(zout, 'n2')},
+                         dict(e, member_sha256='0' * 64))
+        zok = False
+        print('   a zip member with the wrong SHA-256 was kept')
+    except I.ImageError:
+        pass
+
+    class FakeNode(dict):
+        name = 'ILL-UNIX'
+    anyc = I.entry_for({'images': [dict(e, node='ILLINOIS', any_of_cage='v6')]}, FakeNode(cage='v6'))
+    none = I.entry_for({'images': [dict(e, node='ILLINOIS', any_of_cage='v6')]}, FakeNode(cage='elf'))
+    result('zip-member-and-any-of-cage', zok and anyc is not None and none is None)
+
     # 3. members that must not be unpacked
     bad_ok = True
     for name in ('../evil', '/etc/evil', 'media/../../evil', 'other/x', 'media', 'node/./x'):
