@@ -1,0 +1,32 @@
+ncpd: the socket group of a new ICP starts at a multiple of 8 (U = 8k,
+the connection on U+2 and U+3, the FTP data sockets U+4 and U+5), where it
+started at 8k+2.  The FTP server of the Illinois/NOSC Network Unix (Unix
+V6, cages/v6: srvrftp and its daemon) takes the user's data socket as
+(U+2 & ~7) + 4, its own block-of-eight socket numbering, where RFC 354 and
+542 say U+4; the two agree only for a U that is a multiple of 8.  Before,
+ncp-ftp's data connections to a V6 were refused ("454 Can't Establish Data
+Connection": its STR went to U+2).  TENEX, ITS and TOPS-20 take U+4 from
+any U and are not affected.  arpanet-zoo, Dec 2026 (the incompatibility
+was found by Oscar Vermeulen, github.com/obsolescence/ncp-unix-v6, log
+section 17).
+
+--- a/src/ncp.c
++++ b/src/ncp.c
+@@ -298,13 +298,16 @@
+ 
+ // A free socket group for a new ICP to host: U (even, receive), U+2 and
+ // U+3 for the connection, U+4 and U+5 for a data connection (FTP).
++// U is a multiple of 8: an FTP server of the Illinois/NOSC Network Unix
++// (Unix V6) takes the user's data socket as (U+2 & ~7) + 4, which is the
++// U+4 of RFC 354/542 only then.
+ static uint32_t alloc_sockets (int host)
+ {
+   static uint32_t next = 01000;
+   uint32_t s;
+   int i, j;
+   for (j = 0; j < 1000; j++) {
+-    s = next + 2;
++    s = next;
+     next += 010;
+     if (next >= 0100000)
+       next = 01000;

@@ -1,0 +1,57 @@
+ncp-telnet: a DONT that comes within two seconds of our own WONT for the
+same option (and nothing else about the option since) is the other side's
+answer to that WONT, and is not answered again.  Unix V6's TELNET server
+(svrtel of the Illinois/NOSC Network Unix, cages/v6) answers every option
+command with a refusal, a WONT with a DONT; since linux-ncp-telnet.patch
+ncp-telnet answered every DONT with a WONT, and the two refused
+SUPPRESS-GO-AHEAD to each other while the V6 side stopped echoing: a
+session from the Linux host hung after its first few characters.  RFC 854:
+a request to enter the mode one is already in is not acknowledged.
+TENEX's DONT BINARY (a new request each time: TENEX says WONT BINARY
+between two of them, or they come seconds apart) is still answered.
+arpanet-zoo, Dec 2026.
+
+--- a/apps/telnet.c
++++ b/apps/telnet.c
+@@ -9,6 +9,7 @@
+ #include "ncp.h"
+ #include <sys/wait.h>
+ #include <sys/prctl.h>
++#include <time.h>
+ #include "tty.h"
+ 
+ #define OLD_TELNET    1
+@@ -109,8 +110,12 @@
+    server does not wait for it.  DO TIMING-MARK (TENEX sends it when the
+    user types control-C, and holds its output until the mark comes back)
+    is answered WILL, after everything before it has been shown. */
++static time_t wont_sent[256];   /* when we answered a DONT with WONT */
++
+ static void negotiate (unsigned char verb, unsigned char opt)
+ {
++  if (verb != DONT)
++    wont_sent[opt] = 0;
+   switch (verb) {
+   case DO:
+     if (opt == OPT_TIMING_MARK)
+@@ -126,8 +131,19 @@
+     /* TENEX 1.34 (IMPDV, NVTNGF) waits for the answer to its DONT: it
+        sends DONT BINARY when a program changes its terminal's data mode
+        (EMACS's TECO does, for a display), and the job hangs until WONT
+-       comes back. */
++       comes back.  But a DONT that comes right after our own WONT is the
++       other side's answer to it, not a new request: Unix V6's svrtel
++       answers every option command with a refusal, a WONT with a DONT,
++       and the two would refuse each other for ever (RFC 854: a request
++       to enter the mode one is in is not acknowledged).  Anything else
++       about the option in between (TENEX's WONT BINARY between two of
++       its DONTs) makes the next DONT a new request. */
++    if (wont_sent[opt] && time (NULL) - wont_sent[opt] <= 2) {
++      wont_sent[opt] = 0;
++      break;
++    }
+     answer (WONT, opt);
++    wont_sent[opt] = time (NULL);
+     break;
+   case WONT:
+     if (opt == OPT_BINARY)
