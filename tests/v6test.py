@@ -669,12 +669,15 @@ class V6Checks:
         why = None
         big, back, there = '/tmp/sk%s' % TAG, '/tmp/sb%s' % TAG, '/tmp/so%s.txt' % TAG
         try:
-            # about 300 KB of text: the manual's first section, twice over
-            s.send('cat /usr/man/man1/* /usr/man/man1/* > %s; ls -l %s; sum %s\r' % (big, big, big))
-            m = s.expect(r'\n(\d+)\s+(\d+)\s*\r?\n', 120)
+            # about 330 KB of text: od of the kernel, twice over (V6's sh has no
+            # room for the arguments of a bigger glob)
+            s.send('od /unix > %s.1; cat %s.1 %s.1 > %s; rm %s.1; ls -l %s; sum %s\r' % (
+                big, big, big, big, big, big, big))
+            sz = s.expect(r'\s(\d+) \w+ +\d+ +[\d:]+ +%s' % big, 180)
+            m = s.expect(r'\n(\d+)\s+(\d+)\s*\r?(?=\n)', 120)
             s.expect(PR, 30)
-            if not m:
-                why = 'no file to send'
+            if not m or not sz or int(sz.group(1)) < 200000:
+                why = 'no file of 200 KB or more to send (%s)' % (sz.group(1) if sz else '?')
             else:
                 want = m.group(1)
                 s.settle(1)
@@ -693,7 +696,7 @@ class V6Checks:
                 s.settle(3)
                 if not why:
                     s.send('sum %s\r' % back)
-                    m = s.expect(r'\n(\d+)\s+(\d+)\s*\r?\n', 120)
+                    m = s.expect(r'\n(\d+)\s+(\d+)\s*\r?(?=\n)', 120)
                     s.expect(PR, 30)
                     if not m:
                         why = 'no sum of the copy that came back'
@@ -803,7 +806,9 @@ def checks(t, H, its, session_class, args):
                 out.append(('vi-' + x.id, lambda x=x: v.t_vi(x)))
             others = [o for o in v6 if o is not x]
             if others and ('--soak' in args or 'soak-' + x.id in args):
-                out.append(('soak-' + x.id, lambda x=x, o=others[0]: v.t_soak(x, o)))
+                # (--soak-idle=SECS: another idle time than half an hour)
+                idle = [int(a.split('=', 1)[1]) for a in args if a.startswith('--soak-idle=')]
+                out.append(('soak-' + x.id, lambda x=x, o=others[0], i=(idle or [1800])[0]: v.t_soak(x, o, i)))
     for x in v6:
         out.append(('v6-restart-' + x.id, lambda x=x: v.t_restart(x)))
     return out
