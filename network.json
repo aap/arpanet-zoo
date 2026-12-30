@@ -22,9 +22,9 @@
     "open-simh": {
       "git": "https://github.com/open-simh/simh", "ref": "87eb7d5e",
       "apply": ["patches/h316-udp.patch", "patches/h316-eom.patch", "patches/h316-status.patch", "patches/h316-idle.patch", "patches/h316-idle-rtc.patch", "patches/h316-ready.patch", "patches/h316-repeat.patch", "patches/h316-ncc.patch",
-                "patches/pdp11-ii.patch", "patches/h316-down.patch"],
+                "patches/pdp11-ii.patch", "patches/h316-down.patch", "patches/pdp11-int64.patch", "patches/pdp11-imp.patch"],
       "make": ["h316", "pdp11"], "makeargs": ["TESTS=0"],
-      "note": "H316 (the IMPs, idling in their background loop, and the NCC 52 machine of cages/ncc with its panel and log printer) and PDP-11 (ELF, with the ISI/ANTS IMP interface II)"
+      "note": "H316 (the IMPs, idling in their background loop, and the NCC 52 machine of cages/ncc with its panel and log printer) and PDP-11 (ELF, with the ISI/ANTS IMP interface II; Unix V6 of cages/v6, with the ACC LH-DH/11 IMP interface: pdp11-int64 and pdp11-imp)"
     },
     "tenex-zoo": {
       "git": "https://github.com/aap/tenex-zoo", "ref": "cc72483",

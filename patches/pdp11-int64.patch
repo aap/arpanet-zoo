@@ -1,0 +1,488 @@
+The PDP-11's interrupt requests take 64 devices per BR level instead of 32:
+int_req becomes t_int_reqs (64 bits), the INT_ masks are VEC_INT_BIT << n,
+the vector tables are VEC_BIT_SIZE wide, and the drivers that declare
+int_req or IREQ(HLVL) themselves follow (the II of pdp11-ii.patch among
+them).  BR5 has no two free bits left at 87eb7d5e, and the ACC LH-DH/11 of
+pdp11-imp.patch needs two (it takes bits 32 and 33).  This is simh's own
+change "64 interrupts per BR level" (github.com/simh/simh commit b7253dfa,
+Mark Pizzolato), ported onto Open SIMH 87eb7d5e by Oscar Vermeulen for
+github.com/obsolescence/ncp-unix-v6 (release/simh/pdp11-imp.patch, of
+which this is the part that is not the device), with one change of his:
+the CPU's IREQ register entry is dropped, since this simh's register check
+predates REG_LARGE and refuses a 64-bit array.  Applies after
+pdp11-ii.patch.
+
+diff --git a/PDP11/pdp11_cpu.c b/PDP11/pdp11_cpu.c
+index 85f08c3..790b53e 100644
+--- a/PDP11/pdp11_cpu.c
++++ b/PDP11/pdp11_cpu.c
+@@ -294,7 +294,7 @@ int32 PSW = 0;                                          /* PSW */
+   int32 N = 0, Z = 0, V = 0, C = 0;                     /*   condition codes */
+ int32 wait_state = 0;                                   /* wait state */
+ int32 trap_req = 0;                                     /* trap requests */
+-int32 int_req[IPL_HLVL] = { 0 };                        /* interrupt requests */
++t_int_reqs int_req[IPL_HLVL] = { 0 };                   /* interrupt requests */
+ int32 PIRQ = 0;                                         /* programmed int req */
+ int32 STKLIM = 0;                                       /* stack limit */
+ fpac_t FR[6] = { {0} };                                 /* fp accumulators */
+@@ -598,7 +598,6 @@ REG cpu_reg[] = {
+     { GRDATA (UDPDR6, APRFILE[076], 8, 16, 0) },
+     { GRDATA (UDPAR7, APRFILE[077], 8, 16, 16) },
+     { GRDATA (UDPDR7, APRFILE[077], 8, 16, 0) },
+-    { BRDATAD (IREQ, int_req, 8, 32, IPL_HLVL, "interrupt pending flags, IPL 0 to 7"), REG_RO },
+     { ORDATAD (TRAPS, trap_req, TRAP_V_MAX, "trap pending flags") },
+     { FLDATAD (WAIT, wait_state, 0,         "wait state enable flag") },
+     { ORDATAD (STOP_TRAPS, stop_trap, TRAP_V_MAX, "stop on trap flags") },
+diff --git a/PDP11/pdp11_defs.h b/PDP11/pdp11_defs.h
+index defd965..935b071 100644
+--- a/PDP11/pdp11_defs.h
++++ b/PDP11/pdp11_defs.h
+@@ -600,6 +600,10 @@ typedef struct pdp_dib DIB;
+ #define IPL_HLVL        8                               /* # int levels */
+ #define IPL_HMIN        4                               /* lowest IO int level */
+ 
++typedef t_uint64 t_int_reqs;                            /* large enough bitwise for max devices per BR */
++#define VEC_BIT_SIZE (sizeof (t_int_reqs) * CHAR_BIT)   /* number of bits per BR level */
++#define VEC_INT_BIT ((t_int_reqs)1u)                    /* a shiftable mask operate on t_int_req objects */
++
+ #define INT_V_PIR7      0                               /* BR7 */
+ #define INT_V_UCA       1
+ 
+@@ -671,70 +675,70 @@ typedef struct pdp_dib DIB;
+ #define INT_V_PIR2      0                               /* BR2 */
+ #define INT_V_PIR1      0                               /* BR1 */
+ 
+-#define INT_PIR7        (1u << INT_V_PIR7)
+-#define INT_UCB         (1u << INT_V_UCB)
+-#define INT_PIR6        (1u << INT_V_PIR6)
+-#define INT_CLK         (1u << INT_V_CLK)
+-#define INT_PCLK        (1u << INT_V_PCLK)
+-#define INT_DTA         (1u << INT_V_DTA)
+-#define INT_TA          (1u << INT_V_TA)
+-#define INT_CR          (1u << INT_V_CR)
+-#define INT_PIR5        (1u << INT_V_PIR5)
+-#define INT_RK          (1u << INT_V_RK)
+-#define INT_RL          (1u << INT_V_RL)
+-#define INT_RX          (1u << INT_V_RX)
+-#define INT_TM          (1u << INT_V_TM)
+-#define INT_RP          (1u << INT_V_RP)
+-#define INT_RR          (1u << INT_V_RR)
+-#define INT_TS          (1u << INT_V_TS)
+-#define INT_HK          (1u << INT_V_HK)
+-#define INT_RQ          (1u << INT_V_RQ)
+-#define INT_DZRX        (1u << INT_V_DZRX)
+-#define INT_DZTX        (1u << INT_V_DZTX)
+-#define INT_TQ          (1u << INT_V_TQ)
+-#define INT_RY          (1u << INT_V_RY)
+-#define INT_XQ          (1u << INT_V_XQ)
+-#define INT_XU          (1u << INT_V_XU)
+-#define INT_TU          (1u << INT_V_TU)
+-#define INT_RF          (1u << INT_V_RF)
+-#define INT_RC          (1u << INT_V_RC)
+-#define INT_RS          (1u << INT_V_RS)
+-#define INT_DMCRX       (1u << INT_V_DMCRX)
+-#define INT_DMCTX       (1u << INT_V_DMCTX)
+-#define INT_KMCA        (1u << INT_V_KMCA)
+-#define INT_KMCB        (1u << INT_V_KMCB)
+-#define INT_DUPRX       (1u << INT_V_DUPRX)
+-#define INT_DUPTX       (1u << INT_V_DUPTX)
+-#define INT_UCA         (1u << INT_V_UCA)
+-#define INT_PIR4        (1u << INT_V_PIR4)
+-#define INT_TTI         (1u << INT_V_TTI)
+-#define INT_TTO         (1u << INT_V_TTO)
+-#define INT_PTR         (1u << INT_V_PTR)
+-#define INT_PTP         (1u << INT_V_PTP)
+-#define INT_LPT         (1u << INT_V_LPT)
+-#define INT_VHRX        (1u << INT_V_VHRX)
+-#define INT_VHTX        (1u << INT_V_VHTX)
+-#define INT_CD          (1u << INT_V_CD)
+-#define INT_DLI         (1u << INT_V_DLI)
+-#define INT_DLO         (1u << INT_V_DLO)
+-#define INT_DCI         (1u << INT_V_DCI)
+-#define INT_DCO         (1u << INT_V_DCO)
+-#define INT_VTLP        (1u << INT_V_VTLP)
+-#define INT_VTST        (1u << INT_V_VTST)
+-#define INT_VTCH        (1u << INT_V_VTCH)
+-#define INT_VTNM        (1u << INT_V_VTNM)
+-#define INT_LK          (1u << INT_V_LK)
+-#define INT_PIR3        (1u << INT_V_PIR3)
+-#define INT_PIR2        (1u << INT_V_PIR2)
+-#define INT_PIR1        (1u << INT_V_PIR1)
+-#define INT_TDRX        (1u << INT_V_TDRX)
+-#define INT_TDTX        (1u << INT_V_TDTX)
+-#define INT_IIRX        (1u << INT_V_IIRX)
+-#define INT_IITX        (1u << INT_V_IITX)
+-#define INT_CH          (1u << INT_V_CH)
+-#define INT_NG          (1u << INT_V_NG)
+-#define INT_DHRX        (1u << INT_V_DHRX)
+-#define INT_DHTX        (1u << INT_V_DHTX)
++#define INT_PIR7        (VEC_INT_BIT << INT_V_PIR7)
++#define INT_UCB         (VEC_INT_BIT << INT_V_UCB)
++#define INT_PIR6        (VEC_INT_BIT << INT_V_PIR6)
++#define INT_CLK         (VEC_INT_BIT << INT_V_CLK)
++#define INT_PCLK        (VEC_INT_BIT << INT_V_PCLK)
++#define INT_DTA         (VEC_INT_BIT << INT_V_DTA)
++#define INT_TA          (VEC_INT_BIT << INT_V_TA)
++#define INT_CR          (VEC_INT_BIT << INT_V_CR)
++#define INT_PIR5        (VEC_INT_BIT << INT_V_PIR5)
++#define INT_RK          (VEC_INT_BIT << INT_V_RK)
++#define INT_RL          (VEC_INT_BIT << INT_V_RL)
++#define INT_RX          (VEC_INT_BIT << INT_V_RX)
++#define INT_TM          (VEC_INT_BIT << INT_V_TM)
++#define INT_RP          (VEC_INT_BIT << INT_V_RP)
++#define INT_RR          (VEC_INT_BIT << INT_V_RR)
++#define INT_TS          (VEC_INT_BIT << INT_V_TS)
++#define INT_HK          (VEC_INT_BIT << INT_V_HK)
++#define INT_RQ          (VEC_INT_BIT << INT_V_RQ)
++#define INT_DZRX        (VEC_INT_BIT << INT_V_DZRX)
++#define INT_DZTX        (VEC_INT_BIT << INT_V_DZTX)
++#define INT_TQ          (VEC_INT_BIT << INT_V_TQ)
++#define INT_RY          (VEC_INT_BIT << INT_V_RY)
++#define INT_XQ          (VEC_INT_BIT << INT_V_XQ)
++#define INT_XU          (VEC_INT_BIT << INT_V_XU)
++#define INT_TU          (VEC_INT_BIT << INT_V_TU)
++#define INT_RF          (VEC_INT_BIT << INT_V_RF)
++#define INT_RC          (VEC_INT_BIT << INT_V_RC)
++#define INT_RS          (VEC_INT_BIT << INT_V_RS)
++#define INT_DMCRX       (VEC_INT_BIT << INT_V_DMCRX)
++#define INT_DMCTX       (VEC_INT_BIT << INT_V_DMCTX)
++#define INT_KMCA        (VEC_INT_BIT << INT_V_KMCA)
++#define INT_KMCB        (VEC_INT_BIT << INT_V_KMCB)
++#define INT_DUPRX       (VEC_INT_BIT << INT_V_DUPRX)
++#define INT_DUPTX       (VEC_INT_BIT << INT_V_DUPTX)
++#define INT_UCA         (VEC_INT_BIT << INT_V_UCA)
++#define INT_PIR4        (VEC_INT_BIT << INT_V_PIR4)
++#define INT_TTI         (VEC_INT_BIT << INT_V_TTI)
++#define INT_TTO         (VEC_INT_BIT << INT_V_TTO)
++#define INT_PTR         (VEC_INT_BIT << INT_V_PTR)
++#define INT_PTP         (VEC_INT_BIT << INT_V_PTP)
++#define INT_LPT         (VEC_INT_BIT << INT_V_LPT)
++#define INT_VHRX        (VEC_INT_BIT << INT_V_VHRX)
++#define INT_VHTX        (VEC_INT_BIT << INT_V_VHTX)
++#define INT_CD          (VEC_INT_BIT << INT_V_CD)
++#define INT_DLI         (VEC_INT_BIT << INT_V_DLI)
++#define INT_DLO         (VEC_INT_BIT << INT_V_DLO)
++#define INT_DCI         (VEC_INT_BIT << INT_V_DCI)
++#define INT_DCO         (VEC_INT_BIT << INT_V_DCO)
++#define INT_VTLP        (VEC_INT_BIT << INT_V_VTLP)
++#define INT_VTST        (VEC_INT_BIT << INT_V_VTST)
++#define INT_VTCH        (VEC_INT_BIT << INT_V_VTCH)
++#define INT_VTNM        (VEC_INT_BIT << INT_V_VTNM)
++#define INT_LK          (VEC_INT_BIT << INT_V_LK)
++#define INT_PIR3        (VEC_INT_BIT << INT_V_PIR3)
++#define INT_PIR2        (VEC_INT_BIT << INT_V_PIR2)
++#define INT_PIR1        (VEC_INT_BIT << INT_V_PIR1)
++#define INT_TDRX        (VEC_INT_BIT << INT_V_TDRX)
++#define INT_TDTX        (VEC_INT_BIT << INT_V_TDTX)
++#define INT_IIRX        (VEC_INT_BIT << INT_V_IIRX)
++#define INT_IITX        (VEC_INT_BIT << INT_V_IITX)
++#define INT_CH          (VEC_INT_BIT << INT_V_CH)
++#define INT_NG          (VEC_INT_BIT << INT_V_NG)
++#define INT_DHRX        (VEC_INT_BIT << INT_V_DHRX)
++#define INT_DHTX        (VEC_INT_BIT << INT_V_DHTX)
+ 
+ #define INT_INTERNAL7   (INT_PIR7)
+ #define INT_INTERNAL6   (INT_PIR6 | INT_CLK)
+@@ -825,7 +829,7 @@ typedef struct pdp_dib DIB;
+ 
+ /* Interrupt macros */
+ 
+-#define IVCL(dv)        ((IPL_##dv * 32) + INT_V_##dv)
++#define IVCL(dv)        ((IPL_##dv * VEC_BIT_SIZE) + INT_V_##dv)
+ #define IREQ(dv)        int_req[IPL_##dv]
+ #define SET_INT(dv)     int_req[IPL_##dv] = int_req[IPL_##dv] | (INT_##dv)
+ #define CLR_INT(dv)     int_req[IPL_##dv] = int_req[IPL_##dv] & ~(INT_##dv)
+@@ -898,7 +902,7 @@ extern uint32 cpu_model;                                /* CPU model */
+ extern uint32 cpu_type;                                 /* model as bit mask */
+ extern uint32 cpu_opt;                                  /* CPU options */
+ extern int32 autcon_enb;                                /* autoconfig enable */
+-extern int32 int_req[IPL_HLVL];                         /* interrupt requests */
++extern t_int_reqs int_req[IPL_HLVL];                    /* interrupt requests */
+ extern uint16 *M;                                       /* Memory */
+ 
+ extern DEVICE cpu_dev;
+diff --git a/PDP11/pdp11_dmc.c b/PDP11/pdp11_dmc.c
+index a80a003..80e9634 100644
+--- a/PDP11/pdp11_dmc.c
++++ b/PDP11/pdp11_dmc.c
+@@ -114,7 +114,7 @@ The other test was to configure DECnet on VMS 4.6 and do SET HOST.
+ 
+ #define DMC_CONNECT_POLL    2   /* Seconds */
+ 
+-extern int32 IREQ (HLVL);
++extern t_int_reqs IREQ (HLVL);
+ extern int32 tmxr_poll;                                 /* calibrated delay */
+ extern int32 clk_tps;                                   /* clock ticks per second */
+ extern int32 tmr_poll;                                  /* instructions per tick */
+diff --git a/PDP11/pdp11_dup.c b/PDP11/pdp11_dup.c
+index 225f34f..7fe251f 100644
+--- a/PDP11/pdp11_dup.c
++++ b/PDP11/pdp11_dup.c
+@@ -61,7 +61,7 @@
+ #define DUP_WAIT   50           /* Minimum character time */
+ #define DUP_CONNECT_POLL    2   /* Seconds */
+ 
+-extern int32 IREQ (HLVL);
++extern t_int_reqs IREQ (HLVL);
+ extern int32 tmxr_poll;                                 /* calibrated delay */
+ extern int32 clk_tps;                                   /* clock ticks per second */
+ extern int32 tmr_poll;                                  /* instructions per tick */
+diff --git a/PDP11/pdp11_dz.c b/PDP11/pdp11_dz.c
+index 2e81aef..941664c 100644
+--- a/PDP11/pdp11_dz.c
++++ b/PDP11/pdp11_dz.c
+@@ -217,7 +217,7 @@ BITFIELD dz_tdr_bits[] = {
+   ENDBITS
+ };
+ 
+-extern int32 IREQ (HLVL);
++extern t_int_reqs IREQ (HLVL);
+ extern int32 tmxr_poll;                                 /* calibrated delay */
+ 
+ uint16 dz_csr[MAX_DZ_MUXES] = { 0 };                    /* csr */
+diff --git a/PDP11/pdp11_ii.c b/PDP11/pdp11_ii.c
+index 3b8c0bf..4326e1a 100644
+--- a/PDP11/pdp11_ii.c
++++ b/PDP11/pdp11_ii.c
+@@ -75,7 +75,7 @@
+ #define DBG_INT         0010
+ #define DBG_RDY         0020
+ 
+-extern int32 int_req[IPL_HLVL];
++extern t_int_reqs int_req[IPL_HLVL];
+ 
+ t_stat ii_rd (int32 *data, int32 PA, int32 access);
+ t_stat ii_wr (int32 data, int32 PA, int32 access);
+diff --git a/PDP11/pdp11_io.c b/PDP11/pdp11_io.c
+index bd4ee36..cb5e0ff 100644
+--- a/PDP11/pdp11_io.c
++++ b/PDP11/pdp11_io.c
+@@ -68,15 +68,15 @@ t_stat (*iodispR[IOPAGESIZE >> 1])(int32 *dat, int32 ad, int32 md);
+ t_stat (*iodispW[IOPAGESIZE >> 1])(int32 dat, int32 ad, int32 md);
+ DIB *iodibp[IOPAGESIZE >> 1];
+ 
+-int32 int_vec[IPL_HLVL][32];                            /* int req to vector */
+-int32 (*int_ack[IPL_HLVL][32])(void);                   /* int ack routines */
++int32 int_vec[IPL_HLVL][VEC_BIT_SIZE];                  /* int req to vector */
++int32 (*int_ack[IPL_HLVL][VEC_BIT_SIZE])(void);         /* int ack routines */
+ 
+ static const int32 pirq_bit[7] = {
+     INT_V_PIR1, INT_V_PIR2, INT_V_PIR3, INT_V_PIR4,
+     INT_V_PIR5, INT_V_PIR6, INT_V_PIR7
+     };
+ 
+-static const int32 int_internal[IPL_HLVL] = {
++static const t_int_reqs int_internal[IPL_HLVL] = {
+     0,             INT_INTERNAL1, INT_INTERNAL2, INT_INTERNAL3,
+     INT_INTERNAL4, INT_INTERNAL5, INT_INTERNAL6, INT_INTERNAL7
+     };
+@@ -142,7 +142,8 @@ return (dibp && (dibp->dptr == &cpu_dev));
+ 
+ int32 calc_ints (int32 nipl, int32 trq)
+ {
+-int32 i, t;
++int32 i;
++t_int_reqs t;
+ t_bool all_int = (UNIBUS || (nipl < IPL_HMIN));
+ 
+ for (i = IPL_HLVL - 1; i > nipl; i--) {
+@@ -158,14 +159,15 @@ return (trq & ~TRAP_INT);
+ 
+ int32 get_vector (int32 nipl)
+ {
+-int32 i, j, t, vec;
++int32 i, j, vec;
++t_int_reqs t;
+ t_bool all_int = (UNIBUS || (nipl < IPL_HMIN));
+ 
+ for (i = IPL_HLVL - 1; i > nipl; i--) {                 /* loop thru lvls */
+     t = all_int? int_req[i]: (int_req[i] & int_internal[i]);
+-    for (j = 0; t && (j < 32); j++) {                   /* srch level */
++    for (j = 0; t && (j < VEC_BIT_SIZE); j++) {         /* srch level */
+         if ((t >> j) & 1) {                             /* irq found? */
+-            int_req[i] = int_req[i] & ~(1u << j);       /* clr irq */
++            int_req[i] = int_req[i] & ~(VEC_INT_BIT << j);/* clr irq */
+             if (int_ack[i][j])
+                 vec = int_ack[i][j]();
+             else
+diff --git a/PDP11/pdp11_io_lib.c b/PDP11/pdp11_io_lib.c
+index 880d6a1..26ea97d 100644
+--- a/PDP11/pdp11_io_lib.c
++++ b/PDP11/pdp11_io_lib.c
+@@ -37,14 +37,17 @@
+ #include "sim_tmxr.h"
+ #include "sim_ether.h"
+ 
+-extern int32 int_vec[IPL_HLVL][32];
++#if !defined (VEC_BIT_SIZE)
++#define VEC_BIT_SIZE 32
++#endif
++extern int32 int_vec[IPL_HLVL][VEC_BIT_SIZE];
+ #if !defined(VEC_SET)
+ #define VEC_SET 0
+ #endif
+ #if (VEC_SET != 0)
+-extern int32 int_vec_set[IPL_HLVL][32];                 /* bits to set in vector */
++extern int32 int_vec_set[IPL_HLVL][VEC_BIT_SIZE];                 /* bits to set in vector */
+ #endif
+-extern int32 (*int_ack[IPL_HLVL][32])(void);
++extern int32 (*int_ack[IPL_HLVL][VEC_BIT_SIZE])(void);
+ extern t_stat (*iodispR[IOPAGESIZE >> 1])(int32 *dat, int32 ad, int32 md);
+ extern t_stat (*iodispW[IOPAGESIZE >> 1])(int32 dat, int32 ad, int32 md);
+ extern DIB *iodibp[IOPAGESIZE >> 1];
+@@ -248,8 +251,8 @@ if (vec == 0)
+     fprintf (st, "no vector");
+ else {
+ #if (VEC_SET != 0)
+-    vec |= (int_vec_set[dibp->vloc / 32][dibp->vloc % 32] & ~3);
+-    vec &= (int_vec_set[dibp->vloc / 32][dibp->vloc % 32] | 0x1FF);
++    vec |= (int_vec_set[dibp->vloc / VEC_BIT_SIZE][dibp->vloc % VEC_BIT_SIZE] & ~3);
++    vec &= (int_vec_set[dibp->vloc / VEC_BIT_SIZE][dibp->vloc % VEC_BIT_SIZE] | 0x1FF);
+ #endif
+     fprintf (st, "vector=");
+     fprint_val (st, (t_value) vec, DEV_RDX, 16, PV_LEFT);
+@@ -270,7 +273,7 @@ else {
+     }
+ if (vec >= ((VEC_SET | AUTO_VECBASE) & ~3))
+     fprintf (st, "*");
+-br_lvl = dibp->vloc / 32;
++br_lvl = dibp->vloc / VEC_BIT_SIZE;
+ if (br_lvl < 4)                                         /* VAXen do 0-3, others 4-7 */
+     br_lvl = br_lvl + 4;
+ fprintf (st, ", BR%d", br_lvl);
+@@ -296,7 +299,7 @@ size_t i, j;
+ 
+ build_vector_tab ();
+ for (i = 0; i < IPL_HLVL; i++) {                        /* clear intr tab */
+-    for (j = 0; j < 32; j++) {
++    for (j = 0; j < VEC_BIT_SIZE; j++) {
+         int_vec[i][j] = 0;
+         int_ack[i][j] = NULL;
+         }
+@@ -325,8 +328,8 @@ if (dibp->vnum > VEC_DEVMAX)
+     return SCPE_IERR;
+ vec = dibp->vec;
+ #if (VEC_SET != 0)
+-ilvl = dibp->vloc / 32;
+-ibit = dibp->vloc % 32;
++ilvl = dibp->vloc / VEC_BIT_SIZE;
++ibit = dibp->vloc % VEC_BIT_SIZE;
+ if (vec)
+     vec |= (int_vec_set[ilvl][ibit] & ~3);
+ #endif
+@@ -347,8 +350,8 @@ if (vec && !(sim_switches & SWMASK ('P'))) {
+             }
+         cdvec = cdibp->vec;
+ #if (VEC_SET != 0)
+-        ilvl = cdibp->vloc / 32;
+-        ibit = cdibp->vloc % 32;
++        ilvl = cdibp->vloc / VEC_BIT_SIZE;
++        ibit = cdibp->vloc % VEC_BIT_SIZE;
+         if (cdvec)
+             cdvec |= (int_vec_set[ilvl][ibit] & ~3);
+ #endif
+@@ -375,8 +378,8 @@ if (vec && !(sim_switches & SWMASK ('P'))) {
+ for (i = 0; i < dibp->vnum; i++) {                      /* loop thru vec */
+     idx = dibp->vloc + i;                               /* vector index */
+     vec = dibp->vec? (dibp->vec + (i * 4)): 0;          /* vector addr */
+-    ilvl = idx / 32;
+-    ibit = idx % 32;
++    ilvl = idx / VEC_BIT_SIZE;
++    ibit = idx % VEC_BIT_SIZE;
+ #if (VEC_SET != 0)
+     if (vec)
+         vec |= (int_vec_set[ilvl][ibit] & ~3);
+@@ -564,7 +567,7 @@ for (i = 0, dibp = NULL; i < (IOPAGESIZE >> 1); i++) {  /* loop thru entries */
+             fprintf (st, "%1s", (dibp->vnum >= AUTO_VECBASE)? "*": " ");
+             }
+         if (dibp->vnum || dibp->vloc)
+-            fprintf (st, " %2u", brbase + dibp->vloc/32);
++            fprintf (st, " %2u", (unsigned int)(brbase + dibp->vloc/VEC_BIT_SIZE));
+         else
+             fprintf (st, "   ");
+         fprintf (st, " %*u %s\n", maxdev,  (dibp->ulnt? dibp->lnt/dibp->ulnt:
+@@ -905,8 +908,8 @@ for (j = 0; (dptr = sim_devices[j]) != NULL; j++) {
+                 DIB *dibp;
+ 
+                 dibp = (DIB *)dptr->ctxt;
+-                ilvl = dibp->vloc / 32;
+-                ibit = dibp->vloc % 32;
++                ilvl = dibp->vloc / VEC_BIT_SIZE;
++                ibit = dibp->vloc % VEC_BIT_SIZE;
+                 if (1) {
+                     int v;
+                     
+diff --git a/PDP11/pdp11_kmc.c b/PDP11/pdp11_kmc.c
+index e3ce408..a2d6309 100644
+--- a/PDP11/pdp11_kmc.c
++++ b/PDP11/pdp11_kmc.c
+@@ -498,7 +498,7 @@ static const char *kmc_description (DEVICE *dptr);
+ 
+ /* Global data */
+ 
+-extern int32 IREQ (HLVL);
++extern t_int_reqs IREQ (HLVL);
+ extern int32 tmxr_poll;                         /* calibrated delay */
+ 
+ static int32 kmc_AintAck (void);
+diff --git a/PDP11/pdp11_rh.c b/PDP11/pdp11_rh.c
+index 7b13108..d0d00ea 100644
+--- a/PDP11/pdp11_rh.c
++++ b/PDP11/pdp11_rh.c
+@@ -710,7 +710,7 @@ DIB *dibp;
+ if (mb >= MBA_NUM)
+     return;
+ dibp = (DIB *) mba_dev[mb].ctxt;
+-int_req[dibp->vloc >> 5] |= (1 << (dibp->vloc & 037));
++int_req[dibp->vloc / VEC_BIT_SIZE] |= (VEC_INT_BIT << (dibp->vloc % VEC_BIT_SIZE));
+ return;
+ }
+ 
+@@ -721,7 +721,7 @@ DIB *dibp;
+ if (mb >= MBA_NUM)
+     return;
+ dibp = (DIB *) mba_dev[mb].ctxt;
+-int_req[dibp->vloc >> 5] &= ~(1 << (dibp->vloc & 037));
++int_req[dibp->vloc / VEC_BIT_SIZE] &= ~(VEC_INT_BIT << (dibp->vloc % VEC_BIT_SIZE));
+ return;
+ }
+ 
+diff --git a/PDP11/pdp11_rk.c b/PDP11/pdp11_rk.c
+index 26d1b25..e844c6e 100644
+--- a/PDP11/pdp11_rk.c
++++ b/PDP11/pdp11_rk.c
+@@ -310,7 +310,7 @@ BITFIELD *rk_reg_bits[] = {
+ #define RK_MIN          10
+ #define MAX(x,y)        (((x) > (y))? (x): (y))
+ 
+-extern int32 int_req[IPL_HLVL];
++extern t_int_reqs int_req[IPL_HLVL];
+ 
+ RKCONTR *rkxb = NULL;                                   /* xfer buffer */
+ int32 rkcs = 0;                                         /* control/status */
+diff --git a/PDP11/pdp11_uc15.c b/PDP11/pdp11_uc15.c
+index 86a2095..ede4540 100644
+--- a/PDP11/pdp11_uc15.c
++++ b/PDP11/pdp11_uc15.c
+@@ -81,7 +81,7 @@
+ 
+ /* Declarations */
+ 
+-extern int32 int_req[IPL_HLVL];
++extern t_int_reqs int_req[IPL_HLVL];
+ extern UNIT cpu_unit;
+ extern uint16 *M;
+ 
+diff --git a/PDP11/pdp11_vt.c b/PDP11/pdp11_vt.c
+index 9785d32..a01c331 100644
+--- a/PDP11/pdp11_vt.c
++++ b/PDP11/pdp11_vt.c
+@@ -84,7 +84,7 @@
+ #define UNIT_V_NOSPACEWAR  (UNIT_V_UF + 0)
+ #define UNIT_NOSPACEWAR    (1 << UNIT_V_NOSPACEWAR)
+ 
+-extern int32 int_vec[IPL_HLVL][32];
++extern int32 int_vec[IPL_HLVL][VEC_BIT_SIZE];
+ 
+ t_stat vt_rd(int32 *data, int32 PA, int32 access);
+ t_stat vt_wr(int32 data, int32 PA, int32 access);

@@ -882,6 +882,10 @@ def c_test(net, args):
         # BBN-NCC's converter (cages/ncc) on captured reports, and NCC 52 taking them, offline
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'ncc.py'),
                                   os.path.join(net.ext, 'open-simh', 'BIN', 'h316')]))
+    if '--pdp11-imp' in args:
+        # the ACC LH-DH/11 of cages/v6 (patches/pdp11-imp.patch): its device test, offline
+        sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'pdp11imp.py'),
+                                  os.path.join(net.ext, 'open-simh', 'BIN', 'pdp11')]))
     if '--compat' in args:
         # what a small, older machine needs (Python 3.6, tmux 2.6, simh without SDL), offline
         sys.exit(subprocess.call([sys.executable, os.path.join(Z.REPO, 'tests', 'compat.py')]))
