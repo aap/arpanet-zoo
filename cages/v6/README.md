@@ -209,14 +209,18 @@ FTP files in /usr/ftp, and the root's inode 362 that dcheck has always
 named on aap's pack ignored), and `linux-telnet2-ucb` (two TELNET sessions
 at once), `vi-ucb` (2BSD's vi over the ARPANET as a VT52: the screen with
 cursor addressing, a line inserted and written); `soak-ucb` (asked by name
-or with `--soak`: half an hour idle, then about 300 KB to the other V6 and
-back by its own ftp, the sums the same, icheck clean).
+or with `--soak`, and `--deadline 3600`: half an hour idle, then about
+300 KB to the other V6 and back by its own ftp, the sums the same, icheck
+clean).
 
 ## Limits
 
-* Idle it costs about 1-4% of a core (the guest itself executes some 140
-  instructions per clock tick; the rest is the simulator with the IMP
-  interface's input polling while the NCP is open and the DC11 lines).
+* Idle it costs about 2.5% of a core (1-4% measured; ILLINOIS 0.4%): the
+  guest itself executes some 140 instructions per clock tick, the rest is
+  the simulator (the IMP interface's input polling while the NCP has input
+  armed, the DC11 lines, many more processes); not looked into further.
+* 2BSD's `Mail` does not recognise sndmsg's messages in ~/.mail (they are
+  separated by lines of four ^A, not "From " lines): `msg` reads them.
 * `ps` reads kernel tables with the stock V6 layout: it prints garbage on
   Ken's kernel (a rebuild against its proc.h would mend it).
 * The clock starts at the pack's date (October 1975) at every boot.

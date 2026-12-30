@@ -390,7 +390,8 @@ From it `telnet bbn-tenex`, `ftp illinois`, `sndmsg` to `guest@BBN-TENEX`,
 `msg` reads what arrives (~/.mail); from TENEX (after `arpa hosts
 bbn-tenex`, if its host table is older than UCB) `TELNET UCB`, `FTP`
 `CONNECT UCB` `LOGIN FTP FOO`, `SNDMSG` to `root@UCB`.  Eight TELNET
-sessions at a time.  `cages/v6/README.md` ("Unix V6.5") has the rest.
+sessions at a time.  It idles at about 2.5% of a core.
+`cages/v6/README.md` ("Unix V6.5") has the rest.
 
 ## Where things are
 
@@ -1238,6 +1239,7 @@ against this configuration:
     MIT-AI       disk     mit-ai.tar.xz 52.5 MB        available: arpa images fetch mit-ai
     MIT-ML       disk     mit-ml.tar.xz 52.7 MB        available: arpa images fetch mit-ml
     SU-AI        disk     su-ai.tar.xz 40.0 MB         available: arpa images fetch su-ai
+    UCB          disk     ucb.tar.xz 2.5 MB            available: arpa images fetch ucb
 
 `arpa images fetch` (no node: every active node of the current profile
 that has an image and is not installed) downloads each file into
@@ -1267,6 +1269,11 @@ lost) or running.  `--keep` keeps the downloaded file.
   throw-away and the public passwords are refused.  The node counts as
   installed only after that.  A non-default `admin_user` or a
   `guest_password` needs `arpa install mit-multics` (fetch says so).
+* **UCB** (Unix V6.5): its RP03 pack with the NCP (`ucb.tar.xz`, 2.5 MB);
+  the cage writes the node's host table and name onto it.  Until the file
+  is in the release its entry says `"uploaded": false`, and a fetch from
+  GitHub says so instead of trying (`ARPA_IMAGES_URL=DIR` fetches it from
+  a directory that has it).
 * **ELF**: its prebuilt image is in the repository (`cages/elf/seed`);
   `fetch` copies it into place (nothing is downloaded).
 * **LINUX**: nothing: `arpa build` makes linux-ncp.

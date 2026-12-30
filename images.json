@@ -154,6 +154,24 @@
    "requires": "arpa build (pdp10-ka, dart)"
   },
   {
+   "node": "UCB",
+   "cage": "v6",
+   "system": "v65",
+   "file": "ucb.tar.xz",
+   "size": 2456388,
+   "sha256": "7b93ade26a9e98d8f3b7e94407a7ef9f8d081aa514d077d60b1d478d2f2f4d75",
+   "unpacked": 41524736,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "e469ec3d0e5a",
+    "date": "2026-12-30",
+    "origin": "aap's v6ken RP03 pack (Ken Thompson's updated V6 kernel, 2BSD, Lisp-11, B) with the Illinois/NOSC NCP built in (kernel, programs, /etc)"
+   },
+   "requires": "arpa build (open-simh: pdp11 with pdp11-int64.patch and pdp11-imp.patch)",
+   "note": "Unix V6.5 with the NCP: accounts root (no password), guest/guest (csh), ftp/foo; the cage writes the node's host table and name onto it",
+   "uploaded": false
+  },
+  {
    "node": "UTAH-20",
    "cage": "tops-20",
    "file": "utah-20.tar.xz",
