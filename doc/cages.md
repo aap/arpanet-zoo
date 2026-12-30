@@ -3,8 +3,8 @@
 A *cage* is a directory that knows how to build, install, start, stop and
 judge one family of systems.  `arpa` knows nothing about TENEX, TOPS-20 or
 ELF itself: every system-specific step is in a cage.  The repository has
-nine (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`, `its`,
-`waits`, `multics`, `ncc`); a cage can also live
+ten (`cages/imp`, `tenex`, `tops-20`, `elf`, `linux`, `its`,
+`waits`, `multics`, `ncc`, `v6`); a cage can also live
 anywhere on disk, which is how machines that cannot be published (BBN's 1972
 systems A and B) join a local network (README, "Local machines").  The ITS
 cage (`cages/its`) is the example of a cage around somebody else's systems:
@@ -40,6 +40,21 @@ and the H316 in the foreground; its operator's log (`oplogs`) is the log
 Teletype, its `status` is NCC 52's own belief (its log, its lamps), with
 an `ncc` field the web page draws, and it uses two UDP ports of its own
 (port class `aux`).
+
+The v6 cage (`cages/v6`, ILLINOIS, on by default) runs Unix V6 with the
+Illinois/NOSC NCP, Oscar Vermeulen's port (github.com/obsolescence/ncp-unix-v6),
+on the PDP-11 that ELF uses (with the ACC LH-DH/11 of `patches/pdp11-imp.patch`).
+It has no install from scratch: its one disk image is Oscar's, which
+`images.json` takes from his repository at a pinned commit (an entry with
+its own `"url"`, a `"zip_member"` and `"any_of_cage"`: one image for every
+node of the cage), and what makes the disk a node's (the host table as
+`/usr/net/hnames` and `/dev/net/NAME` nodes, the host's name in the mail
+programs) the cage writes onto it from the host before each boot that
+needs it, with a V6 file system writer of its own (`cages/v6/v6fs.py`);
+so its `update_hosts` only lets `arpa hosts` restart it.  Its boot is typed
+by simh itself (EXPECT/SEND in the generated do-file), and its `stop`, as
+V6 has no shutdown, types `sync` three times at root's shell and leaves the
+simulator.
 
 One more cage runs nothing at all: `cages/external` is the cage of an
 *external host*, a real machine elsewhere (a PiDP-10 with its own
@@ -94,6 +109,7 @@ by `arpa gen`):
 | `ARPA_HOSTS_TENEX` | the host table in TENEX's format (`HOST-NAME/DESCRIPTOR-FILE.TXT`, CRLF) |
 | `ARPA_HOSTS_TOPS20` | the same for TOPS-20 (`HSTNAM.TXT`, LF, type `TOPS20`) |
 | `ARPA_HOSTS_ELF` | ELF-I's tables as MACRO-11 source (`elftbl.m11`'s `$DFH`/`$DFDIR` lists) |
+| `ARPA_HOSTS_V6` | Unix V6's `/usr/net/hnames` (`NAME decimal-number`, names first, then nicknames while it stays within the 500 bytes V6's programs read) |
 | `ARPA_PORTOFFSET` | the port offset of the node's machine |
 | `ARPA_MACHINE` | the machine the node runs on (`"machines"`; `local` without a table) |
 | `ARPA` | (shell cages) the arpa program, for `$ARPA _send` / `$ARPA _expect` |

@@ -425,6 +425,9 @@ class Test:
                 why = self.waits_login(s)
             elif target.get('cage') == 'multics':
                 why = self.multics_visit(s, target)
+            elif target.get('cage') == 'v6':
+                import v6test
+                why = v6test.V6Checks(self, ConsoleSession).v6_login(s)
             elif target.get('cage') == 'tops-20':
                 if not s.expect(r'TOPS-20AN', 120):
                     why = 'no herald'
@@ -1789,6 +1792,9 @@ def main(net, args):
                   'false, or installed before; arpa status says)')
     if h('bbn-tenex') and h('sri-ai'):
         checks.append(('mail-bbn-tenex-sri-ai', lambda: t.t_mail(h('bbn-tenex'), h('sri-ai'))))
+    # Unix V6 (cages/v6): tests/v6test.py
+    import v6test
+    checks += v6test.checks(t, H, its, ConsoleSession, args)
     checks.append(('dummy-cage', t.t_dummy))
     if '--list' in args:
         for c, _ in checks:

@@ -25,6 +25,26 @@
    "note": "stuffed userland: System C with 47 more programs built from source on it (EMACS, TENEX BASIC, TECO 1.30, RUNOFF 10, ...: <DOC>STUFFED.INDEX)"
   },
   {
+   "node": "ILLINOIS",
+   "any_of_cage": "v6",
+   "cage": "v6",
+   "url": "https://raw.githubusercontent.com/obsolescence/ncp-unix-v6/5c90f3a86b8b894a71916e5510d5483e125a596e/release/v6-disks.zip",
+   "file": "v6-disks.zip",
+   "size": 5214152,
+   "sha256": "1fe90fc5fa0e5fcf7f771a24e24aa857f9ad4431c1ccd8f9988f95be28a532d5",
+   "zip_member": "v6-illinois.dsk",
+   "as": "media/v6.dsk",
+   "member_sha256": "a8a83e520432b2d445342b696eaed05188d11b00bbf8dd15b5d4259bf49adb6f",
+   "unpacked": 10478080,
+   "publish": true,
+   "built_from": {
+    "origin": "Oscar Vermeulen's Unix V6 with the Illinois/NOSC NCP, github.com/obsolescence/ncp-unix-v6 commit 5c90f3a (29 Dec 2026), release/v6-disks.zip (release/README.md); sources github.com/pdp11/network-unix-v6",
+    "date": "2026-12-29"
+   },
+   "requires": "arpa build (open-simh: pdp11 with pdp11-int64.patch and pdp11-imp.patch)",
+   "note": "one disk for every node of cages/v6 (any_of_cage): the cage writes the node's host table and name onto it; accounts root (no password), guest/guest, ftp/foo"
+  },
+  {
    "node": "MIT-AI",
    "cage": "its",
    "system": "mit-ai",

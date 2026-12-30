@@ -1721,7 +1721,7 @@ class Proc:
 class CageBase:
     """Defaults for a cage; a cage.py defines `class Cage(CageBase)` and
     overrides what it needs (doc/cages.md)."""
-    tables = ()           # host-table formats this cage wants: 'tenex', 'tops20', 'elf'
+    tables = ()           # host-table formats this cage wants: 'tenex', 'tops20', 'elf', 'v6'
     sources = ()          # entries of network.json "sources" that build() needs
     wru = b'\034'         # the simulator's WRU character (control-\)
     simulator = True      # the node's window runs a simulator (with a sim> prompt behind wru)
@@ -1976,7 +1976,7 @@ def node_env(net, n):
                   'ARPA_IMPLINK': '%d:%s:%d' % (n.port('host-imp'), imphost, n.port('imp-host')),
                   'ARPA_TTYPORT': n.port('tty'), 'ARPA_CONSOLEPORT': n.port('console'),
                   'ARPA_SYSTEM': n.get('system') or ''})
-        for fmt in ('tenex', 'tops20', 'elf'):
+        for fmt in ('tenex', 'tops20', 'elf', 'v6'):
             e['ARPA_HOSTS_' + fmt.upper()] = os.path.join(net.gen, HOSTFILES[fmt])
     return e
 
@@ -1984,7 +1984,8 @@ def node_env(net, n):
 # ---------------------------------------------------------------------------
 # arpa gen: host tables, IMP configurations, node environments.
 
-HOSTFILES = {'tenex': 'hosts-tenex.txt', 'tops20': 'hstnam-tops20.txt', 'elf': 'elftbl-hosts.m11'}
+HOSTFILES = {'tenex': 'hosts-tenex.txt', 'tops20': 'hstnam-tops20.txt', 'elf': 'elftbl-hosts.m11',
+             'v6': 'hnames-v6.txt'}
 TENEX_TYPES = {'TENEX', 'DEC', 'ELF', 'ITS', 'MULTICS', 'TIP', 'MTIP', 'ANTS'}
 TOPS20_TYPES = TENEX_TYPES | {'TOPS20'}
 
@@ -2047,6 +2048,36 @@ def elf_table(net):
         out.append("%s\t$DFDIR\t%s,%d.,%d.,%s,<'%s'>" % (lab, nxt, mn, len(nm), oc, nm))
     out.append('HEND\t= -2')
     return '\n'.join(out) + '\n'
+
+
+V6_HNAMES_BYTES = 500     # what V6's hnconv/hnumcnv read of /usr/net/hnames (cages/v6)
+V6_NAME_CHARS = 14        # a V6 file name: the /dev/net/NAME nodes
+
+
+def v6_table_parts(net):
+    """(lines, dropped): the lines of Unix V6's /usr/net/hnames, "NAME
+    decimal-number", every host's name first (by number: number to name
+    gives it), then the nicknames; nicknames left out (dropped) when the
+    file would be longer than V6's programs read."""
+    hs = [h for h in net.table_hosts() if h.number < 256 and len(h.name) <= V6_NAME_CHARS]
+    first = ['%s %d' % (h.name.upper(), h.number) for h in hs]
+    nicks = ['%s %d' % (n.upper(), h.number) for h in hs for n in h.get('nicknames', [])
+             if len(n) <= V6_NAME_CHARS]
+    size = sum(len(l) + 1 for l in first)
+    keep, dropped = [], []
+    for l in nicks:
+        if size + len(l) + 1 <= V6_HNAMES_BYTES:
+            keep.append(l)
+            size += len(l) + 1
+        else:
+            dropped.append(l.split()[0])
+    return first + keep, dropped
+
+
+def v6_table(net):
+    """Unix V6's /usr/net/hnames (cages/v6): the hosts' names with their
+    decimal numbers; the v6 cage makes a /dev/net/NAME node for each."""
+    return '\n'.join(v6_table_parts(net)[0]) + '\n'
 
 
 HOST34 = {
@@ -2324,6 +2355,7 @@ def gen(net, quiet=False):
     w(os.path.join(net.gen, HOSTFILES['tenex']), tenex_table(net))
     w(os.path.join(net.gen, HOSTFILES['tops20']), tenex_table(net, '\n', TOPS20_TYPES, {}))
     w(os.path.join(net.gen, HOSTFILES['elf']), elf_table(net))
+    w(os.path.join(net.gen, HOSTFILES['v6']), v6_table(net))
     impc = net.cage(net.imps[0]) if net.imps else None
     for imp in net.imps:
         if imp.active:

@@ -33,6 +33,12 @@ says what to type.
   (always throttled, about 3% of a core).  It is on by default since
   December 2026, in `network.json`.  Add it to a profile of yours in
   `profiles.local.json`.
+* `unix-v6.json`: a second Unix V6 (`cages/v6/README.md`), ILL-UNIX on host 1
+  of IMP 12 beside ILLINOIS, for V6 to V6 (TELNET, FTP and mail between the
+  two: `arpa test`); profile `unix-v6`.  Its disk is the same image as
+  ILLINOIS's: `arpa images fetch ill-unix`.
+* `no-v6.json`: turns ILLINOIS (Unix V6, on by default since December 2026)
+  off; it costs about 0.4% of a core idle.
 * `su-ai.json`: empty now, kept for profiles that name it (it turned SU-AI
   on when it was off by default).  The profile `su-ai` is an old name of
   `single`.

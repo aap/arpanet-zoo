@@ -35,6 +35,10 @@
       "description": "a laptop joining a playground: its own IMP 12 and Linux NCP host, the rest learned over the line 12-6 (README, \"A small always-on segment\")",
       "overlays": ["examples/playground-laptop.json"]
     },
+    "unix-v6": {
+      "description": "the default with a second Unix V6, ILL-UNIX on IMP 12 beside ILLINOIS, for V6 to V6 (cages/v6)",
+      "overlays": ["examples/unix-v6.json"]
+    },
     "arpanet-1973": {
       "description": "the ARPANET of September 1973, complete (42 IMPs, 77 hosts; doc/historical.md): SRI-UTAH-MIT-BBN live with our systems on their historical addresses, everything else dark",
       "standalone": true,

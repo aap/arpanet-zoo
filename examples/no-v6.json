@@ -1,0 +1,6 @@
+{
+  "note": "ILLINOIS (Unix V6 with the Illinois/NOSC NCP, cages/v6) off: planned, as IMP 12 was before December 2026, a transit IMP.  It stays in the host tables.  Add this overlay to a profile of yours in profiles.local.json.",
+  "hosts": [
+    {"name": "ILLINOIS", "state": "planned"}
+  ]
+}

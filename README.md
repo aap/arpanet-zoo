@@ -3,7 +3,7 @@
 A small ARPANET of the 1970s under emulation, described in one file and run
 with one command.  Eight IMPs (the original IMP program on simulated
 Honeywell 316s) on the backbone of 1972-73, from SRI across the country to
-MIT and BBN, carry nine hosts of six kinds:
+MIT and BBN, carry ten hosts of seven kinds:
 
 | Host | Address | System | Hardware |
 |---|---|---|---|
@@ -15,12 +15,14 @@ MIT and BBN, carry nine hosts of six kinds:
 | MIT-DMS, MIT-AI, MIT-ML | IMP 6 hosts 1-3 = 70, 134, 198 = 106, 206, 306 octal | ITS 1652, from [Oscar Vermeulen's ARPANET reconstruction](https://github.com/obsolescence/arpanet) (his packs, in the release with credit) | KA10, ITS options, MIT IMP interface |
 | MIT-MULTICS | IMP 6 host 0 = 6 = 6 octal | Multics MR12.8 (2023), the public QuickStart, standing in for MIT's 1972 Multics; behind a Linux NCP front end (Multics speaks no NCP here) | DPS8M (a Honeywell DPS-8/M), linux-ncp's ncpd |
 | SU-AI (SAIL) | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (in the release with credit to both) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
+| ILLINOIS | IMP 12 host 0 = 12 = 14 octal | Unix V6 with the Illinois/NOSC NCP ("Network Unix", 1975-79), [Oscar Vermeulen's port](https://github.com/obsolescence/ncp-unix-v6) (his disk, fetched from his repository) | PDP-11/45, RL02, ACC LH-DH/11 IMP interface |
 | BBN-NCC | IMP 5 host 0 = 5 = 5 octal | NCC 52 (BBN, 5 Nov 1971), the Network Control Center's program, from [Oscar Vermeulen's reconstruction](https://github.com/obsolescence/BBN-NCC): every IMP's reports, its lamp panel and its "ARPA NETWORK LOG" | Honeywell 316, 12K, the NCC's lamp panel and log Teletype; a converter from IMP 3050's reports to 1971's |
 
 The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
 Oscar's project): SRI (2) - LBL (34) - UTAH (4) - ILLINOIS (12) - MIT (6) -
-CCA (31) - BBN (5); IMPs 34, 12, 31 and 5 have no hosts of ours and only
-carry traffic.  IMP 49, System C's IMP of 1975 (not on that map), hangs on
+CCA (31) - BBN (5); IMPs 34 and 31 have no hosts of ours and only
+carry traffic.  ILLINOIS, host 0 of IMP 12, runs Unix V6 with the NCP that
+the University of Illinois wrote ("Unix V6", below).  IMP 49, System C's IMP of 1975 (not on that map), hangs on
 BBN's IMP 5.  From the Linux host to UTAH-20 a message crosses 49-5-31-6-12-4.
 MIT can also be somebody else's segment (Oscar runs it: doc/for-oscar.md);
 then our net is cut in two without it.  SU-AI, Stanford's WAITS, hangs
@@ -79,6 +81,7 @@ around [tenex-zoo](https://github.com/aap/tenex-zoo).
     IMP 12  ILLINOIS up
       |  mi1 ======= IMP 4   (up)
       |  mi2 ======= IMP 6   (up)
+      `-- h0 ILLINOIS       14  up net on  Unix V6 with the Illinois/NOSC NCP (Netw
 
     IMP 6   MIT    up
       |  mi1 ======= IMP 12   (up)
@@ -145,6 +148,7 @@ release served from the same machine; from GitHub add the time of about
     ./arpa telnet mit-ai         # ITS: :LOGIN name, :USERS, :LOGOUT
     ./arpa telnet mit-multics    # enter Guest; help visitor; logout
     ./arpa telnet su-ai          # WAITS: LOGIN NET,GUE, a name; KJOB
+    ./arpa telnet illinois       # Unix V6: login guest, password guest; ^D
 
 **After every `git pull`: `./arpa build`.**  A pull can bring new simulator
 patches; the programs in the runtime stay as they were built until `arpa
@@ -178,6 +182,7 @@ cannot carry them:
     ./arpa install mit-multics   # fetches the Multics QuickStart and sets it up (about 7 minutes)
     ./arpa install utah-20       # DEC's tapes (yours): see "What each cage needs"; 80 s
     ./arpa install mit-dms mit-ai mit-ml   # Oscar's ITS packs (yours): see "What each cage needs"; 2 minutes each
+    ./arpa install illinois      # Unix V6: there is only Oscar's disk, so this is arpa images fetch illinois
 
 and then, either way:
 
@@ -330,6 +335,36 @@ GUEST SECRET`.  Halting by hand: TENEX `ENABLE OPERATOR`, `QUIT`, `H`, `.`;
 TOPS-20 as OPERATOR `ENABLE`, `^ECEASE +0:0:1`; then the simulator's
 control-\ (IMP, ELF: control-E) and `q`.  `arpa down` does exactly that, from
 whatever state the console is in.
+
+## Unix V6 (ILLINOIS)
+
+ILLINOIS (host 0 of IMP 12, on by default) runs Unix V6 with the ARPANET
+NCP of the University of Illinois's Center for Advanced Computation
+("Network Unix", RFC 681, 1975), as the Naval Ocean Systems Center and
+others carried it on until 1979: the NCP daemon, TELNET servers for the
+new protocol (socket 23) and the old (socket 1), an FTP server, and the
+user programs `telnet`, `tn`, `ftp`, `sndmsg`, `msg` and the mailer.  It is
+**Oscar Vermeulen's** port (github.com/obsolescence/ncp-unix-v6, December
+2026), built from the Illinois/NOSC sources that **Lars Brinkhoff** put on
+GitHub (github.com/pdp11/network-unix-v6), on a PDP-11/45 with **John D.
+Bruner's** ACC LH-DH/11 IMP interface for simh (`patches/pdp11-imp.patch`,
+with Oscar's fixes).  Its disk is Oscar's: `arpa images fetch illinois`
+takes it from his repository (5 MB, checked by SHA-256), and the cage
+writes the network's host table and the node's name onto it.  It idles at
+about 0.4% of a core.
+
+    ./arpa telnet illinois       # login: guest, Password: guest (root: no password); ^D logs out
+    ./arpa console illinois      # the console, logged in as root; the daemons log there
+    ./arpa ftp illinois          # user ftp, pass foo; put and dir work, get hangs at its end (cages/v6/README.md)
+
+On the V6, `/usr/bin/telnet BBN-TENEX` (`^bye` returns), `/usr/bin/ftp
+BBN-TENEX` (guest, secret, `acct 1`), `/bin/sndmsg` (to `guest@BBN-TENEX`);
+from TENEX, `TELNET` `ILLINOIS`, `FTP` `CONNECT ILLINOIS` `LOGIN FTP FOO`,
+`SNDMSG` to `root@ILLINOIS` (`cat /.mail` on the V6).  One TELNET session
+at a time (one pty pair).  `arpa down illinois` syncs the disk three times
+and halts (V6 has no shutdown).  Profile `unix-v6` adds a second V6,
+ILL-UNIX on host 1 of IMP 12 (`examples/unix-v6.json`), for V6 to V6.
+`cages/v6/README.md` has the rest, with what does not work.
 
 ## Where things are
 
@@ -1411,6 +1446,16 @@ fetch` (or, before the upload, with `ARPA_IMAGES_URL` at a local
   always runs throttled (about 3% of a core); it has no shutdown command,
   so `arpa down` logs out the console and waits for the disks to go quiet.
 
+* **v6** — `pdp11` from the same Open SIMH tree, with `patches/pdp11-int64.patch`
+  (64 interrupts per BR level: simh's own change, b7253dfa) and
+  `patches/pdp11-imp.patch` (John D. Bruner's ACC LH-DH/11, Oscar
+  Vermeulen's fixes); ELF runs on the same binary.  The disk: `arpa images
+  fetch illinois` (Oscar Vermeulen's `release/v6-disks.zip` from
+  github.com/obsolescence/ncp-unix-v6 at commit 5c90f3a, member
+  `v6-illinois.dsk`, both checked by SHA-256; every V6 node gets a copy with
+  its own name and host table written on it).  There is no install from
+  scratch.  `cages/v6/README.md`.
+
 * **ncc** — the IMPs' H316 (`open-simh`) with `patches/h316-ncc.patch`
   (the NCC's lamp panel and log Teletype, disabled unless a configuration
   enables them) and `h316-idle-rtc.patch`; nothing to install: NCC 52 is
@@ -1447,7 +1492,7 @@ local copies, an overlay can point each source at one (`"sources":
 | `h316-status.patch` | the H316 | `H316_STATUS=file`: host and modem interfaces' state, four times a simulated second |
 | `h316-udp.patch` | the H316 | tenex-zoo's, unchanged |
 | `h316-idle.patch` | the H316 (upstream candidate) | `SET CPU IDLE=addr` and register `IDLEIPS`: at that address of the IMP program's background loop, once round it since the last interrupt and nothing pending, the simulator sleeps (select on the UDP sockets) until the next RTC update the program can notice or a message, and counts the time as instructions at the fixed rate IDLEIPS, which the RTC then also uses; a busy CPU is held to that rate too |
-| `pdp11-ii.patch` | the PDP-11 | ELF's IMP interface (findings 27) |
+| `pdp11-ii.patch` | the PDP-11 | ELF's IMP interface (findings 27); byte for byte the `pdp11-ii.patch` of Oscar Vermeulen's V6 release |
 | `h316-ncc.patch` | the H316 | Oscar Vermeulen's NCC devices (github.com/obsolescence/BBN-NCC): the NCC's lamp panel at 030/031 (switches, 32 lamps, alarm; its state in `NCC_PANEL_STATUS`) and its log Teletype TTY1 at 010 (telnet viewers, `SET TTY1 COPY=file`), the TTY interrupt shared with the console; both disabled by default, so an IMP is unchanged |
 | `h316-idle-rtc.patch` | the H316 | with `SET CPU IDLE` the RTC leaves simh's calibrated timer: at the NCC's RTC interval (312 updates a second, slower than the host's tick) simh made it its calibrated timer, never calibrated in idle mode, and simulated time ran backwards at the first CLKON.  The IMPs' (1562 a second) never were; their CPU is unchanged |
 | `0001`-`0004` | ka10-simh | the TOPS-20 work's KL10 fixes and the AN20 (findings 28) |
@@ -1460,6 +1505,10 @@ local copies, an overlay can point each source at one (`"sources":
 | `0012` | ka10-simh | an idle sleep never outlasts the clock's tick: about one cold boot in ten took its idle rate from the clock's first ticks and then slept seconds per tick, for good while the system idled (a deaf, crawling ITS with a full IMP socket) |
 | `0013` | ka10-simh | the NCP link is read at every clock tick, and a reset restarts the poll |
 | `h316-down.patch` | the H316 | the IMP's ready line drops toward its hosts when the IMP lets go of a host interface (QUIT, a restart), so a host sees its IMP restart (with 0009 for ITS); the same `udp_send` change as in 0010 |
+| `pdp11-int64.patch` | the PDP-11 | 64 interrupts per BR level instead of 32 (`int_req` as `t_int_reqs`): simh's own change (github.com/simh/simh b7253dfa, Mark Pizzolato), as Oscar Vermeulen ported it onto 87eb7d5e; the ACC LH-DH/11 takes bits 32 and 33 of BR5.  ELF's checks pass with it as without |
+| `pdp11-imp.patch` | the PDP-11 | the ACC LH-DH/11 IMP interface (device IMP, disabled unless enabled) for Unix V6 with the Illinois/NOSC NCP (cages/v6): John D. Bruner's `pdp11_imp.c` (github.com/jdbruner/simh, branch `ncp`, 8df4f68c; MIT licence) with Oscar Vermeulen's fixes from github.com/obsolescence/ncp-unix-v6: the IMP's ready line polled while the host waits for it, the interface's byte swap of every 16-bit word, a message in several UDP datagrams taken whole.  Bruner's device test (`cages/v6/pdp11_imp_test.ini`, 8 checks) passes: `arpa test --pdp11-imp`, offline |
+| `linux-ncp-dont-loop.patch` | linux-ncp | ncp-telnet does not answer a DONT that comes within 2 s of its own WONT for the option: Unix V6's TELNET server refuses every option command, a WONT with a DONT, and since `linux-ncp-telnet.patch` the two refused SUPPRESS-GO-AHEAD to each other while the V6 stopped echoing (a session hung after a few characters).  TENEX's DONT BINARY is still answered |
+| `linux-ncp-icp8.patch` | linux-ncp | ncpd starts an ICP's socket group at a multiple of 8: V6's FTP server takes the user's data socket as `(U+2 & ~7) + 4`, RFC 354's U+4 only then (Oscar Vermeulen's finding, his log section 17); before, `arpa ftp illinois` had its data connections refused |
 | `linux-ncp.patch` | linux-ncp | the Linux-host work's changes (branch `tenex`, 2cf13ca) |
 | `its-telnet-ncp.patch` | ITS (PDP-10/its, upstream candidate) | SYSNET;TELNET: over NCP read only the bytes that are there; before, TELNET's SIOT for 800 bytes with the "don't hang" bit, which only ITS's TCP honours, hung until 800 bytes had come, so `:NCPTN` showed nothing.  Not assembled here; cages/its applies the same change as a binary patch to SYS;TS TELNET. |
 | `h316-repeat.patch` | the H316 | the ready line's once-a-second repeat to a host only between messages: sent between two packets of a message, its flag-only datagram (end of message) cut the message there, and the host filled the rest from an old buffer (a big FTP transfer lost about one packet in a hundred messages) |

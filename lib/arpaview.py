@@ -856,7 +856,7 @@ def table_report(net, st=None):
     """[{id, name, cage, format, state: current|stale|unknown|n/a, why, action}] for our hosts."""
     import arpazoo as Z
     texts = {'tenex': Z.tenex_table(net), 'tops20': Z.tenex_table(net, '\n', Z.TOPS20_TYPES, {}),
-             'elf': Z.elf_table(net)}
+             'elf': Z.elf_table(net), 'v6': Z.v6_table(net)}
     shas = {k: hashlib.sha256(v.encode('latin-1')).hexdigest()[:16] for k, v in texts.items()}
     out = []
     for h in net.hosts:
@@ -919,6 +919,8 @@ def table_report(net, st=None):
 def table_names(text, fmt):
     if fmt == 'elf':
         return set(re.findall(r"<'([A-Z0-9-]+)'>", text))
+    if fmt == 'v6':
+        return {l.split()[0] for l in text.splitlines() if l.strip()}
     return {l.split(',')[1] for l in text.splitlines() if l.count(',') >= 1}
 
 
@@ -935,6 +937,7 @@ def table_diff(old, new, fmt):
 
 def table_warnings(net):
     """What the host table formats cannot take (left out, or too much)."""
+    import arpazoo as Z
     w = []
     words = n = 0
     for h in net.table_hosts():
@@ -943,6 +946,16 @@ def table_warnings(net):
             words += len(nm) // 5 + 1
             if len(nm) > 12:
                 w.append('%s: longer than 12 characters: not in ELF\'s table (ELF reaches it by number)' % nm.upper())
+    if any(h.get('cage') == 'v6' and h.active for h in net.hosts if not h.foreign):
+        _, dropped = Z.v6_table_parts(net)
+        if dropped:
+            w.append('Unix V6 (cages/v6): /usr/net/hnames would be longer than the %d bytes its programs read: '
+                     'nicknames left out of it (%s); their /dev/net nodes are there' % (
+                         Z.V6_HNAMES_BYTES, ', '.join(dropped[:6]) + (' ...' if len(dropped) > 6 else '')))
+        for h in net.table_hosts():
+            if len(h.name) > Z.V6_NAME_CHARS or h.number > 255:
+                w.append('%s: not in Unix V6\'s table (a name of at most %d characters, a host number '
+                         'below 256)' % (h.name, Z.V6_NAME_CHARS))
     if n > TENEX_ENTRIES:
         w.append('%d host table entries: TENEX 1.34 takes %d' % (n, TENEX_ENTRIES))
     if words > TENEX_NAME_WORDS:

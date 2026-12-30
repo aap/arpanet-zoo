@@ -1,0 +1,12 @@
+{
+  "note": "A second Unix V6 (cages/v6) for V6 to V6: ILL-UNIX, host 1 of IMP 12 (76 = 114 octal), beside ILLINOIS on host 0.  The name is the one Illinois's Unix had in the ARPANET's host tables by December 1978 (RFC 751); its address then is not known to us: host 1 of IMP 12 was ILL-NTS, the Center for Advanced Computation's PDP-11/50, in RFC 597 (1973), the machine class the Network Unix was written for.  One more PDP-11 simulator (about 0.4% of a core idle); its disk is the same image as ILLINOIS's (arpa images fetch ill-unix), with its own name and host table written onto it.  Profile unix-v6.",
+  "hosts": [
+    {"name": "ILL-UNIX", "aliases": ["v6b"],
+     "imp": 12, "host": 1, "cage": "v6",
+     "type": "UNIX", "server": true, "user": true, "new": true,
+     "os": "Unix V6 with the Illinois/NOSC NCP (Network Unix, 1975-79): Oscar Vermeulen's port, github.com/obsolescence/ncp-unix-v6",
+     "hardware": "PDP-11/45, RL02, ACC LH-DH/11 IMP interface (Open SIMH pdp11 + IMP: patches/pdp11-imp.patch)",
+     "needs": "the disk: arpa images fetch ill-unix (Oscar Vermeulen's, from his repository; 5 MB)",
+     "note": "the second V6 of examples/unix-v6.json; logins as on ILLINOIS (cages/v6/README.md)"}
+  ]
+}
