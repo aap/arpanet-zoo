@@ -61,7 +61,8 @@
 
   "imps": [
     {"number": 2,  "site": "SRI", "pos": [10.0, 16.6]},
-    {"number": 34, "site": "LBL", "pos": [26.3, 16.6], "note": "transit: no hosts of ours"},
+    {"number": 34, "site": "LBL", "pos": [26.3, 16.6],
+     "note": "UCB (cages/v6, Unix V6.5 with 2BSD): the University of California at Berkeley's PDP-11 on the Lawrence Berkeley Laboratory's IMP"},
     {"number": 4,  "site": "UTAH", "pos": [34.2, 16.6]},
     {"number": 12, "site": "ILLINOIS", "pos": [41.9, 16.6],
      "note": "ILLINOIS (cages/v6): Unix V6 with the Illinois/NOSC NCP, where Network Unix was written (RFC 681)"},
@@ -125,6 +126,14 @@
      "hardware": "PDP-11/45, RL02, ACC LH-DH/11 IMP interface (Open SIMH pdp11 + IMP: patches/pdp11-imp.patch)",
      "needs": "the disk: arpa images fetch illinois (Oscar Vermeulen's, from his repository; 5 MB)",
      "note": "host 0 of IMP 12 (12), ILL-CAC's address of 1973 (an ANTS PDP-11/20); the University of Illinois's Center for Advanced Computation wrote Network Unix (RFC 681, 1975); its name here is Oscar's.  Logins: root (no password), guest/guest; FTP ftp/foo"},
+
+    {"name": "UCB", "nicknames": ["BERKELEY"], "aliases": ["v65", "unix-v65", "ucb-unix"],
+     "imp": 34, "host": 1, "cage": "v6", "system": "v65",
+     "type": "UNIX", "server": true, "user": true, "new": true,
+     "os": "Unix V6.5: Ken Thompson's updated Sixth Edition kernel with the Illinois/NOSC NCP merged in, 2BSD (1979) on top",
+     "hardware": "PDP-11/45, RP03, eight DC11 lines, ACC LH-DH/11 IMP interface (Open SIMH pdp11 + IMP)",
+     "needs": "the pack: arpa images fetch ucb (the release's image, 9 MB)",
+     "note": "host 1 of IMP 34 (98 = 142 octal): UCB in RFC 597 (Dec 1973), Berkeley's PDP-11/45 on LBL's IMP; Berkeley's later PDP-11 Unix on that IMP was UCB-ING70 (host 2, 1982 table).  Logins: root (no password), guest/guest (csh); FTP ftp/foo.  Terminal lines: arpa tty ucb"},
 
     {"name": "BBN-NCC", "aliases": ["ncc", "ncc52"], "imp": 5, "host": 0, "ncc": true, "cage": "ncc",
      "type": "NCC", "server": false, "user": false, "new": false, "table": false,

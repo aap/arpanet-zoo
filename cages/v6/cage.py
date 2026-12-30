@@ -20,7 +20,14 @@ The boot is typed by the simulator itself (simh EXPECT/SEND in v6.ini):
 FTP server, both TELNET servers and the mailer.  The console stays logged
 in as root.  V6 has no shutdown: `arpa down` takes the console back to the
 root shell, types sync three times and leaves the simulator.  README.md in
-this directory has the rest."""
+this directory has the rest.
+
+A node with "system": "v65" runs the cage's other V6, "Unix V6.5": Ken
+Thompson's updated Sixth Edition kernel with the same NCP merged in and
+2BSD (ex/vi, csh, Mail ...) on top, on one RP03 pack (SIMH's RR device),
+with eight DC11 terminal lines on the node's tty port.  Its pack is a
+prebuilt image (images.json), the daemons start from its own /etc/rc,
+and the console shows login: when it is up.  Its stop is the same."""
 import os
 import re
 import shutil
@@ -39,6 +46,15 @@ DISK = 'v6.dsk'
 DAEMONS = ('/usr/net/etc/smalldaemon &', '/usr/net/etc/ftpsvr &', '/usr/net/etc/svrtel &',
            '/usr/net/etc/srvrtelnet &', '/usr/net/etc/mailer 30 3 1 &')
 NET_MAJOR = 128              # /dev/net/NAME: character major 0200, minor = the host number
+# "system": "v65": its RP03 pack, and what its /etc/rc's NCP daemon prints
+V65_DISK = 'rp03.dsk'
+V65_UP = 'Unix NCP Initialization'
+# root's prompt; V6.5's console puts fill characters (CR, DELs) before it
+PROMPT = r'\n[\r\x7f]*# '
+
+
+def is_v65(node):
+    return node.get('system') == 'v65'
 FTP_UPPER = 'FTP:zCBtgzBD:0:3::/:'     # the ftp login in upper case (password FOO): TENEX's FTP upcases
 
 
@@ -55,7 +71,7 @@ class Cage(CageBase):
         return os.path.join(node.home, 'media')
 
     def disk(self, node):
-        return os.path.join(self.media(node), DISK)
+        return os.path.join(self.media(node), V65_DISK if is_v65(node) else DISK)
 
     def table(self, node):
         return self.env(node)['ARPA_HOSTS_V6']
@@ -64,8 +80,15 @@ class Cage(CageBase):
         return os.path.exists(self.disk(node))
 
     def not_installed(self, node):
+        if is_v65(node):
+            return 'arpa images fetch %s (the release\'s RP03 pack of Unix V6.5 with 2BSD and the NCP; ' \
+                   'arpa install %s does the same)' % (node.id, node.id)
         return 'arpa images fetch %s (Oscar Vermeulen\'s V6 disk from github.com/obsolescence/ncp-unix-v6, ' \
                '5 MB; arpa install %s does the same)' % (node.id, node.id)
+
+    def tty(self, node):
+        """V6.5's eight DC11 lines: arpa tty telnets to the port (a login: on each)"""
+        return node.port('tty') if is_v65(node) else None
 
     # -- arpa deploy (another machine): the simulator, and the node's disk
     def deploy_files(self):
@@ -79,7 +102,17 @@ class Cage(CageBase):
         """Write the node's host table and identity onto its disk (the
         simulator must not be running); a list of notes."""
         notes = []
+        v65 = is_v65(node)
         lines = [l for l in open(self.table(node), encoding='latin-1').read().splitlines() if l.strip()]
+        if v65:
+            # V6.5's programs read all of /usr/net/hnames (arpa gen leaves the
+            # nicknames out beyond 500 bytes, for the stock V6's): all of them
+            have = {l.split()[0] for l in lines}
+            for h in self.net.table_hosts():
+                for nm in h.get('nicknames', []):
+                    if h.number < 256 and nm.upper() not in have:
+                        lines.append('%s %d' % (nm.upper(), h.number))
+                        have.add(nm.upper())
         fs = v6fs.FS(self.disk(node), write=True)
         try:
             fs.put_file('/usr/net/hnames', ('\n'.join(lines) + '\n').encode('latin-1'), 0o644, 0, 3)
@@ -92,6 +125,10 @@ class Cage(CageBase):
                 for nm in [h.name] + list(h.get('nicknames', [])):
                     if h.number < 256 and len(nm) <= 14:
                         want.setdefault(nm.upper(), h.number)
+            if v65:
+                # and in lower case too: csh's users type that (telnet bbn-tenex)
+                for nm, num in list(want.items()):
+                    want.setdefault(nm.lower(), num)
             have = {name: fs.inode(ino) for ino, name, _ in fs.dirents(fs.namei('/dev/net'))
                     if ino and name not in ('.', '..')}
             for name, ip in have.items():
@@ -101,8 +138,9 @@ class Cage(CageBase):
                 if name not in have or have[name].addr[0] != (NET_MAJOR << 8 | num):
                     fs.mknod('/dev/net/' + name, NET_MAJOR, num, 0o666)
             # the identity: siteinfo.h (for a rebuild on the V6), snd/sndmsg's From: line
-            fs.put_file('/usr/sys/h/siteinfo.h', ('#define HOSTNAME "%s"\n#define NETNUMBER %d\n' % (
-                node.name.upper(), node.number)).encode('latin-1'), 0o644, 0, 3)
+            if not v65:
+                fs.put_file('/usr/sys/h/siteinfo.h', ('#define HOSTNAME "%s"\n#define NETNUMBER %d\n' % (
+                    node.name.upper(), node.number)).encode('latin-1'), 0o644, 0, 3)
             for prog in ('/bin/snd', '/bin/sndmsg'):
                 ip = fs.namei(prog)
                 if ip is None:
@@ -122,7 +160,7 @@ class Cage(CageBase):
                 data = data[:m.start(1)] + slot + data[m.end(2):]
                 fs.rewrite(ip, data)
             pw = fs.namei('/etc/passwd').read().decode('latin-1')
-            if not re.search(r'^FTP:', pw, re.M):
+            if not v65 and not re.search(r'^FTP:', pw, re.M):
                 lines_pw = pw.rstrip('\n').split('\n')
                 k = next((i + 1 for i, l in enumerate(lines_pw) if l.startswith('ken:')), len(lines_pw))
                 lines_pw.insert(k, FTP_UPPER)
@@ -162,13 +200,22 @@ class Cage(CageBase):
     image_instead = 'arpa images fetch {id} (there is no install from scratch: the disk is Oscar Vermeulen\'s)'
     image_requires = 'arpa build (open-simh: pdp11 with pdp11-int64.patch and pdp11-imp.patch)'
 
+    def image_policy(self, node):
+        p = CageBase.image_policy(self, node)
+        if is_v65(node):
+            p.update(why='Unix V6.5 (Ken Thompson\'s kernel, 2BSD, the NCP): the release\'s RP03 pack',
+                     instead='arpa images fetch %s (there is no install from scratch: the pack is built '
+                     'from material that is not public)' % node.id)
+        return p
+
     def image_needs(self, node):
         return None
 
     def image_install(self, node, stage, entry):
-        src = os.path.join(stage, 'media', DISK)
+        name = os.path.basename(self.disk(node))
+        src = os.path.join(stage, 'media', name)
         if not os.path.exists(src):
-            return False, 'the image has no media/%s' % DISK
+            return False, 'the image has no media/%s' % name
         m = self.media(node)
         os.makedirs(m, exist_ok=True)
         os.replace(src, self.disk(node))
@@ -178,12 +225,17 @@ class Cage(CageBase):
             os.unlink(self.disk(node))
             return False, 'writing the host table and identity onto the disk failed: %s' % e
         mark_image(node, entry)
-        return True, 'RL02 in %s, with this network\'s host table and the name %s%s' % (
-            self.disk(node), node.name, ''.join('; ' + n for n in notes))
+        return True, '%s in %s, with this network\'s host table and the name %s%s' % (
+            'RP03' if is_v65(node) else 'RL02', self.disk(node), node.name, ''.join('; ' + n for n in notes))
 
     def image_pack(self, node, work):
         from arpaimages import ImageError
-        raise ImageError('the V6 disk is not packed: images.json takes it from Oscar Vermeulen\'s repository')
+        if not is_v65(node):
+            raise ImageError('the V6 disk is not packed: images.json takes it from Oscar Vermeulen\'s repository')
+        if not self.installed(node):
+            raise ImageError('%s is not installed' % node.id)
+        return [('media/' + V65_DISK, self.disk(node))], {
+            'system': 'Unix V6.5: Ken Thompson\'s updated V6 kernel with the Illinois/NOSC NCP, 2BSD (1979)'}
 
     # -- running
     def command(self, node):
@@ -193,6 +245,8 @@ class Cage(CageBase):
             say = 'echo %s; ' % shell_quote('v6 cage: host table and name %s written onto the disk%s' % (
                 node.name, ''.join('; ' + n for n in notes)))
         e = self.env(node)
+        if is_v65(node):
+            return say + self.command_v65(node, e)
         ini = ['; Unix V6 with the Illinois/NOSC NCP, IMP %d host %d (%d = %s octal); written by the v6 cage'
                % (node.imp, node.index, node.number, node.octal),
                'set cpu 11/45',
@@ -212,6 +266,27 @@ class Cage(CageBase):
         open(os.path.join(node.dir, 'v6.ini'), 'w').write('\n'.join(ini) + '\n')
         return '%sexec %s v6.ini' % (say, self.pdp11())
 
+    def command_v65(self, node, e):
+        """V6.5: the RP03 (SIMH's RR; the Massbus RP is off, the two share
+        vector 254), 11/45, the IMP, the eight DC11 lines on the tty port;
+        "unix" at the boot loader's @, the rest is the system's /etc/rc"""
+        ini = ['; Unix V6.5 (Ken Thompson\'s kernel, 2BSD) with the Illinois/NOSC NCP, IMP %d host %d '
+               '(%d = %s octal); written by the v6 cage' % (node.imp, node.index, node.number, node.octal),
+               'set cpu 11/45',
+               # V6's idle loop is a WAIT (idle() in m45.s): simh sleeps there
+               'set cpu idle',
+               'set tto 7b',
+               'set rp disabled', 'set rr enabled',
+               'attach rr0 %s' % os.path.join('media', V65_DISK),
+               'set imp enabled', 'attach imp %s' % e['ARPA_IMPLINK'],
+               'set dci enabled', 'set dci lines=8', 'set dco 7b',
+               'attach dci %d' % node.port('tty'),
+               'd sr 1',
+               'expect "@"', 'boot rr0',
+               'send "unix\\r"', 'go']
+        open(os.path.join(node.dir, 'v65.ini'), 'w').write('\n'.join(ini) + '\n')
+        return 'exec %s v65.ini' % self.pdp11()
+
     def workdir(self, node):
         return node.dir
 
@@ -220,7 +295,13 @@ class Cage(CageBase):
         ev, st, netst = [], 'starting', None
         if 'login: ' in txt:
             ev.append('"login:"')
-        if re.search(re.escape(DAEMONS[-1]) + r'\s*\r?\n(\d+\s*\r?\n)?# ', txt):
+        if is_v65(node):
+            if V65_UP in txt and 'login: ' in txt:
+                st = 'up'
+                ev.append('login: and the NCP daemon (/etc/rc)')
+            if 'IMP:Init' in txt:
+                ev.append('"IMP:Init"')
+        elif re.search(re.escape(DAEMONS[-1]) + r'\s*\r?\n(\d+\s*\r?\n)?# ', txt):
             st = 'up'
             ev.append('root shell after the daemons')
         if 'Unix NCP Initialization' in txt:
@@ -256,16 +337,32 @@ class Cage(CageBase):
                 con.send('\177', 0.05)          # V6's interrupt: ends what runs in front
                 time.sleep(0.5)
                 con.send('\r', 0.05)
-            if con.wait(r'\n# $|\n# \r?\n?$|\n# ', 6, since=m):
+            if con.wait(PROMPT, 6, since=m):
                 return True
             m = con.mark()
             con.send('^bye\r', 0.05)            # out of the V6 telnet client
-            if con.wait(r'\n# ', 6, since=m):
+            if con.wait(PROMPT, 6, since=m):
                 return True
             m = con.mark()
             con.send('bye\r', 0.05)             # out of the V6 ftp client
-            if con.wait(r'\n# ', 6, since=m):
+            if con.wait(PROMPT, 6, since=m):
                 return True
+        return False
+
+    def at_prompt_v65(self, con, tries=4):
+        """V6.5's console has a getty on it, no one logged in: "root" (no
+        password) at its login: or login's Name:, or a harmless "root: not
+        found" when a shell is there already; DEL interrupts a program in
+        front.  (The console's getty table is the Teletype's: what is typed
+        in upper case puts the terminal in upper case, which the waits
+        below allow.)  True when root's prompt is there."""
+        for _ in range(tries):
+            m = con.mark()
+            con.send('root\r', 0.05)
+            if con.wait(PROMPT, 10, since=m):
+                return True
+            con.send('\177', 0.05)              # V6's interrupt: ends what runs in front
+            time.sleep(1)
         return False
 
     def stop(self, node, con):
@@ -276,12 +373,12 @@ class Cage(CageBase):
         if re.search(r'sim> ?(\^[@-_])*$', con.tail(80).rstrip()):
             con.send('q\r')
             return True, 'was at sim>'
-        if not self.at_prompt(con):
+        if not (self.at_prompt_v65(con) if is_v65(node) else self.at_prompt(con)):
             return False, 'no root shell prompt on the console (arpa console %s): not halted' % node.id
         for i in range(3):
             m = con.mark()
             con.send('sync\r', 0.05)
-            if not con.wait(r'sync\s*\r?\n# ', 15, since=m):
+            if not con.wait(r'(?i)sync\s*\r?' + PROMPT, 15, since=m):
                 return False, 'no prompt after sync %d' % (i + 1)
         con.quiet(1.5, 10)
         if not con.simh_prompt(self.wru):
