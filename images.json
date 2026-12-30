@@ -163,7 +163,7 @@
    "unpacked": 41524736,
    "publish": true,
    "built_from": {
-    "arpanet-zoo": "e469ec3d0e5a",
+    "arpanet-zoo": "aef347f56c52",
     "date": "2026-12-30",
     "origin": "aap's v6ken RP03 pack (Ken Thompson's updated V6 kernel, 2BSD, Lisp-11, B) with the Illinois/NOSC NCP built in (kernel, programs, /etc)"
    },
