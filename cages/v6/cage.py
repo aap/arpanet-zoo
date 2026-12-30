@@ -51,11 +51,11 @@ V65_DISK = 'rp03.dsk'
 V65_UP = 'Unix NCP Initialization'
 # root's prompt; V6.5's console puts fill characters (CR, DELs) before it
 PROMPT = r'\n[\r\x7f]*# '
+FTP_UPPER = 'FTP:zCBtgzBD:0:3::/:'     # the ftp login in upper case (password FOO): TENEX's FTP upcases
 
 
 def is_v65(node):
     return node.get('system') == 'v65'
-FTP_UPPER = 'FTP:zCBtgzBD:0:3::/:'     # the ftp login in upper case (password FOO): TENEX's FTP upcases
 
 
 class Cage(CageBase):
