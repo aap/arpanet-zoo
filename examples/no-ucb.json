@@ -1,0 +1,6 @@
+{
+  "note": "UCB (Unix V6.5 with 2BSD and the NCP, cages/v6 \"system\": \"v65\") off: planned, as IMP 34 was before December 2026, a transit IMP.  It stays in the host tables.  Add this overlay to a profile of yours in profiles.local.json.",
+  "hosts": [
+    {"name": "UCB", "state": "planned"}
+  ]
+}

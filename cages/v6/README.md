@@ -122,3 +122,102 @@ LH-DH/11 offline (8 checks).
 * SU-AI refuses the V6's connections ("Host is Unavailable"; Oscar's log,
   section 47): not looked into here.
 * The clock is not set at boot (V6 prints dates of 1 Jan 1970).
+
+# Unix V6.5 (UCB)
+
+The cage's other system: **Unix V6.5**, as aap's v6ken tree (not public)
+makes it, with the same NCP.  It runs as **UCB**, host 1 of IMP 34 (98 = 142
+octal), on by default (`examples/no-ucb.json` turns it off): `"system":
+"v65"` in its host entry.
+
+## What it is
+
+* **Ken Thompson's updated Sixth Edition kernel**: V6 with the "50
+  changes" (the diff "between level 6 unix and bell unix" with Mike
+  O'Brien's change notes, of the Feb 1980 tape `v6unix_patched`: alarm,
+  pause, access, tell, accounting, a run queue, long times, larger
+  tables ...), built with the 1977 "V6.5" C compiler of the Users Group
+  tape, for a PDP-11/45 with separate I and D space, with your RL driver,
+  eight DC11 lines and an RP03 root.
+* **the Illinois/NOSC NCP** merged into it (the same as ILLINOIS's:
+  github.com/pdp11/network-unix-v6, under a build switch of the kernel): the ACC LH-DH/11 IMP interface, eight pseudo-teletype
+  pairs, the NCP daemon, both TELNET servers, the FTP server, the mailer
+  and the user programs, all built from the tape's sources for this kernel.
+* **2BSD** (the Second Berkeley Software Distribution, May 1979) on top:
+  ex/vi 2.1, csh, Mail, the Pascal system, termcap, the 2BSD manual
+  pages beside V6's; **Lisp-11** (Princeton 1975, from the UNSW tape), **B**
+  (from Ken's V4 sources), the Yale shell and Bill Joy's ashell of 1977.
+* One **RP03** pack (SIMH's RR device): root with /usr (36000 blocks), swap,
+  /usr/source on the second half; **eight DC11 lines** on the node's tty
+  port.
+
+The name: RFC 597 (December 1973) lists UCB, host 1 of the Lawrence Berkeley
+Laboratory's IMP 34, as Berkeley's PDP-11/45; Berkeley's later PDP-11
+Unix on that IMP was UCB-ING70 (host 2, the INGRES 11/70, 1982 table).
+Ken Thompson's kernel changes were made while he was at Berkeley
+(1975-76), and 2BSD is Berkeley's.  BERKELEY is a nickname here (in the
+1982 table it was UCB-ARPA's).
+
+## Logging in
+
+| Login | Password | |
+|---|---|---|
+| `root` | none | `/bin/sh`, as on aap's pack |
+| `guest` | `guest` | `/bin/csh`, home `/usr/guest` (`.login`: /usr/ucb in the path, `tset -h`: the terminal is a VT52) |
+| `ftp`, `FTP` | `foo`, `FOO` | the FTP server's (uid 9, home `/usr/ftp`); upper case for TENEX |
+
+    ./arpa telnet ucb            # login: guest, Password: guest; logout
+    ./arpa telnet --vt52 ucb     # for vi on a terminal without VT52 mode (xterm has one)
+    ./arpa tty ucb               # one of its eight DC11 lines
+    ./arpa console ucb           # the console: a getty (root, no password); the daemons log here
+
+On it: `telnet BBN-TENEX` (or `telnet bbn-tenex`: /dev/net has the names
+in lower case too; `^bye` returns), `tn HOST 1` (old TELNET; `^\`
+leaves), `ftp HOST`, `sndmsg` (mail to `user@HOST`; the mailer delivers
+within 30 s), `msg` to read `~/.mail`, `hosts`,
+`netreset HOST`.  (2BSD's `Mail` reads ~/.mail too, but does not know
+sndmsg's message separators: it says "No messages".)  vi of 2BSD (ex 2.1, April 1979) has no j, k, l yet: h or ^H goes left,
+space right, + or ^N down, - or ^P up.  DEL interrupts
+(the backspace key of most terminals sends it); erase is ^H after tset,
+kill @.
+
+## What the cage does differently for it
+
+* **image**: the pack is a release file (`ucb.tar.xz`, 9 MB; `arpa images
+  fetch ucb`), packed by `arpa images pack` from a pack that aap's v6ken
+  tree and its NCP build make: there is no install from scratch (that
+  material is not public).
+* **identity and host table**: as for the stock V6, written onto the pack
+  from the host before a boot that needs it (`/usr/net/hnames`, the
+  /dev/net nodes, the name in sndmsg's and snd's From: line, up to 15
+  characters); hnames gets every nickname (V6.5's programs read all of
+  it) and /dev/net every name in lower case too.  Tested on this
+  36000-block root: icheck and dcheck clean after it.
+* **boot** (`v65.ini`): `set cpu 11/45`, `set cpu idle`, the RP03 on RR
+  (`set rp disabled`: the two share vector 254), the IMP, `set dci
+  lines=8` attached to the tty port, `d sr 1`, `unix` at the boot loader's
+  `@`; the system's own /etc/rc starts the daemons (logs on the console;
+  a file /etc/nonet leaves them out).  Up when the console has shown the
+  NCP daemon's "Unix NCP Initialization" and the getty's login:.
+* **stop**: root at the console's getty (or a "root: not found" in a shell
+  already there), sync three times, leave the simulator.
+
+## Tests
+
+For a V6.5 host `arpa test` runs the V6 checks above (with `/dev/rrp0`, the
+FTP files in /usr/ftp, and the root's inode 362 that dcheck has always
+named on aap's pack ignored), and `linux-telnet2-ucb` (two TELNET sessions
+at once), `vi-ucb` (2BSD's vi over the ARPANET as a VT52: the screen with
+cursor addressing, a line inserted and written); `soak-ucb` (asked by name
+or with `--soak`: half an hour idle, then about 300 KB to the other V6 and
+back by its own ftp, the sums the same, icheck clean).
+
+## Limits
+
+* Idle it costs about 1-4% of a core (the guest itself executes some 140
+  instructions per clock tick; the rest is the simulator with the IMP
+  interface's input polling while the NCP is open and the DC11 lines).
+* `ps` reads kernel tables with the stock V6 layout: it prints garbage on
+  Ken's kernel (a rebuild against its proc.h would mend it).
+* The clock starts at the pack's date (October 1975) at every boot.
+* As on ILLINOIS: `arpa ftp ucb` get hangs at its end; SU-AI refuses.

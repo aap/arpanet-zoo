@@ -82,12 +82,14 @@ def load_manifest(path=None):
 def entry_for(man, node):
     """NODE's entry: the one that names it, else one for any node of its
     cage ("any_of_cage": the same disk for every node, as for Unix V6,
-    whose cage writes each node's identity onto it)."""
+    whose cage writes each node's identity onto it) and system."""
     for e in man.get('images', []):
         if e['node'].upper() == node.name.upper():
             return e
     for e in man.get('images', []):
-        if e.get('any_of_cage') and e['any_of_cage'] == node.get('cage'):
+        # (and of its system: cages/v6's "v65" nodes have a pack of their own)
+        if e.get('any_of_cage') and e['any_of_cage'] == node.get('cage') and \
+                e.get('system') == node.get('system'):
             return e
     return None
 
@@ -113,6 +115,20 @@ def url_of(net, man, e, base=None):
     if not b.endswith('/'):
         b += '/'
     return b + urllib.parse.quote(e['file'])
+
+
+def not_uploaded(net, man, e, base=None):
+    """Why E's file cannot be fetched yet, or None: an entry with
+    "uploaded": false names a file the owner has made but not yet put into
+    its release; from the manifest's own base_url (GitHub) a fetch would
+    end in a 404, so it is refused with this message instead.  With
+    ARPA_IMAGES_URL, settings.images.base_url or BASE (a directory that
+    has the file) it goes ahead."""
+    if e.get('uploaded', True) or base or os.environ.get('ARPA_IMAGES_URL') or \
+            net.setting('images', 'base_url'):
+        return None
+    return '%s is not in release %s yet (images.json: "uploaded": false); ARPA_IMAGES_URL=DIR (a directory ' \
+        'or URL that has it) fetches it from elsewhere' % (e['file'], e.get('release') or man.get('release') or '-')
 
 
 def policy(net, node):
@@ -614,6 +630,11 @@ def fetch(net, names=None, force=False, keep=False, explicit=None, say=print, ma
             bad += 1 if explicit else 0
             continue
         e = dict(e, release=e.get('release') or man.get('release') or '')
+        why = not_uploaded(net, man, e, base)
+        if why:
+            say('%-12s cannot be fetched yet: %s' % (n.name, why))
+            bad += 1 if explicit else 0
+            continue
         url = url_of(net, man, e, base)
         dest = os.path.join(cache_dir(net), e['file'])
         if own and url.startswith('file://'):
@@ -687,6 +708,10 @@ def listing(net):
         cached = os.path.exists(os.path.join(cache_dir(net), e['file']))
         part = os.path.exists(os.path.join(cache_dir(net), e['file'] + '.part'))
         img = '%s %s' % (e['file'], _mb(e['size']))
+        if not inst and not_uploaded(net, man, e):
+            out.append((n, 'disk', img, 'not uploaded yet (release %s): ARPA_IMAGES_URL=DIR arpa images fetch %s'
+                        % (e.get('release') or man.get('release') or '-', n.id)))
+            continue
         st = 'installed' + (' (%s)' % c.image_origin(n) if c.image_origin(n) else '') if inst else \
             'available' + (', downloaded' if cached else ', partly downloaded' if part else '') + \
             (': ' + c.image_needs(n) if c.image_needs(n) else ': arpa images fetch %s' % n.id)

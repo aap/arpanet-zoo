@@ -54,7 +54,15 @@ needs it, with a V6 file system writer of its own (`cages/v6/v6fs.py`);
 so its `update_hosts` only lets `arpa hosts` restart it.  Its boot is typed
 by simh itself (EXPECT/SEND in the generated do-file), and its `stop`, as
 V6 has no shutdown, types `sync` three times at root's shell and leaves the
-simulator.
+simulator.  A node of the cage with `"system": "v65"` (UCB) runs its other
+system, Unix V6.5 (Ken Thompson's updated V6 kernel with the same NCP and
+2BSD, on an RP03): there the image is a packed release file like the
+others' (`image_pack` packs `media/rp03.dsk`), the daemons start from the
+system's own `/etc/rc`, its console has a getty (the `stop` logs in as
+root first), and its eight DC11 lines are on the node's `tty` port (`arpa
+tty ucb`); the host table goes onto its pack the same way, with every
+nickname (its programs read all of `/usr/net/hnames`) and the `/dev/net`
+names in lower case too.
 
 One more cage runs nothing at all: `cages/external` is the cage of an
 *external host*, a real machine elsewhere (a PiDP-10 with its own
@@ -109,7 +117,7 @@ by `arpa gen`):
 | `ARPA_HOSTS_TENEX` | the host table in TENEX's format (`HOST-NAME/DESCRIPTOR-FILE.TXT`, CRLF) |
 | `ARPA_HOSTS_TOPS20` | the same for TOPS-20 (`HSTNAM.TXT`, LF, type `TOPS20`) |
 | `ARPA_HOSTS_ELF` | ELF-I's tables as MACRO-11 source (`elftbl.m11`'s `$DFH`/`$DFDIR` lists) |
-| `ARPA_HOSTS_V6` | Unix V6's `/usr/net/hnames` (`NAME decimal-number`, names first, then nicknames while it stays within the 500 bytes V6's programs read) |
+| `ARPA_HOSTS_V6` | Unix V6's `/usr/net/hnames` (`NAME decimal-number`, names first, then nicknames while it stays within the 500 bytes the stock V6's programs read; the v6 cage adds the other nicknames for V6.5) |
 | `ARPA_PORTOFFSET` | the port offset of the node's machine |
 | `ARPA_MACHINE` | the machine the node runs on (`"machines"`; `local` without a table) |
 | `ARPA` | (shell cages) the arpa program, for `$ARPA _send` / `$ARPA _expect` |

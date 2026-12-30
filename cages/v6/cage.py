@@ -235,7 +235,10 @@ class Cage(CageBase):
         if not self.installed(node):
             raise ImageError('%s is not installed' % node.id)
         return [('media/' + V65_DISK, self.disk(node))], {
-            'system': 'Unix V6.5: Ken Thompson\'s updated V6 kernel with the Illinois/NOSC NCP, 2BSD (1979)'}
+            'built_from': {'origin': 'aap\'s v6ken RP03 pack (Ken Thompson\'s updated V6 kernel, 2BSD, Lisp-11, '
+                           'B) with the Illinois/NOSC NCP built in (kernel, programs, /etc)'},
+            'note': 'Unix V6.5 with the NCP: accounts root (no password), guest/guest (csh), ftp/foo; the cage '
+                    'writes the node\'s host table and name onto it'}
 
     # -- running
     def command(self, node):

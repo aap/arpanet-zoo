@@ -3,7 +3,7 @@
 A small ARPANET of the 1970s under emulation, described in one file and run
 with one command.  Eight IMPs (the original IMP program on simulated
 Honeywell 316s) on the backbone of 1972-73, from SRI across the country to
-MIT and BBN, carry ten hosts of seven kinds:
+MIT and BBN, carry eleven hosts of seven kinds:
 
 | Host | Address | System | Hardware |
 |---|---|---|---|
@@ -16,12 +16,14 @@ MIT and BBN, carry ten hosts of seven kinds:
 | MIT-MULTICS | IMP 6 host 0 = 6 = 6 octal | Multics MR12.8 (2023), the public QuickStart, standing in for MIT's 1972 Multics; behind a Linux NCP front end (Multics speaks no NCP here) | DPS8M (a Honeywell DPS-8/M), linux-ncp's ncpd |
 | SU-AI (SAIL) | IMP 11 host 0 = 11 = 13 octal | WAITS 6.17/K (Stanford, Aug 1974), the image of Oscar's reconstruction plus `[NET,SYS]` from SAILDART (in the release with credit to both) | KA10, WAITS options, 3330 packs, WAITS IMP interface |
 | ILLINOIS | IMP 12 host 0 = 12 = 14 octal | Unix V6 with the Illinois/NOSC NCP ("Network Unix", 1975-79), [Oscar Vermeulen's port](https://github.com/obsolescence/ncp-unix-v6) (his disk, fetched from his repository) | PDP-11/45, RL02, ACC LH-DH/11 IMP interface |
+| UCB (BERKELEY) | IMP 34 host 1 = 98 = 142 octal | "Unix V6.5": Ken Thompson's updated Sixth Edition kernel with the same NCP merged in, 2BSD (1979: vi, csh, Mail), Lisp-11, B ("Unix V6.5", below) | PDP-11/45, RP03, eight DC11 lines, ACC LH-DH/11 |
 | BBN-NCC | IMP 5 host 0 = 5 = 5 octal | NCC 52 (BBN, 5 Nov 1971), the Network Control Center's program, from [Oscar Vermeulen's reconstruction](https://github.com/obsolescence/BBN-NCC): every IMP's reports, its lamp panel and its "ARPA NETWORK LOG" | Honeywell 316, 12K, the NCC's lamp panel and log Teletype; a converter from IMP 3050's reports to 1971's |
 
 The lines follow the map of 1972-73 (`mini/arpanet-topology.conf` of
 Oscar's project): SRI (2) - LBL (34) - UTAH (4) - ILLINOIS (12) - MIT (6) -
-CCA (31) - BBN (5); IMPs 34 and 31 have no hosts of ours and only
-carry traffic.  ILLINOIS, host 0 of IMP 12, runs Unix V6 with the NCP that
+CCA (31) - BBN (5); IMP 31 has no hosts of ours and only carries
+traffic.  UCB, host 1 of LBL's IMP 34, runs Unix V6.5 with 2BSD ("Unix
+V6.5", below).  ILLINOIS, host 0 of IMP 12, runs Unix V6 with the NCP that
 the University of Illinois wrote ("Unix V6", below).  IMP 49, System C's IMP of 1975 (not on that map), hangs on
 BBN's IMP 5.  From the Linux host to UTAH-20 a message crosses 49-5-31-6-12-4.
 MIT can also be somebody else's segment (Oscar runs it: doc/for-oscar.md);
@@ -365,6 +367,30 @@ at a time (one pty pair).  `arpa down illinois` syncs the disk three times
 and halts (V6 has no shutdown).  Profile `unix-v6` adds a second V6,
 ILL-UNIX on host 1 of IMP 12 (`examples/unix-v6.json`), for V6 to V6.
 `cages/v6/README.md` has the rest, with what does not work.
+
+## Unix V6.5 (UCB)
+
+UCB (host 1 of IMP 34, Berkeley's PDP-11 on LBL's IMP in RFC 597; on by
+default, `examples/no-ucb.json` turns it off) runs a richer Unix of about
+1977-79, built by aap from the tapes: **Ken Thompson's updated Sixth
+Edition kernel** (the "50 changes" of the Bell kernel, the 1977 "V6.5" C
+compiler of the Users Group tape) with the **same Illinois/NOSC NCP**
+merged in, **2BSD** of May 1979 on top (ex/vi, csh, Mail, Pascal,
+termcap), Lisp-11, B and two more shells, on an RP03 with eight DC11
+terminal lines.  Its NCP programs (daemon, TELNET servers and clients,
+FTP, the mail programs) are built from the NOSC sources for its kernel,
+and its own /etc/rc starts them.  Its pack is a release image: `arpa
+images fetch ucb` (9 MB); there is no install from scratch.
+
+    ./arpa telnet ucb            # login: guest, Password: guest (csh; root: no password); logout
+    ./arpa telnet --vt52 ucb     # then vi FILE: 2BSD's vi over the ARPANET, as a VT52
+    ./arpa tty ucb               # one of its DC11 lines; arpa console ucb: the console (a getty)
+
+From it `telnet bbn-tenex`, `ftp illinois`, `sndmsg` to `guest@BBN-TENEX`,
+`msg` reads what arrives (~/.mail); from TENEX (after `arpa hosts
+bbn-tenex`, if its host table is older than UCB) `TELNET UCB`, `FTP`
+`CONNECT UCB` `LOGIN FTP FOO`, `SNDMSG` to `root@UCB`.  Eight TELNET
+sessions at a time.  `cages/v6/README.md` ("Unix V6.5") has the rest.
 
 ## Where things are
 

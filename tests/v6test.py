@@ -17,6 +17,11 @@ line, the Linux host's ncp-telnet), with our names and addresses.
   telnet-V6-V6, ftp-, mail- between two V6 hosts, when there are two
   linux-ftp-V6              ncp-ftp put and get (data sockets: patches/linux-ncp-icp8.patch)
   v6-restart-V6             arpa down (sync, sync, sync) and up; icheck and dcheck clean
+and for a V6.5 host ("system": "v65": csh, 2BSD, eight ptys):
+  linux-telnet2-V6          two TELNET sessions at once from the Linux host: guest on both, tty differs
+  vi-V6                     2BSD's vi over the ARPANET: TERM vt52, VT52 cursor addressing, a line written
+  soak-V6                   (asked by name or --soak) 30 minutes idle, then about 300 KB to the other
+                            V6 and back by the V6.5's own ftp, sum the same, icheck clean
 """
 import os
 import re
@@ -26,6 +31,21 @@ import time
 import arpazoo as Z
 
 TAG = time.strftime('%H%M%S')
+# root's prompt; V6.5's console puts fill characters (CR, DELs) before it
+PR = r'\n[\r\x7f]*# '
+# dcheck's lines a node's file system had before anything of ours (V6.5: the
+# owner's pack has inode 362 with a link count and no name, README of v6ken)
+KNOWN_DCHECK = {'v65': ('362',)}
+
+
+def is_v65(node):
+    return node.get('system') == 'v65'
+
+
+def ftp_home(node):
+    """where FTP's relative names go: V6.5's ftp login is uid 9 in /usr/ftp,
+    the stock V6's is root in /"""
+    return '/usr/ftp/' if is_v65(node) else ''
 
 
 class V6Checks:
@@ -39,20 +59,30 @@ class V6Checks:
         s = self.Console(self.net, node, self.t.log(name))
         s.settle(1)
         for _ in range(3):
+            if is_v65(node):
+                # a getty on the console: root (no password), or "root: not found"
+                # in a shell; then the terminal out of upper case if it was put there
+                s.send('root\r')
+                if s.expect(PR, 10):
+                    s.settle(0.5)
+                    s.send('stty -lcase\r')
+                    s.expect(PR, 10)
+                    s.settle(0.5)
+                    return s
             s.send('\r')
-            if s.expect(r'\n# ', 6):
+            if s.expect(PR, 6):
                 s.settle(0.5)
                 return s
             s.send('\177')                 # interrupt what runs in front
-            if s.expect(r'\n# ', 4):
+            if s.expect(PR, 4):
                 s.settle(0.5)
                 return s
             s.send('^bye\r')               # the V6 telnet client
-            if s.expect(r'\n# ', 4):
+            if s.expect(PR, 4):
                 s.settle(0.5)
                 return s
             s.send('bye\r')                # the V6 ftp client
-            if s.expect(r'\n# ', 4):
+            if s.expect(PR, 4):
                 s.settle(0.5)
                 return s
         s.close()
@@ -111,9 +141,9 @@ class V6Checks:
                 s.send('cat /tmp/lx%s.txt\r' % TAG)
                 if not s.expect(re.escape(tag), 20):
                     why = 'the file did not arrive'
-                s.expect(r'\n# ', 10)
+                s.expect(PR, 10)
                 s.send('rm /tmp/lx%s.txt\r' % TAG)
-                s.expect(r'\n# ', 10)
+                s.expect(PR, 10)
                 s.close()
         open(t.log(name), 'w').write(out)
         t.result(name, not why, why)
@@ -145,7 +175,7 @@ class V6Checks:
                     why = why or (None if s.expect(r'KILLED JOB|LOGOUT JOB', 60) else 'no logout')
             s.settle(2)
             s.send('^bye\r')
-            if not s.expect(r'\n# ', 30) and not why:
+            if not s.expect(PR, 30) and not why:
                 why = 'no V6 prompt after ^bye'
         finally:
             s.close()
@@ -159,14 +189,14 @@ class V6Checks:
         why = None
         try:
             s.send('echo V6FTP-%s > pu%s.txt\r' % (TAG, TAG))
-            s.expect(r'\n# ', 20)
+            s.expect(PR, 20)
             s.settle(1)
             s.send('/usr/bin/ftp %s\r' % dst.name)
             steps = [(None, r'300 '), ('user guest', r'330'), ('pass secret', r'331'), ('acct 1', r'230'),
                      ('put', r'Local File Name:'), ('pu%s.txt' % TAG, r'Foreign File Name:'),
                      ('V6PT%s.TXT' % TAG, r'252'),
                      ('get', r'Local File Name:'), ('gb%s.txt' % TAG, r'Foreign File Name:'),
-                     ('V6PT%s.TXT' % TAG, r'252'), ('bye', r'\n# ')]
+                     ('V6PT%s.TXT' % TAG, r'252'), ('bye', PR)]
             for cmd, rx in steps:
                 if cmd is not None:
                     s.settle(1)
@@ -179,10 +209,10 @@ class V6Checks:
                 s.send('cat gb%s.txt\r' % TAG)
                 if not s.expect(r'V6FTP-%s' % TAG, 30):
                     why = 'the file did not come back as it went'
-                s.expect(r'\n# ', 10)
+                s.expect(PR, 10)
             s.settle(1)
             s.send('rm -f gb%s.txt pu%s.txt\r' % (TAG, TAG))
-            s.expect(r'\n# ', 20)
+            s.expect(PR, 20)
             if why:
                 s.send('bye\r')
         finally:
@@ -315,8 +345,9 @@ class V6Checks:
         h = self.shell(dst, name + '-v6')
         if h is None:
             return self.t.result(name, False, 'no shell prompt on %s' % dst.name)
-        h.send('cat /etc/passwd > PASSC.TXT\r')
-        h.expect(r'\n# ', 20)
+        fh = ftp_home(dst)
+        h.send('cat /etc/passwd > %sPASSC.TXT\r' % fh)
+        h.expect(PR, 20)
         h.close()
         s, why = self.tenex_session(src, name)
         if s is None:
@@ -347,12 +378,12 @@ class V6Checks:
         h = self.shell(dst, name + '-v6')
         if h is not None:
             if not why:
-                h.send('cat U%s.TXT\r' % TAG)
+                h.send('cat %sU%s.TXT\r' % (fh, TAG))
                 if not h.expect(r'root::0:3', 30):
                     why = 'the file SEND sent did not arrive on %s' % dst.name
-                h.expect(r'\n# ', 10)
-            h.send('rm -f U%s.TXT PASSC.TXT\r' % TAG)
-            h.expect(r'\n# ', 20)
+                h.expect(PR, 10)
+            h.send('rm -f %sU%s.TXT %sPASSC.TXT\r' % (fh, TAG, fh))
+            h.expect(PR, 20)
             h.close()
         self.t.result(name, not why, why)
 
@@ -391,7 +422,7 @@ class V6Checks:
                 h.send('cat /.mail\r')
                 if not h.expect(re.escape(subj), 30):
                     why = 'not in /.mail on %s' % dst.name
-                h.expect(r'\n# ', 10)
+                h.expect(PR, 10)
                 h.close()
         self.t.result(name, not why, why)
 
@@ -419,7 +450,7 @@ class V6Checks:
                 s.expect(r'Console \d+ Free|LOGOUT|logout', 60)
             s.settle(2)
             s.send('^bye\r')
-            s.expect(r'\n# ', 30)
+            s.expect(PR, 30)
         finally:
             s.close()
         self.t.result(name, not why, why)
@@ -450,7 +481,7 @@ class V6Checks:
                     s.send('\004')
                     s.settle(2)
             s.send('^bye\r')
-            s.expect(r'\n# ', 30)
+            s.expect(PR, 30)
         finally:
             s.close()
         self.t.result(name, not why, why)
@@ -463,14 +494,14 @@ class V6Checks:
         why = None
         try:
             s.send('echo V6FTP-%s > up%s.txt\r' % (TAG, TAG))
-            s.expect(r'\n# ', 20)
+            s.expect(PR, 20)
             s.settle(1)
             s.send('/usr/bin/ftp %s\r' % dst.name)
             steps = [(None, r'300 '), ('user ftp', r'330'), ('pass foo', r'230'),
                      ('put', r'Local File Name:'), ('up%s.txt' % TAG, r'Foreign File Name:'),
                      ('/tmp/v6%s.txt' % TAG, r'252'),
                      ('get', r'Local File Name:'), ('gf%s.txt' % TAG, r'Foreign File Name:'),
-                     ('/tmp/v6%s.txt' % TAG, r'252'), ('bye', r'\n# ')]
+                     ('/tmp/v6%s.txt' % TAG, r'252'), ('bye', PR)]
             for cmd, rx in steps:
                 if cmd is not None:
                     s.settle(1)
@@ -483,9 +514,9 @@ class V6Checks:
                 s.send('cat gf%s.txt\r' % TAG)
                 if not s.expect(r'V6FTP-%s' % TAG, 30):
                     why = 'the file did not come back as it went'
-                s.expect(r'\n# ', 10)
+                s.expect(PR, 10)
             s.send('rm -f gf%s.txt up%s.txt\r' % (TAG, TAG))
-            s.expect(r'\n# ', 20)
+            s.expect(PR, 20)
         finally:
             s.close()
         self.t.result(name, not why, why)
@@ -503,9 +534,190 @@ class V6Checks:
                 h.send('cat /.mail\r')
                 if not h.expect(re.escape(subj), 30):
                     why = 'not in /.mail on %s' % dst.name
-                h.expect(r'\n# ', 10)
+                h.expect(PR, 10)
                 h.close()
         self.t.result(name, not why, why)
+
+    # -- V6.5: two sessions, vi, a long run
+    def guest(self, s, wait_login=60):
+        """At login: over TELNET: guest/guest, csh's % prompt; None or why not."""
+        if not s.expect(r'login: ?', wait_login):
+            return 'no login:'
+        s.settle(1)
+        s.send('guest\r')
+        if not s.expect(r'assword', 30):
+            return 'no Password:'
+        s.send('guest\r')
+        if not s.expect(r'% ', 30):
+            return 'no % prompt (csh)'
+        s.settle(1)
+        return None
+
+    def t_linux_telnet2(self, dst):
+        """Two ncp-telnet sessions into DST at the same time: guest on both,
+        each on its own pty (ttyA, ttyB, ...), csh's echo in each, logout."""
+        name = 'linux-telnet2-' + dst.id
+        t = self.t
+        if not t.linux:
+            return t.result(name, False, 'no Linux host')
+        a = t.ncp('ncp-telnet', dst, t.log(name + '-a'))
+        why = self.guest(a)
+        b = None
+        if not why:
+            b = t.ncp('ncp-telnet', dst, t.log(name + '-b'))
+            why = self.guest(b)
+        ttys = []
+        try:
+            for s in (a, b):
+                if why or s is None:
+                    break
+                s.send('tty\r')
+                m = s.expect(r'\btty(\w)\b', 30)
+                if not m:
+                    why = 'no tty'
+                    break
+                ttys.append(m.group(1))
+                s.expect(r'% ', 10)
+                s.settle(0.5)
+                s.send('echo TWO-%s-%s\r' % (m.group(1), TAG))
+                if not s.expect(r'\nTWO-%s-%s' % (m.group(1), TAG), 30):
+                    why = 'no echo on tty%s' % m.group(1)
+            if not why and len(set(ttys)) != 2:
+                why = 'both on the same tty: %s' % ttys
+        finally:
+            for s in (a, b):
+                if s is not None:
+                    s.settle(0.5)
+                    s.send('logout\r')
+                    s.settle(2)
+                    s.send(b'\x1d')
+                    s.close()
+        t.result(name, not why, why and why + (' (ttys %s)' % ttys if ttys else ''))
+
+    def t_vi(self, dst):
+        """2BSD's vi on DST over an ARPANET TELNET connection, as a VT52
+        (TERM is vt52 by guest's .login): the screen is drawn with VT52
+        cursor addressing (ESC Y), a line is inserted and written, cat shows
+        it.  (arpa telnet --vt52 shows it on an ANSI terminal.)"""
+        name = 'vi-' + dst.id
+        t = self.t
+        if not t.linux:
+            return t.result(name, False, 'no Linux host')
+        s = t.ncp('ncp-telnet', dst, t.log(name))
+        why = self.guest(s)
+        f = '/tmp/vi%s' % TAG
+        try:
+            if not why:
+                s.send('printenv TERM\r')
+                if not s.expect(r'vt52', 20):
+                    why = 'TERM is not vt52'
+                s.expect(r'% ', 10)
+                s.settle(1)
+            if not why:
+                s.send('echo first line > %s\r' % f)
+                s.expect(r'% ', 10)
+                s.settle(1)
+                s.send('vi %s\r' % f)
+                if not s.expect(r'\x1bY', 60):
+                    why = 'no VT52 cursor addressing from vi'
+                elif not s.expect(r'first line', 30):
+                    why = 'vi did not show the file'
+                else:
+                    s.settle(2)
+                    # (2BSD vi of April 1979: no j/k/l yet; o opens a line below)
+                    s.send('oover the ARPANET %s' % TAG)
+                    s.send(b'\x1b')
+                    s.settle(2)
+                    s.send(':wq\r')
+                    if not s.expect(r'% ', 60):
+                        why = 'no shell after :wq'
+                    else:
+                        s.settle(1)
+                        s.send('cat %s\r' % f)
+                        if not s.expect(r'first line\s+over the ARPANET %s' % TAG, 30):
+                            why = 'the file has not got the line'
+                        s.expect(r'% ', 10)
+            s.settle(1)
+            s.send('rm -f %s\r' % f)
+            s.expect(r'% ', 10)
+        finally:
+            s.settle(0.5)
+            s.send('logout\r')
+            s.settle(2)
+            s.send(b'\x1d')
+            s.close()
+        t.result(name, not why, why)
+
+    def t_soak(self, node, other, idle=1800):
+        """IDLE seconds of nothing (the node must stay up and on the net),
+        then about 300 KB from NODE to OTHER (a V6) and back by NODE's own
+        ftp; sum on both copies the same; icheck clean."""
+        name = 'soak-' + node.id
+        t = self.t
+        con = Z.Console(self.net, node)
+        end = time.time() + idle
+        while time.time() < end:
+            time.sleep(min(60, max(1, end - time.time())))
+            if not Z.Proc(node).alive():
+                return t.result(name, False, '%s died while idle' % node.name)
+        st = self.net.cage(node).status(node, con)
+        if st.get('state') != 'up' or st.get('net') == 'off':
+            return t.result(name, False, 'after %d s idle: %s net %s' % (idle, st.get('state'), st.get('net')))
+        s = self.shell(node, name)
+        if s is None:
+            return t.result(name, False, 'no shell prompt on %s' % node.name)
+        why = None
+        big, back, there = '/tmp/sk%s' % TAG, '/tmp/sb%s' % TAG, '/tmp/so%s.txt' % TAG
+        try:
+            # about 300 KB of text: the manual's first section, twice over
+            s.send('cat /usr/man/man1/* /usr/man/man1/* > %s; ls -l %s; sum %s\r' % (big, big, big))
+            m = s.expect(r'\n(\d+)\s+(\d+)\s*\r?\n', 120)
+            s.expect(PR, 30)
+            if not m:
+                why = 'no file to send'
+            else:
+                want = m.group(1)
+                s.settle(1)
+                s.send('/usr/bin/ftp %s\r' % other.name)
+                steps = [(None, r'300 '), ('user ftp', r'330'), ('pass foo', r'230'),
+                         ('put', r'Local File Name:'), (big, r'Foreign File Name:'), (there, r'252'),
+                         ('get', r'Local File Name:'), (back, r'Foreign File Name:'), (there, r'252'),
+                         ('bye', PR)]
+                for cmd, rx in steps:
+                    if cmd is not None:
+                        s.settle(1)
+                        s.send(cmd + '\r')
+                    if not s.expect(rx, 900):
+                        why = 'ftp: no %r after %r' % (rx, cmd)
+                        break
+                s.settle(3)
+                if not why:
+                    s.send('sum %s\r' % back)
+                    m = s.expect(r'\n(\d+)\s+(\d+)\s*\r?\n', 120)
+                    s.expect(PR, 30)
+                    if not m:
+                        why = 'no sum of the copy that came back'
+                    elif m.group(1) != want:
+                        why = 'the copy that came back differs (sum %s, sent %s)' % (m.group(1), want)
+            s.settle(1)
+            s.send('rm -f %s %s\r' % (big, back))
+            s.expect(PR, 30)
+            if not why:
+                s.send('icheck /dev/rrp0\r')
+                m = s.expect(PR, 180)
+                low = s.buf[-2000:].lower()
+                if not m:
+                    why = 'icheck did not finish'
+                elif any(w in low for w in ('missing', ' dup', 'bad ', 'excessive')):
+                    why = 'icheck after the transfers'
+        finally:
+            s.close()
+        o = self.shell(other, name + '-other')
+        if o is not None:
+            o.send('rm -f %s\r' % there)
+            o.expect(PR, 20)
+            o.close()
+        t.result(name, not why, why)
 
     # -- a stop and a boot, then the file system
     def t_restart(self, node):
@@ -520,7 +732,12 @@ class V6Checks:
         if not ok:
             return self.t.result(name, False, 'arpa up: %s' % msg)
         con = Z.Console(self.net, node)
-        if not con.wait(re.escape('mailer 30 3 1 &') + r'\s*\r?\n(\d+\s*\r?\n)?# ', 120, since=0):
+        if is_v65(node):
+            # its /etc/rc starts the daemons; then the console's getty
+            up = con.wait(r'Unix NCP Initialization', 150, since=0) and con.wait(r'login: ', 60, since=0)
+            if not up:
+                return self.t.result(name, False, 'no NCP daemon and login: after the boot')
+        elif not con.wait(re.escape('mailer 30 3 1 &') + r'\s*\r?\n(\d+\s*\r?\n)?# ', 120, since=0):
             return self.t.result(name, False, 'no root shell after the boot')
         time.sleep(5)
         s = self.shell(node, name)
@@ -528,8 +745,9 @@ class V6Checks:
             return self.t.result(name, False, 'no shell prompt')
         why = None
         try:
-            s.send('icheck /dev/rrl0\r')
-            m = s.expect(r'\n# ', 120)
+            dev = '/dev/rrp0' if is_v65(node) else '/dev/rrl0'
+            s.send('icheck %s\r' % dev)
+            m = s.expect(PR, 120)
             out = s.buf[:m.start()] if m else s.buf
             low = out.lower()
             if not m:
@@ -537,11 +755,13 @@ class V6Checks:
             elif any(w in low for w in ('missing', 'dup', 'bad', 'excessive')):
                 why = 'icheck: %s' % ' '.join(out.split()[-20:])
             pos = s.pos
-            s.send('dcheck /dev/rrl0\r')
-            m = s.expect(r'\n# ', 180)
+            s.send('dcheck %s\r' % dev)
+            m = s.expect(PR, 180)
             out2 = s.buf[pos:m.start()] if m else ''
-            lines = [l for l in out2.replace('\r', '').split('\n')[1:]
-                     if l.strip() and not l.strip().endswith(':')]      # (dcheck names the device)
+            known = KNOWN_DCHECK.get(node.get('system'), ())
+            lines = [l for l in out2.replace('\r', '').replace('\x7f', '').split('\n')[1:]
+                     if l.strip() and not l.strip().endswith(':')      # (dcheck names the device)
+                     and not l.startswith('entries') and l.split()[0] not in known]
             if not m:
                 why = why or 'dcheck did not finish'
             elif lines:
@@ -576,6 +796,14 @@ def checks(t, H, its, session_class, args):
                 out.append(('telnet-%s-%s' % (a.id, b.id), lambda a=a, b=b: v.t_telnet_v6_v6(a, b)))
                 out.append(('ftp-%s-%s' % (a.id, b.id), lambda a=a, b=b: v.t_ftp_v6_v6(a, b)))
                 out.append(('mail-%s-%s' % (a.id, b.id), lambda a=a, b=b: v.t_mail_v6_v6(a, b)))
+    for x in v6:
+        if is_v65(x):
+            if t.linux and t.linux.here:
+                out.append(('linux-telnet2-' + x.id, lambda x=x: v.t_linux_telnet2(x)))
+                out.append(('vi-' + x.id, lambda x=x: v.t_vi(x)))
+            others = [o for o in v6 if o is not x]
+            if others and ('--soak' in args or 'soak-' + x.id in args):
+                out.append(('soak-' + x.id, lambda x=x, o=others[0]: v.t_soak(x, o)))
     for x in v6:
         out.append(('v6-restart-' + x.id, lambda x=x: v.t_restart(x)))
     return out
