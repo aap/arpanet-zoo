@@ -320,7 +320,10 @@ def cages(t):
     result('inactive-node-names-its-profile', not su.active and 'arpa use single turns it on' in note, note)
     u10 = off.find('utah-10')
     note = I.inactive_note(off, u10)
-    result('planned-node-names-no-profile', not u10.active and 'arpa use' not in note and 'overlay' in note, note)
+    result('planned-node-names-its-profile', not u10.active and 'arpa use utah-10 turns it on' in note, note)
+    bd = off.find('bbn-tenexd')
+    note = I.inactive_note(off, bd)
+    result('planned-node-names-no-profile', not bd.active and 'arpa use' not in note and 'overlay' in note, note)
 
     # a disk node of another machine (SRI-AI on soma), named: fetched here,
     # where the image files and the full checkouts are (arpa deploy copies it)
