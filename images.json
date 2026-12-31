@@ -157,18 +157,20 @@
    "node": "UCB",
    "cage": "v6",
    "system": "v65",
-   "file": "ucb.tar.xz",
-   "size": 2456388,
-   "sha256": "7b93ade26a9e98d8f3b7e94407a7ef9f8d081aa514d077d60b1d478d2f2f4d75",
+   "file": "ucb-2.tar.xz",
+   "size": 2456876,
+   "sha256": "bda664c9c8d50ae7584581c5d70efd0038a29947db3029435a8697052b69e860",
    "unpacked": 41524736,
    "publish": true,
    "built_from": {
-    "arpanet-zoo": "aef347f56c52",
-    "date": "2026-12-30",
-    "origin": "aap's v6ken RP03 pack (Ken Thompson's updated V6 kernel, 2BSD, Lisp-11, B) with the Illinois/NOSC NCP built in (kernel, programs, /etc)"
+    "arpanet-zoo": "ddbab4ab5a2f",
+    "date": "2026-12-31",
+    "origin": "aap's v6ken RP03 pack (Ken Thompson's updated V6 kernel, 2BSD, Lisp-11, B) with the Illinois/NOSC NCP built in (kernel, programs, /etc)",
+    "pack": "aap's v6ken sim/rp03.2bsd of 2026-12-30 15:18 (the same as for ucb.tar.xz), through mkpack of the v65 work tree at 7370380 (msg and sndmsg: CR as NL in raw mode, msg strips the parity bit)"
    },
    "requires": "arpa build (open-simh: pdp11 with pdp11-int64.patch and pdp11-imp.patch)",
-   "note": "Unix V6.5 with the NCP: accounts root (no password), guest/guest (csh), ftp/foo; the cage writes the node's host table and name onto it"
+   "uploaded": false,
+   "note": "Unix V6.5 with the NCP: accounts root (no password), guest/guest (csh), ftp/foo; the cage writes the node's host table and name onto it; msg reads mail on Ken's kernel (RETURN ends a command, the DC11 lines' parity bit stripped), sndmsg stores RETURN as a new line: ucb.tar.xz beside it is the image before that fix, for older checkouts"
   },
   {
    "node": "UTAH-10",

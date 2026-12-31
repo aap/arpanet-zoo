@@ -94,7 +94,9 @@ The V6 terminal's erase character is `#` and its kill character `@`
 is up (with BBN-TENEX, an ITS and a second V6 when they are up too):
 `linux-telnet-illinois`, `linux-ftp-illinois` (put), `telnet-`, `ftp-` and
 `mail-` both ways with BBN-TENEX and between two V6, `telnet-illinois-mit-ai`,
-and `v6-restart-illinois` (arpa down and up, then `icheck` and `dcheck`).
+`msg-illinois` (as guest over ncp-telnet: a letter to himself with sndmsg,
+`msg` lists it and shows its two lines, deletes it) and
+`v6-restart-illinois` (arpa down and up, then `icheck` and `dcheck`).
 `arpa test --pdp11-imp` runs John Bruner's device test of the ACC
 LH-DH/11 offline (8 checks).
 
@@ -174,7 +176,9 @@ Ken Thompson's kernel changes were made while he was at Berkeley
 On it: `telnet BBN-TENEX` (or `telnet bbn-tenex`: /dev/net has the names
 in lower case too; `^bye` returns), `tn HOST 1` (old TELNET; `^\`
 leaves), `ftp HOST`, `sndmsg` (mail to `user@HOST`; the mailer delivers
-within 30 s), `msg` to read `~/.mail`, `hosts`,
+within 30 s), `msg` to read `~/.mail` (single-letter commands: `h a` the
+headers of all, `t 2` RETURN types message 2, `n` the next, `d 2` RETURN
+deletes, `o` y writes the mailbox back without the deleted, `q`, `?`), `hosts`,
 `netreset HOST`.  (2BSD's `Mail` reads ~/.mail too, but does not know
 sndmsg's message separators: it says "No messages".)  vi of 2BSD (ex 2.1, April 1979) has no j, k, l yet: h or ^H goes left,
 space right, + or ^N down, - or ^P up.  DEL interrupts
@@ -183,7 +187,7 @@ kill @.
 
 ## What the cage does differently for it
 
-* **image**: the pack is a release file (`ucb.tar.xz`, 9 MB; `arpa images
+* **image**: the pack is a release file (`ucb-2.tar.xz`, 2.5 MB; `arpa images
   fetch ucb`), packed by `arpa images pack` from a pack that aap's v6ken
   tree and its NCP build make: there is no install from scratch (that
   material is not public).
@@ -204,7 +208,8 @@ kill @.
 
 ## Tests
 
-For a V6.5 host `arpa test` runs the V6 checks above (with `/dev/rrp0`, the
+For a V6.5 host `arpa test` runs the V6 checks above (`msg-ucb` on a DC11
+line, with `/dev/rrp0`, the
 FTP files in /usr/ftp, and the root's inode 362 that dcheck has always
 named on aap's pack ignored), and `linux-telnet2-ucb` (two TELNET sessions
 at once), `vi-ucb` (2BSD's vi over the ARPANET as a VT52: the screen with
@@ -221,6 +226,10 @@ clean).
   armed, the DC11 lines, many more processes); not looked into further.
 * 2BSD's `Mail` does not recognise sndmsg's messages in ~/.mail (they are
   separated by lines of four ^A, not "From " lines): `msg` reads them.
+  That is how it was: on Network Unix the ARPANET mail was Rand's and
+  NOSC's (sndmsg, the mailer, msg: the ^A format), 2BSD's `Mail` read
+  the "From " lines of V6's `mail` and of Berkeley's own network (Berknet's
+  netmail); 2BSD has no ARPANET mail.  Both kinds can sit in one ~/.mail.
 * `ps` reads kernel tables with the stock V6 layout: it prints garbage on
   Ken's kernel (a rebuild against its proc.h would mend it).
 * The clock starts at the pack's date (October 1975) at every boot.

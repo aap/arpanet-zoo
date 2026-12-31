@@ -16,6 +16,8 @@ line, the Linux host's ncp-telnet), with our names and addresses.
   telnet-V6-ITS             the V6's /usr/bin/telnet to an ITS: :LOGIN, :LOGOUT
   telnet-V6-V6, ftp-, mail- between two V6 hosts, when there are two
   linux-ftp-V6              ncp-ftp put and get (data sockets: patches/linux-ncp-icp8.patch)
+  msg-V6                    guest writes himself a letter with sndmsg, msg lists it and shows its
+                            text line by line, deletes it (V6.5: on a DC11 line; V6: ncp-telnet)
   v6-restart-V6             arpa down (sync, sync, sync) and up; icheck and dcheck clean
 and for a V6.5 host ("system": "v65": csh, 2BSD, eight ptys):
   linux-telnet2-V6          two TELNET sessions at once from the Linux host: guest on both, tty differs
@@ -538,6 +540,98 @@ class V6Checks:
                 h.close()
         self.t.result(name, not why, why)
 
+    # -- mail read with msg
+    def t_msg(self, node):
+        """As guest on a terminal (V6.5: a DC11 line, whose input has simh's
+        even parity; the stock V6: ncp-telnet from the Linux host): sndmsg
+        to guest, a letter of two lines; msg: h a lists it, t N shows the two
+        lines each on its own (a RETURN typed must end the command and each
+        line of the letter), d N and o take it out again, q."""
+        name = 'msg-' + node.id
+        t = self.t
+        subj = 'MSG TEST %s' % TAG
+        if not is_v65(node) and not (t.linux and t.linux.here):
+            return t.result(name, False, 'no Linux host (the stock V6 has no terminal line)')
+        for attempt in range(2):
+            if attempt:
+                s.close()
+                time.sleep(15)          # (the stock V6's one pty frees about 10 s after a session)
+            if is_v65(node):
+                s = t.tty(node, name)
+                s.settle(1)
+                s.send('\r')
+            else:
+                s = t.ncp('ncp-telnet', node, t.log(name))
+            why = None
+            if not s.expect(r'(login|Name): ?', 60):
+                why = 'no login:'
+                continue
+            s.settle(1)
+            s.send('guest\r')
+            if s.expect(r'assword', 30):
+                s.settle(1)             # (login's stty -echo flushes what comes before it)
+                s.send('guest\r')
+            if s.expect(r'% ', 30):
+                break
+            why = 'no % prompt for guest'
+        try:
+            if not why:
+                s.settle(1)
+                s.send('sndmsg\r')
+                for cmd, rx in ((None, r'To: '), ('guest', r'cc: '), ('', r'Subject: '),
+                                (subj, r'Type letter:')):
+                    if cmd is not None:
+                        s.send(cmd + '\r')
+                    if not s.expect(rx, 30):
+                        why = 'sndmsg: no %r' % rx
+                        break
+            if not why:
+                s.settle(2)             # (sndmsg's stty to raw mode flushes what comes before it)
+                s.send('first line %s\rsecond line %s\r' % (TAG, TAG))
+                s.send('\004')
+                if not s.expect(r'guest -- ok', 30):
+                    why = 'sndmsg did not deliver to guest'
+                s.expect(r'% ', 10)
+            if not why:
+                s.settle(1)
+                s.send('msg\r')
+                m = s.expect(r'(\d+) messages?', 30)
+                if not m or not s.expect(r'<- ', 10):
+                    why = 'msg: no count of messages and prompt'
+            if not why:
+                n = int(m.group(1))
+                s.settle(0.5)
+                s.send('ha')
+                if not s.expect(r'%d\s.*%s' % (n, subj), 30):
+                    why = 'msg: h a does not list the letter as message %d' % n
+                s.expect(r'<- ', 10)
+            if not why:
+                s.settle(0.5)
+                s.send('t%d\r' % n)
+                if not s.expect(r'\(Message %d,' % n, 30):
+                    why = 'msg: t %d does not show the message (the RETURN did not end the command?)' % n
+                elif not s.expect(r'\nfirst line %s *\r*\n\r*second line %s *\r*\n' % (TAG, TAG), 30):
+                    why = 'msg: the letter\'s two lines are not shown one under the other'
+                s.expect(r'<- ', 10)
+            if not why:
+                s.settle(0.5)
+                s.send('d%d\r' % n)
+                s.expect(r'<- ', 10)
+                s.settle(0.5)
+                s.send('o')
+                if s.expect(r'confirm', 10):
+                    s.send('y')
+                s.expect(r'<- ', 20)
+            s.settle(0.5)
+            s.send('q')
+            s.expect(r'% ', 10)
+            s.settle(0.5)
+        finally:
+            s.send('logout\r' if is_v65(node) else '\004')
+            s.settle(2)
+            s.close()
+        t.result(name, not why, why)
+
     # -- V6.5: two sessions, vi, a long run
     def guest(self, s, wait_login=60):
         """At login: over TELNET: guest/guest, csh's % prompt; None or why not."""
@@ -799,6 +893,8 @@ def checks(t, H, its, session_class, args):
                 out.append(('telnet-%s-%s' % (a.id, b.id), lambda a=a, b=b: v.t_telnet_v6_v6(a, b)))
                 out.append(('ftp-%s-%s' % (a.id, b.id), lambda a=a, b=b: v.t_ftp_v6_v6(a, b)))
                 out.append(('mail-%s-%s' % (a.id, b.id), lambda a=a, b=b: v.t_mail_v6_v6(a, b)))
+    for x in v6:
+        out.append(('msg-' + x.id, lambda x=x: v.t_msg(x)))
     for x in v6:
         if is_v65(x):
             if t.linux and t.linux.here:
