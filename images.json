@@ -208,8 +208,7 @@
     "monitor": "seed/utah-10",
     "host_table": "assembled into the monitor (utah-10/src/hosts.txt)"
    },
-   "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)",
-   "uploaded": false
+   "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)"
   }
  ]
 }
