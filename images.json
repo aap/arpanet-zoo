@@ -187,7 +187,6 @@
     "host_table": "assembled into the monitor (utah-10/src/hosts.txt)"
    },
    "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)",
-   "uploaded": false,
    "note": "with FTP: the FTP server FTPSRV 1.43 and the user FTP made for 1.28, NETSER started by job 1 at boot (tenex-zoo utah-10/README.md, \"FTP\"); utah-10.tar.xz beside it is the image without FTP that older checkouts fetch"
   },
   {
