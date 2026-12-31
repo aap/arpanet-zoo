@@ -191,6 +191,25 @@
     "GUEST": "SECRET",
     "note": "the defaults of the install (cages/tops-20/files/README.md)"
    }
+  },
+  {
+   "node": "UTAH-10",
+   "cage": "tenex128",
+   "system": "utah-10",
+   "file": "utah-10.tar.xz",
+   "size": 285964,
+   "sha256": "1e59c93dabe8151d8e17f9446e4c8189edc7be89b5ccf44edd86eef42f07b62b",
+   "unpacked": 31838219,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "f3ca6db54414",
+    "date": "2026-12-31",
+    "tenex-zoo": "266b7bed3f15",
+    "monitor": "seed/utah-10",
+    "host_table": "assembled into the monitor (utah-10/src/hosts.txt)"
+   },
+   "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)",
+   "uploaded": false
   }
  ]
 }
