@@ -1,0 +1,6 @@
+{
+  "note": "UTAH-10 on: TENEX 1.28 (BBN's monitor of Nov-Dec 1971, from the MIT tape's sources), configured as UTAH-10 (the configuration is chosen: tenex-zoo utah-10/README.md, \"Why UTAH-10\"), host 0 of IMP 4 (4 = 4 octal), beside UTAH-20 on host 3 of the same IMP: both can run; it costs one more KA10 simulator (about as much as SRI-AI) and nothing on the IMP.  Its NCP and TELNET are the old ones (socket 1, no NEW flag: arpa telnet utah-10 uses ncp-telnet -o); its host names are assembled into its monitor (tenex-zoo utah-10/src/hosts.txt), so arpa hosts does nothing for it.  arpa build, then arpa images fetch utah-10 (the release's disks) or arpa install utah-10 (from tenex-zoo's seed, 90 s).  Profile utah-10.",
+  "hosts": [
+    {"name": "UTAH-10", "state": "active"}
+  ]
+}

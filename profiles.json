@@ -35,6 +35,10 @@
       "description": "a laptop joining a playground: its own IMP 12 and Linux NCP host, the rest learned over the line 12-6 (README, \"A small always-on segment\")",
       "overlays": ["examples/playground-laptop.json"]
     },
+    "utah-10": {
+      "description": "the default with UTAH-10 on: TENEX 1.28 of 1971 (tenex-zoo utah-10, cages/tenex128) on host 0 of IMP 4, beside UTAH-20",
+      "overlays": ["examples/utah-10.json"]
+    },
     "unix-v6": {
       "description": "the default with a second Unix V6, ILL-UNIX on IMP 12 beside ILLINOIS, for V6 to V6 (cages/v6)",
       "overlays": ["examples/unix-v6.json"]

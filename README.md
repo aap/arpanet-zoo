@@ -338,6 +338,33 @@ TOPS-20 as OPERATOR `ENABLE`, `^ECEASE +0:0:1`; then the simulator's
 control-\ (IMP, ELF: control-E) and `q`.  `arpa down` does exactly that, from
 whatever state the console is in.
 
+## UTAH-10: TENEX 1.28 of 1971 (planned; profile utah-10)
+
+UTAH-10 (host 0 of IMP 4 = 4) is tenex-zoo's `utah-10`: TENEX 1.28, BBN's
+monitor of November-December 1971, the earliest TENEX whose sources
+survive, built from them and configured as UTAH-10 (the configuration is
+chosen: tenex-zoo `utah-10/README.md`, "Why UTAH-10"), with EXEC 1.54 made
+to run on it.  It is off by default (`"state": "planned"`); profile
+`utah-10` (`examples/utah-10.json`) turns it on, beside UTAH-20 on host 3
+of the same IMP: both run, for one more KA10 simulator.
+
+    ./arpa use utah-10
+    ./arpa build                    # the tenex-zoo checkout has utah-10
+    ./arpa images fetch utah-10     # the release's disks, or: ./arpa install utah-10 (90 s, from the seed)
+    ./arpa up imp4 utah-10
+    ./arpa telnet utah-10           # old Telnet (ncp-telnet -o): LOGIN GUEST SECRET 1
+
+Its NCP is the old one (no NEW flag, old Telnet on socket 1 only) and its
+host names are assembled into its monitor (tenex-zoo
+`utah-10/src/hosts.txt`): `arpa hosts` does nothing for it, other hosts
+are reached by their octal number.  From UTAH-10, TELNET (User Telnet of
+1972-74) connects to BBN-TENEX as `BBNC`.  It comes up on the net by
+itself: its run.sh runs NETSER on terminal line 1 once the date is in (1.28's
+own way, NETSER started detached by job 1, does not serve: tenex-zoo
+README, "The network").  `arpa down` logs the operator's job out before
+the halt (1.28's halt does not write pages still in a working set).  The
+cage is `cages/tenex128`, a variant of `cages/tenex`.
+
 ## Unix V6 (ILLINOIS)
 
 ILLINOIS (host 0 of IMP 12, on by default) runs Unix V6 with the ARPANET
@@ -410,6 +437,7 @@ sessions at a time.  It idles at about 2.5% of a core.
     peers/                  (gitignored) other people's segment exports, imported by "foreign"
     cages/imp               IMP program on the H316 (configs generated)
     cages/tenex             tenex-zoo's System C, SRI-AI (and SUMEX)
+    cages/tenex128          tenex-zoo's UTAH-10 (TENEX 1.28 of 1971): a variant of cages/tenex
     cages/tops-20           TOPS-20AN V4 on the KL10 (scripts; the release's RP06, or DEC's tapes from you)
     cages/elf               ELF-I: build from the SAIL sources, run on the PDP-11
     cages/linux             linux-ncp's ncpd and mail server
@@ -463,6 +491,7 @@ in the runtime directory (`run/profile`).
 |---|---|
 | `single` | everything on this machine, MIT (IMP 6 and the ITS hosts) ours: network.json + network.local.json |
 | `mit-foreign` | IMP 6 and its hosts are Oscar's segment, imported from `peers/mit.json` (examples/mit-foreign.json) |
+| `utah-10` | the default with UTAH-10 on: TENEX 1.28 of 1971 on host 0 of IMP 4 (examples/utah-10.json) |
 | `two-machines` | IMP 2 and SRI-AI on soma (examples/two-machines.json) |
 | `west-on-soma` | the western IMPs 2, 34, 4, 12 and SRI-AI on soma (examples/west-on-soma.json) |
 | `segment-mit` | standalone: the MIT segment alone, as Oscar runs it (examples/segment-mit.json) |

@@ -933,6 +933,53 @@ class Test:
             s.close()
         self.result(name, not why, why)
 
+    def t_tenex_telnet_tenex(self, src, dst, dstname=None):
+        """On a TENEX's terminal line: User Telnet (old protocol) to another
+        TENEX, log in there (GUEST, SYSTAT), log out, back.  dstname: the
+        name in src's host table (UTAH-10's 1.28 knows BBN-TENEX as BBNC)."""
+        name = 'telnet-%s-%s' % (src.id, dst.id)
+        s = self.tty(src, name)
+        why = None
+        try:
+            s.settle(1)
+            if not self.tenex_fresh(s):
+                return self.result(name, False, 'no EXEC on the terminal line')
+            s.settle(2)
+            s.send('LOGIN GUEST SECRET 1\r')
+            if not s.expect(r'JOB \d+ ON TTY', 60):
+                return self.result(name, False, 'no login on %s' % src.name)
+            s.settle(2)
+            for attempt in range(4):
+                s.send('TELNET\r')
+                s.expect(r'#', 30)
+                s.settle(1)
+                s.send('CONNECT ' + (dstname or dst.name) + '\r')
+                m = s.expect(r'is complete|incomplete|rejecting|disconnected|TENEX|Tenex|Abnormal', 180)
+                if m and ('complete' == m.group(0).lower()[-8:] or 'tenex' in m.group(0).lower()) \
+                        and 'incomplete' not in m.group(0).lower():
+                    break
+                s.settle(2)
+                s.send(b'\x03')
+                s.expect(r'@', 20)
+                time.sleep(15)
+                s.settle(1)
+            else:
+                return self.result(name, False, 'no connection')
+            why = self.tenex_login(s, r'TENEX|Tenex|\n@')
+            s.settle(5)
+            s.send(b'\x1a')
+            s.expect(r'#', 20)
+            s.send('DISCONNECT\r')
+            s.settle(3)
+            s.send('QUIT\r')
+            s.expect(r'@', 20)
+            s.settle(1)
+            s.send('LOGOUT\r')
+            s.expect(r'KILLED JOB|LOGOUT JOB', 30)
+        finally:
+            s.close()
+        self.result(name, not why, why)
+
     def t_t20_telnet_tenex(self, src, dst):
         """On a TOPS-20's terminal line: TELNET to a TENEX."""
         name = 'telnet-%s-%s' % (src.id, dst.id)
@@ -1702,9 +1749,16 @@ def main(net, args):
         return H.get(i)
     checks = [('routes', t.t_routes), ('status', t.t_status)]
     its = [x for x in H.values() if x.get('cage') == 'its' and net.cage(x).installed(x)]
-    for n in ('bbn-tenex', 'sri-ai', 'utah-20'):
+    for n in ('bbn-tenex', 'sri-ai', 'utah-20', 'utah-10'):
         if h(n):
             checks.append(('linux-telnet-' + n, lambda n=n: t.t_linux_telnet(h(n))))
+    # UTAH-10 (TENEX 1.28, cages/tenex128; profile utah-10): TELNET both ways
+    # with BBN-TENEX, which its 1971-style host table calls BBNC
+    if h('utah-10') and h('bbn-tenex'):
+        checks.append(('telnet-utah-10-bbn-tenex',
+                       lambda: t.t_tenex_telnet_tenex(h('utah-10'), h('bbn-tenex'), 'BBNC')))
+        checks.append(('telnet-bbn-tenex-utah-10',
+                       lambda: t.t_tenex_telnet_tenex(h('bbn-tenex'), h('utah-10'))))
     # SU-AI (cages/waits, on by default) when it is installed and up; else said why not
     wx = []
     for x in H.values():
