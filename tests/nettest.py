@@ -1238,6 +1238,146 @@ class Test:
             why.append('the words did not come back as they went')
         self.result(name, not why, '; '.join(why) + ' (%s)' % self.log(name) if why else '')
 
+    def linux_ftp(self, dst, cmds, d, name):
+        """ncp-ftp from the Linux host to DST with CMDS, in directory D; the
+        transcript appended to the log NAME."""
+        c = self.net.cage(self.linux)
+        r = subprocess.run(c.client(self.linux, 'ncp-ftp', dst, ['-t', '120']), input=cmds, cwd=d,
+                           capture_output=True, text=True, timeout=600,
+                           env=dict(os.environ, NCP=c.socket(self.linux)))
+        open(self.log(name), 'a').write('\n---- ncp-ftp to %s\n%s----\n%s%s' % (dst.name, cmds, r.stdout, r.stderr))
+        return r.stdout
+
+    def t_tenex_ftp(self, src, dst, dstname=None):
+        """On a TENEX's terminal line: the user FTP (FTP 1.22) to another
+        TENEX's FTP server, as GUEST: a text file made with COPY TTY: sent
+        and fetched back; <SUBSYS>UDDT.SAV sent and fetched back as 36-bit
+        words (TENEX: TYPE I, BYTE 36) and as pages (PAGED: TYPE X); the
+        directory listed.  Then the Linux host fetches every copy from both
+        systems (TYPE I, BYTE 36) and compares it with the original word for
+        word, and deletes them.  dstname: the name in src's host table
+        (UTAH-10's 1.28 knows BBN-TENEX as BBNC)."""
+        name = 'ftp-%s-%s' % (src.id, dst.id)
+        if not self.linux:
+            return self.result(name, False, 'no Linux host')
+        token = 'ZOO FTP %s TO %s %d' % (src.name, dst.name, int(time.time()))
+        s = self.tty(src, name)
+        why = []
+        def get(remote, local):
+            s.send('GET %s\r' % remote)
+            if not s.expect(r'local-file', 30):
+                return False
+            s.settle(1)
+            s.send(local + '\r')
+            s.settle(3)
+            s.send('\r')               # (confirms the new file)
+            return bool(s.expect(r'Transfer completed', 180)) and bool(s.expect(r'\*', 30))
+        def send(local, remote):
+            s.send('SEND %s\r' % local)
+            s.settle(3)
+            s.send('\r')               # (confirms the local file)
+            if not s.expect(r'remote-file', 30):
+                return False
+            s.settle(1)
+            s.send(remote + '\r')
+            return bool(s.expect(r'Transfer completed', 180)) and bool(s.expect(r'\*', 30))
+        try:
+            s.settle(1)
+            if not self.tenex_fresh(s):
+                return self.result(name, False, 'no EXEC on the terminal line')
+            s.send('LOGIN GUEST SECRET 1\r')
+            if not s.expect(r'JOB \d+ ON TTY', 60):
+                return self.result(name, False, 'no login on %s' % src.name)
+            s.settle(2)
+            s.send('COPY TTY: ZFTPS.TXT\r')
+            s.expect(r'New|Old', 20)
+            s.settle(1)
+            s.send('\r')
+            s.settle(2)
+            s.send(token + '\rSECOND LINE\r')
+            s.send(b'\x1a')
+            s.expect(r'@', 20)
+            s.settle(1)
+            s.send('FTP\r')
+            if not s.expect(r'FTP User process', 30):
+                return self.result(name, False, 'no FTP on %s' % src.name)
+            s.expect(r'\*', 20)
+            for attempt in range(3):
+                s.send('CONNECT %s\r' % (dstname or dst.name))
+                m = s.expect(r'Connection opened|rejecting|disconnected|refused|No ', 180)
+                if m and 'opened' in m.group(0):
+                    break
+                s.expect(r'\*', 20)
+                time.sleep(15)
+            else:
+                return self.result(name, False, 'no connection')
+            if not s.expect(r'FTP Server', 60):
+                why.append('no greeting')
+            s.expect(r'\*', 20)
+            s.settle(1)
+            s.send('LOGIN GUEST SECRET 1\r')
+            if not s.expect(r'Login completed', 60):
+                return self.result(name, False, 'no login on %s' % dst.name)
+            s.settle(2)
+            steps = [('ASCII', None), ('send', ('ZFTPS.TXT', 'ZFTPT.TXT')), ('get', ('ZFTPT.TXT', 'ZFTPU.TXT')),
+                     ('TENEX', None), ('send', ('<SUBSYS>UDDT.SAV', 'ZFTPI.SAV')), ('get', ('ZFTPI.SAV', 'ZFTPJ.SAV')),
+                     ('PAGED', None), ('send', ('<SUBSYS>UDDT.SAV', 'ZFTPP.SAV')), ('get', ('ZFTPP.SAV', 'ZFTPQ.SAV'))]
+            for what, arg in steps:
+                if arg is None:
+                    s.send(what + '\r')
+                    s.expect(r'\*', 20)
+                    s.settle(1)
+                elif not (send if what == 'send' else get)(*arg):
+                    why.append('%s %s %s did not complete' % (what, arg[0], arg[1]))
+                s.settle(1)
+            s.send('DIRECTORY\r')
+            if s.expect(r'local-file', 30):
+                s.settle(1)
+                s.send('TTY:\r')
+                s.settle(3)
+                s.send('\r')
+                if not s.expect(r'ZFTPP\.SAV', 60):
+                    why.append('the directory did not list the files')
+            s.expect(r'\*', 30)
+            s.settle(2)
+            s.send('BYE\r')
+            s.settle(5)
+            s.send('QUIT\r')
+            s.expect(r'@', 20)
+            s.settle(1)
+            s.send('LOGOUT\r')
+            s.expect(r'KILLED JOB|LOGOUT JOB', 30)
+        finally:
+            s.close()
+        # the copies, fetched by the Linux host and compared
+        d = os.path.join(self.out, name)
+        os.makedirs(d, exist_ok=True)
+        for f in os.listdir(d):
+            os.unlink(os.path.join(d, f))
+        login = 'login GUEST SECRET 1\n'
+        self.linux_ftp(src, login + 'get ZFTPS.TXT s.txt\nget ZFTPU.TXT u.txt\ntype i\nbyte 36\n'
+                       'get <SUBSYS>UDDT.SAV orig.sav\nget ZFTPJ.SAV j.sav\nget ZFTPQ.SAV q.sav\n'
+                       'delete ZFTPS.TXT\ndelete ZFTPU.TXT\ndelete ZFTPJ.SAV\ndelete ZFTPQ.SAV\nbye\n', d, name)
+        self.linux_ftp(dst, login + 'get ZFTPT.TXT t.txt\ntype i\nbyte 36\nget ZFTPI.SAV i.sav\nget ZFTPP.SAV p.sav\n'
+                       'delete ZFTPT.TXT\ndelete ZFTPI.SAV\ndelete ZFTPP.SAV\nbye\n', d, name)
+        rd = lambda f: open(os.path.join(d, f), 'rb').read() if os.path.exists(os.path.join(d, f)) else None
+        text = rd('s.txt')
+        if not text or token.encode() not in text:
+            why.append('the text file is not on %s' % src.name)
+        for f, where in (('t.txt', dst.name), ('u.txt', src.name + ' (back)')):
+            if rd(f) != text:
+                why.append('the text on %s differs' % where)
+        orig = rd('orig.sav')
+        if not orig:
+            why.append('no <SUBSYS>UDDT.SAV from %s' % src.name)
+        for f, where in (('i.sav', dst.name + ', TENEX'), ('j.sav', src.name + ', TENEX back'),
+                         ('p.sav', dst.name + ', PAGED'), ('q.sav', src.name + ', PAGED back')):
+            b = rd(f)
+            if b != orig:
+                why.append('the words on %s differ (%s against %s bytes)' % (
+                    where, len(b) if b is not None else 'no file', len(orig or b'')))
+        self.result(name, not why, '; '.join(why) + ' (%s)' % self.log(name) if why else '')
+
     def t_tenex_macro(self, dst):
         """tools/tenex-build on a small program (tests/tenex-build/zoo.mac,
         recipe tests/tenex-build/zoo): sent to TENEX by FTP, assembled by
@@ -1832,6 +1972,12 @@ def main(net, args):
         checks.append(('linux-ftp-utah-20', lambda: t.t_linux_ftp(h('utah-20'), 'GUEST', 'SECRET')))
     if h('sri-ai'):
         checks.append(('linux-ftp-sri-ai', lambda: t.t_linux_ftp(h('sri-ai'), 'GUEST', 'SECRET', '1')))
+    if h('utah-10') and t.linux and t.linux.here:
+        checks.append(('linux-ftp-utah-10', lambda: t.t_linux_ftp_tenex(h('utah-10'))))
+        if h('bbn-tenex'):
+            checks.append(('ftp-utah-10-bbn-tenex', lambda: t.t_tenex_ftp(h('utah-10'), h('bbn-tenex'), 'BBNC')))
+            checks.append(('ftp-bbn-tenex-utah-10', lambda: t.t_tenex_ftp(h('bbn-tenex'), h('utah-10'))))
+            checks.append(('mail-bbn-tenex-utah-10', lambda: t.t_mail(h('bbn-tenex'), h('utah-10'))))
     if h('bbn-tenex') and t.linux and t.linux.here:
         checks.append(('linux-ftp-bbn-tenex', lambda: t.t_linux_ftp_tenex(h('bbn-tenex'))))
         checks.append(('tenex-macro-build', lambda: t.t_tenex_macro(h('bbn-tenex'))))

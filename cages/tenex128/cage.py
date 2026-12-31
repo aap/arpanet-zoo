@@ -13,7 +13,8 @@ What differs from the other TENEXes:
   - utah-10/run.sh takes DCPORT, IMPLINK and PDP10KA itself (no patch);
   - no clock with the date (run.sh types it), no "TENEX IN OPERATION": it is
     up when its EXEC has the date; on the net when its IMP sees its ready
-    line (NETSER, started by job 1 at boot, serves logins from then on);
+    line (NETSER, started by job 1 at boot, serves logins from then on, and
+    starts the FTP server, FTPSRV 1.43 made for 1.28);
   - a halt writes only pages that are out of every working set: stop logs
     the operator's job out first (utah-10/simh/halt.do says why)."""
 import importlib.util

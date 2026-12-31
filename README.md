@@ -343,8 +343,8 @@ whatever state the console is in.
 UTAH-10 (host 0 of IMP 4 = 4) is tenex-zoo's `utah-10`: TENEX 1.28, BBN's
 monitor of November-December 1971, the earliest TENEX whose sources
 survive, built from them and configured as UTAH-10 (the configuration is
-chosen: tenex-zoo `utah-10/README.md`, "Why UTAH-10"), with EXEC 1.54 made
-to run on it.  It is off by default (`"state": "planned"`); profile
+chosen: tenex-zoo `utah-10/README.md`, "Why UTAH-10"), with EXEC 1.54,
+BBN's FTP server of 1975 and the user FTP made to run on it.  It is off by default (`"state": "planned"`); profile
 `utah-10` (`examples/utah-10.json`) turns it on, beside UTAH-20 on host 3
 of the same IMP: both run, for one more KA10 simulator.
 
@@ -353,17 +353,27 @@ of the same IMP: both run, for one more KA10 simulator.
     ./arpa images fetch utah-10     # the release's disks, or: ./arpa install utah-10 (90 s, from the seed)
     ./arpa up imp4 utah-10
     ./arpa telnet utah-10           # old Telnet (ncp-telnet -o): LOGIN GUEST SECRET 1
+    ./arpa ftp utah-10              # FTP: login GUEST SECRET 1 (an account is wanted)
 
 Its NCP is the old one (no NEW flag, old Telnet on socket 1 only) and its
 host names are assembled into its monitor (tenex-zoo
 `utah-10/src/hosts.txt`): `arpa hosts` does nothing for it, other hosts
 are reached by their octal number.  From UTAH-10, TELNET (User Telnet of
-1972-74) connects to BBN-TENEX as `BBNC`.  It comes up on the net by
-itself: its run.sh runs NETSER on terminal line 1 once the date is in (1.28's
-own way, NETSER started detached by job 1, does not serve: tenex-zoo
-README, "The network").  `arpa down` logs the operator's job out before
-the halt (1.28's halt does not write pages still in a working set).  The
-cage is `cages/tenex128`, a variant of `cages/tenex`.
+1972-74) connects to BBN-TENEX as `BBNC`, and so does its user FTP (FTP
+1.22: `FTP`, `CONNECT BBNC`, `LOGIN GUEST SECRET 1`; a local file name
+wants a second RETURN).  It comes up on the net by itself: job 1 runs
+NETSER at boot, and NETSER starts the FTP server, FTPSRV 1.43 as on
+BBN-TENEX (tenex-zoo README, "The network" and "FTP").  Text, 36-bit words
+(TYPE I, BYTE 36) and pages (TYPE X) go both ways between UTAH-10 and
+BBN-TENEX, and mail from BBN-TENEX's SNDMSG arrives in
+`<GUEST>MESSAGE.TXT` (tests `linux-ftp-utah-10`, `ftp-utah-10-bbn-tenex`,
+`ftp-bbn-tenex-utah-10`, `mail-bbn-tenex-utah-10`).  `arpa down` logs the
+operator's job out before the halt (1.28's halt does not write pages
+still in a working set; the FTP server's files are written when each
+transfer ends).  After `arpa down` and `arpa up` UTAH-10 sometimes stays
+off the net (IMP 4: host not ready) until IMP 4 is restarted (`arpa down
+imp4`, `arpa up imp4`).  The cage is `cages/tenex128`, a variant of
+`cages/tenex`.
 
 ## Unix V6 (ILLINOIS)
 
