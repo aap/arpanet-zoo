@@ -169,7 +169,6 @@
     "pack": "aap's v6ken sim/rp03.2bsd of 2026-12-30 15:18 (the same as for ucb.tar.xz), through mkpack of the v65 work tree at 7370380 (msg and sndmsg: CR as NL in raw mode, msg strips the parity bit)"
    },
    "requires": "arpa build (open-simh: pdp11 with pdp11-int64.patch and pdp11-imp.patch)",
-   "uploaded": false,
    "note": "Unix V6.5 with the NCP: accounts root (no password), guest/guest (csh), ftp/foo; the cage writes the node's host table and name onto it; msg reads mail on Ken's kernel (RETURN ends a command, the DC11 lines' parity bit stripped), sndmsg stores RETURN as a new line: ucb.tar.xz beside it is the image before that fix, for older checkouts"
   },
   {
