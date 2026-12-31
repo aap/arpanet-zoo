@@ -83,6 +83,12 @@ The V6 terminal's erase character is `#` and its kill character `@`
 * **status**: starting, up (root's shell after the last daemon), halted
   (at `sim>`, also after a `panic:`), net on/off from the IMP's view of the
   host's ready line; "Unix NCP Initialization" as evidence.
+* **clock** (before every boot, both systems): V6 has no time-of-day
+  clock; the kernel takes the time from the root file system's super-block
+  (s_time, its last update) when it mounts it.  The cage writes the time it
+  is now there, in **1979** (the NOSC tape's year and 2BSD's; a host
+  entry's `"year"`, 1971-1999, sets another): `date` says e.g. `Mon Dec 31
+  14:15:33 EST 1979` (both kernels show GMT as EST, as Bell's V6 did).
 * **stop**: V6 has no shutdown.  The cage gets the console back to root's
   shell (DEL, `^bye`, `bye`, or `root` at a login prompt), types `sync`
   three times and leaves the simulator.  `icheck` and `dcheck` of the next
@@ -123,7 +129,6 @@ LH-DH/11 offline (8 checks).
   own FTP clients get files from the V6 fine.
 * SU-AI refuses the V6's connections ("Host is Unavailable"; Oscar's log,
   section 47): not looked into here.
-* The clock is not set at boot (V6 prints dates of 1 Jan 1970).
 
 # Unix V6.5 (UCB)
 
@@ -232,5 +237,4 @@ clean).
   netmail); 2BSD has no ARPANET mail.  Both kinds can sit in one ~/.mail.
 * `ps` reads kernel tables with the stock V6 layout: it prints garbage on
   Ken's kernel (a rebuild against its proc.h would mend it).
-* The clock starts at the pack's date (October 1975) at every boot.
 * As on ILLINOIS: `arpa ftp ucb` get hangs at its end; SU-AI refuses.

@@ -38,6 +38,21 @@ def v6time(t=None):
     return (t >> 16, t & 0xffff)
 
 
+def set_clock(path, t):
+    """T (seconds since 1970) as the root file system's s_time, the time of
+    its last update: both V6 kernels (stock V6's and NOSC's iinit, Ken's
+    too) set the clock from it when they mount the root at the boot.  The
+    four bytes at 412 of block 1 (after s_free, s_inode and the four flag
+    bytes), the disk offline."""
+    with open(path, 'r+b') as f:
+        f.seek(BSIZE)
+        sb = f.read(BSIZE)
+        isize, fsize = struct.unpack('<2H', sb[:4])
+        assert 0 < isize < fsize, '%s: no V6 super-block' % path
+        f.seek(BSIZE + 412)
+        f.write(struct.pack('<2H', *v6time(t)))
+
+
 class Inode:
     def __init__(self, fs, ino, raw):
         self.fs, self.ino = fs, ino

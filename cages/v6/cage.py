@@ -28,6 +28,7 @@ Thompson's updated Sixth Edition kernel with the same NCP merged in and
 with eight DC11 terminal lines on the node's tty port.  Its pack is a
 prebuilt image (images.json), the daemons start from its own /etc/rc,
 and the console shows login: when it is up.  Its stop is the same."""
+import calendar
 import os
 import re
 import shutil
@@ -52,6 +53,10 @@ V65_UP = 'Unix NCP Initialization'
 # root's prompt; V6.5's console puts fill characters (CR, DELs) before it
 PROMPT = r'\n[\r\x7f]*# '
 FTP_UPPER = 'FTP:zCBtgzBD:0:3::/:'     # the ftp login in upper case (password FOO): TENEX's FTP upcases
+# the clock at the boot: the time it is now, in this year (the node's "year"
+# overrides it: 1970-1999, V6's two-digit years); 1979 is the NOSC tape's
+# and 2BSD's
+YEAR = 1979
 
 
 def is_v65(node):
@@ -186,6 +191,25 @@ class Cage(CageBase):
         except OSError:
             return False
 
+    # -- the clock: V6 has no time-of-day clock; the kernel takes the time
+    # from the root's super-block (s_time, the last update) at the boot
+    def clock(self, node):
+        """Write the time it is now in the node's year into the root
+        super-block, so that it boots with that date (V6 keeps GMT; both
+        systems' ctime shows it as EST, as Bell's V6 does); the time written
+        (seconds since 1970)."""
+        try:
+            y = int(node.get('year') or YEAR)
+        except (TypeError, ValueError):
+            y = YEAR
+        if not 1970 < y < 2000:
+            y = YEAR
+        now = time.gmtime()
+        day = 28 if (now.tm_mon, now.tm_mday) == (2, 29) and not calendar.isleap(y) else now.tm_mday
+        t = calendar.timegm((y, now.tm_mon, day, now.tm_hour, now.tm_min, now.tm_sec, 0, 0, 0))
+        v6fs.set_clock(self.disk(node), t)
+        return t
+
     # -- install: the image (there is no install from scratch)
     def install(self, node):
         import arpaimages
@@ -247,6 +271,8 @@ class Cage(CageBase):
             notes = self.customise(node)
             say = 'echo %s; ' % shell_quote('v6 cage: host table and name %s written onto the disk%s' % (
                 node.name, ''.join('; ' + n for n in notes)))
+        if self.installed(node):
+            self.clock(node)
         e = self.env(node)
         if is_v65(node):
             return say + self.command_v65(node, e)
