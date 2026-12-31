@@ -171,6 +171,26 @@
    "note": "Unix V6.5 with the NCP: accounts root (no password), guest/guest (csh), ftp/foo; the cage writes the node's host table and name onto it"
   },
   {
+   "node": "UTAH-10",
+   "cage": "tenex128",
+   "system": "utah-10",
+   "file": "utah-10-2.tar.xz",
+   "size": 312288,
+   "sha256": "47ecd281d264d7573fbc10a04159c7a8703edf493baa725c4d189f76619663d8",
+   "unpacked": 31838219,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "a5fc5eee8859",
+    "date": "2026-12-31",
+    "tenex-zoo": "a18debb107b1",
+    "monitor": "seed/utah-10",
+    "host_table": "assembled into the monitor (utah-10/src/hosts.txt)"
+   },
+   "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)",
+   "uploaded": false,
+   "note": "with FTP: the FTP server FTPSRV 1.43 and the user FTP made for 1.28, NETSER started by job 1 at boot (tenex-zoo utah-10/README.md, \"FTP\"); utah-10.tar.xz beside it is the image without FTP that older checkouts fetch"
+  },
+  {
    "node": "UTAH-20",
    "cage": "tops-20",
    "file": "utah-20.tar.xz",
@@ -191,24 +211,6 @@
     "GUEST": "SECRET",
     "note": "the defaults of the install (cages/tops-20/files/README.md)"
    }
-  },
-  {
-   "node": "UTAH-10",
-   "cage": "tenex128",
-   "system": "utah-10",
-   "file": "utah-10.tar.xz",
-   "size": 285964,
-   "sha256": "1e59c93dabe8151d8e17f9446e4c8189edc7be89b5ccf44edd86eef42f07b62b",
-   "unpacked": 31838219,
-   "publish": true,
-   "built_from": {
-    "arpanet-zoo": "f3ca6db54414",
-    "date": "2026-12-31",
-    "tenex-zoo": "266b7bed3f15",
-    "monitor": "seed/utah-10",
-    "host_table": "assembled into the monitor (utah-10/src/hosts.txt)"
-   },
-   "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)"
   }
  ]
 }

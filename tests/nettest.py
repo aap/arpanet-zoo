@@ -1242,10 +1242,15 @@ class Test:
         """ncp-ftp from the Linux host to DST with CMDS, in directory D; the
         transcript appended to the log NAME."""
         c = self.net.cage(self.linux)
-        r = subprocess.run(c.client(self.linux, 'ncp-ftp', dst, ['-t', '120']), input=cmds, cwd=d,
-                           capture_output=True, text=True, timeout=600,
-                           env=dict(os.environ, NCP=c.socket(self.linux)))
-        open(self.log(name), 'a').write('\n---- ncp-ftp to %s\n%s----\n%s%s' % (dst.name, cmds, r.stdout, r.stderr))
+        for attempt in range(4):
+            r = subprocess.run(c.client(self.linux, 'ncp-ftp', dst, ['-t', '120']), input=cmds, cwd=d,
+                               capture_output=True, text=True, timeout=600,
+                               env=dict(os.environ, NCP=c.socket(self.linux)))
+            open(self.log(name), 'a').write('\n---- ncp-ftp to %s\n%s----\n%s%s' % (dst.name, cmds, r.stdout, r.stderr))
+            # (a TENEX FTP server listens again a moment after a connection ends)
+            if 'Open refused' not in r.stdout:
+                break
+            time.sleep(15)
         return r.stdout
 
     def t_tenex_ftp(self, src, dst, dstname=None):

@@ -1313,6 +1313,12 @@ lost) or running.  `--keep` keeps the downloaded file.
   is in the release its entry says `"uploaded": false`, and a fetch from
   GitHub says so instead of trying (`ARPA_IMAGES_URL=DIR` fetches it from
   a directory that has it).
+* **UTAH-10** (profile `utah-10`): its two RP02 packs as `arpa install
+  utah-10` leaves them, from tenex-zoo's seed; the host names are in its
+  monitor, so nothing is written onto them.  `utah-10-2.tar.xz` (0.3 MB)
+  has the FTP server and the user FTP; `utah-10.tar.xz` beside it is the
+  one without, which older checkouts fetch.  Until the new file is in the
+  release its entry says `"uploaded": false`.
 * **ELF**: its prebuilt image is in the repository (`cages/elf/seed`);
   `fetch` copies it into place (nothing is downloaded).
 * **LINUX**: nothing: `arpa build` makes linux-ncp.
