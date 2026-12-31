@@ -164,6 +164,10 @@ class Cage(CageBase):
                            'Arch libuv, macOS brew install libuv)')
         return out
 
+    def missing_packages(self):
+        need = self.build_needs()
+        return [k for k, word in (('make', 'no make'), ('cc', 'no cc'), ('uv.h', 'libuv')) if any(word in x for x in need)]
+
     def deploy_files(self):
         return [self.dps8(), self.ncpd()]
 

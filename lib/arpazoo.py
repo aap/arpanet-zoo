@@ -79,6 +79,8 @@ PACKAGES = {
     'unzip':  ('unzip', 'unzip', 'unzip', 'unzip'),
     'rsync':  ('rsync', 'rsync', 'rsync', 'rsync'),
     'ssh':    ('ssh', 'openssh-client', 'openssh-clients', 'openssh'),
+    # (not a program: a library's headers, asked for by a cage's missing_packages)
+    'uv.h':   ('libuv with its headers (the Multics simulator, DPS8M)', 'libuv1-dev', 'libuv-devel', 'libuv-devel'),
 }
 BASICS = ('tmux', 'git', 'make', 'cc')
 PY_MIN = (3, 6)          # 3.6 with lib/compat.py (Ubuntu 18.04)
@@ -95,6 +97,36 @@ def packages_line(progs):
         return ' '.join(out)
     return 'Debian/Ubuntu: sudo apt install %s; Fedora: sudo dnf install %s; Void: sudo xbps-install %s' % (
         uniq(1), uniq(2), uniq(3))
+
+
+def distro():
+    """Which of packages_line's three package systems this machine has:
+    1 (apt), 2 (dnf), 3 (xbps), or None."""
+    ids = ''
+    try:
+        for ln in open('/etc/os-release'):
+            if ln.startswith(('ID=', 'ID_LIKE=')):
+                ids += ' ' + ln.split('=', 1)[1].strip().strip('"').lower()
+    except OSError:
+        pass
+    ids = ids.split()
+    for i, names in ((1, ('debian', 'ubuntu', 'raspbian')), (2, ('fedora', 'rhel', 'centos')), (3, ('void',))):
+        if any(x in names for x in ids):
+            return i
+    return None
+
+
+def install_line(keys):
+    """One command that installs the packages of PACKAGES' KEYS on this
+    machine; packages_line's three when the system is not one of them."""
+    i = distro()
+    if i is None:
+        return packages_line(keys)
+    pk = []
+    for k in keys:
+        if PACKAGES[k][i] not in pk:
+            pk.append(PACKAGES[k][i])
+    return '%s %s' % (('', 'sudo apt install', 'sudo dnf install', 'sudo xbps-install')[i], ' '.join(pk))
 
 
 def missing_programs(progs):
@@ -1748,6 +1780,11 @@ class CageBase:
     def build_needs(self):
         """What build() needs and this machine lacks: messages naming the
         packages, or [] (asked before the cage's sources are fetched)."""
+        return []
+
+    def missing_packages(self):
+        """Keys of PACKAGES for what build_needs() misses (arpa build's one
+        install command at its start)."""
         return []
 
     # programs some commands of this cage call, not needed by build:

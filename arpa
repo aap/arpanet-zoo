@@ -480,6 +480,21 @@ def c_build(net, args):
     else:
         need = [a for a in names if a in net.sources]
         cages = [net._cages.get(a) or net.cage(net.find(a)) for a in names if a not in net.sources]
+    # everything this machine lacks for the active cages, as ONE command to copy, before the
+    # details below and before anything is fetched (the build then goes as far as it can)
+    want = list(Z.BASICS) + ['telnet']
+    for c in cages:
+        want += [p for p, _ in c.run_tools] + list(c.missing_packages())
+    lack = []
+    for k in want:
+        if k in Z.PACKAGES and k not in lack and (k.endswith('.h') or not shutil.which(k)):
+            lack.append(k)
+    if lack:
+        print('This machine lacks %d thing%s that arpa uses.  One command installs %s:\n\n    %s\n' % (
+            len(lack), '' if len(lack) == 1 else 's', 'it' if len(lack) == 1 else 'them all', Z.install_line(lack)))
+        for k in lack:
+            print('  * ' + Z.PACKAGES[k][0])
+        print()
     ok = True
     # what a cage's build needs and this machine lacks, before anything is
     # fetched for it (cages/multics: DPS8M wants libuv's headers)
