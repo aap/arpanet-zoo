@@ -208,7 +208,6 @@
     "host_table": "assembled into the monitor (utah-10/src/hosts.txt)"
    },
    "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)",
-   "uploaded": false,
    "note": "the variant with the E&S LDS-1 display (profile utah-10-lds1, \"display\": \"lds1\"): the monitor of seed/utah-10-lds1 with TENEX 1.28's display driver, <SUBSYS>DPTEST.SAV and .MAC (tenex-zoo utah-10/README.md, \"The display\")"
   },
   {
