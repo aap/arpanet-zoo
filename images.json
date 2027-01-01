@@ -191,6 +191,27 @@
    "note": "with FTP: the FTP server FTPSRV 1.43 and the user FTP made for 1.28, NETSER started by job 1 at boot (tenex-zoo utah-10/README.md, \"FTP\"); utah-10.tar.xz beside it is the image without FTP that older checkouts fetch"
   },
   {
+   "node": "UTAH-10",
+   "cage": "tenex128",
+   "system": "utah-10",
+   "variant": "lds1",
+   "file": "utah-10-lds1.tar.xz",
+   "size": 336884,
+   "sha256": "31425a0a19adac38719f1472728f39791d0a68a62cefb6f3e6ff8b8eed55e929",
+   "unpacked": 31838219,
+   "publish": true,
+   "built_from": {
+    "arpanet-zoo": "843eb529d0e2",
+    "date": "2027-01-01",
+    "tenex-zoo": "10ca7e8c2b21",
+    "monitor": "seed/utah-10-lds1",
+    "host_table": "assembled into the monitor (utah-10/src/hosts.txt)"
+   },
+   "requires": "arpa build (ka10-simh, the tenex-zoo checkout, into whose SYSTEM/media the packs go)",
+   "uploaded": false,
+   "note": "the variant with the E&S LDS-1 display (profile utah-10-lds1, \"display\": \"lds1\"): the monitor of seed/utah-10-lds1 with TENEX 1.28's display driver, <SUBSYS>DPTEST.SAV and .MAC (tenex-zoo utah-10/README.md, \"The display\")"
+  },
+  {
    "node": "UTAH-20",
    "cage": "tops-20",
    "file": "utah-20.tar.xz",

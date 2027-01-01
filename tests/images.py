@@ -181,10 +181,10 @@ def run(t):
         not man(dict(good, images=[{'node': 'X', 'file': '../x', 'size': 1, 'sha256': '0'}])) and \
         not man(dict(good, images=[{'node': 'X', 'file': 'x'}]))
     result('manifest-checks', ok)
-    # the repository's own manifest is valid, every entry named once, published entries only
+    # the repository's own manifest is valid, every entry (node and variant) named once, published entries only
     try:
         m = I.load_manifest()
-        names = [e['node'].upper() for e in m['images']]
+        names = [(e['node'].upper(), e.get('variant')) for e in m['images']]
         ok = len(names) == len(set(names)) and all(e.get('publish', True) for e in m['images']) and \
             all(len(e['sha256']) == 64 for e in m['images'])
         result('manifest-of-the-repository', ok, 'duplicate, private or malformed entries')
