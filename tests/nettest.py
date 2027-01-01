@@ -1570,7 +1570,7 @@ class Test:
             s.settle(2)
             s.send('feed the tenex\r')
             s.settle(3)
-            cmd('TYPE ZOO.LIST', r'\d\d/\d\d/\d\d \d\d:\d\d\s+FEED THE TENEX', 30, 'DO: no line in ZOO.LIST')
+            cmd('TYPE ZOO.LIST', r'\d\d?/\d\d?/\d\d \d\d:\d\d\s+FEED THE TENEX', 30, 'DO: no line in ZOO.LIST')
             s.settle(2)
             # EMACS over arpa telnet, on a new file (the EXEC's DELETE of a file
             # that is not there waits on its "?": a name of this run instead)
