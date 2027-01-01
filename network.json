@@ -15,9 +15,11 @@
              "patches/0006-IMP-the-WAITS-interface-as-IMPSER-drives-it.patch",
              "patches/0007-IMP-WAITS-interface-tell-a-restarted-IMP-that-the-ho.patch", "patches/0008-KA10-JSA-ORCBM-and-DFN-can-be-restarted-after-a-faul.patch",
              "patches/0009-IMP-MIT-interface-the-IMP-error-flag-when-the-IMP-s-.patch",
-             "patches/0010-IMP-the-host-s-ready-line-drops-when-the-simulator-l.patch", "patches/0011-PDP10-the-program-counter-is-linked-as-kx10_pc-not-P.patch", "patches/0012-Timer-an-idle-sleep-never-outlasts-the-clock-s-tick.patch", "patches/0013-IMP-the-NCP-link-is-read-at-every-clock-tick-and-not.patch"],
+             "patches/0010-IMP-the-host-s-ready-line-drops-when-the-simulator-l.patch", "patches/0011-PDP10-the-program-counter-is-linked-as-kx10_pc-not-P.patch", "patches/0012-Timer-an-idle-sleep-never-outlasts-the-clock-s-tick.patch", "patches/0013-IMP-the-NCP-link-is-read-at-every-clock-tick-and-not.patch",
+             "patches/0014-KA10-Evans-Sutherland-LDS-1-display-processor-device.patch",
+             "patches/0015-KA10-BBN-s-1-ms-clock-device-20-OAP-as-TENEX-1.28-dr.patch"],
       "make": ["pdp10-ka", "pdp10-ki", "pdp10-kl"],
-      "note": "PDP-10 simulators: aap's branch fable/imp with the four KL10/AN20 commits of the TOPS-20 work and the three IMP commits of the WAITS work (0005 for every host in NCP mode, 0006-0007 the WAITS interface), 0008 the KA10's JSA/ORCBM/DFN restart, 0009 ITS sees its IMP restart (the MIT interface's IMP error flag), 0010 a host's ready line drops when its simulator lets go"
+      "note": "PDP-10 simulators: aap's branch fable/imp with the four KL10/AN20 commits of the TOPS-20 work and the three IMP commits of the WAITS work (0005 for every host in NCP mode, 0006-0007 the WAITS interface), 0008 the KA10's JSA/ORCBM/DFN restart, 0009 ITS sees its IMP restart (the MIT interface's IMP error flag), 0010 a host's ready line drops when its simulator lets go; 0014 and 0015 the E&S LDS-1 display (device 130) and BBN's 1 ms clock (device 20) for UTAH-10, both disabled unless asked for"
     },
     "open-simh": {
       "git": "https://github.com/open-simh/simh", "ref": "87eb7d5e",

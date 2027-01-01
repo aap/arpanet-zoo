@@ -1,0 +1,281 @@
+From 4c87339497250c97719725eb0ef42de7ec83641e Mon Sep 17 00:00:00 2001
+From: aap <aap@papnet.eu>
+Date: Fri, 1 Jan 2027 21:25:09 +0100
+Subject: [PATCH] KA10: BBN's 1 ms clock (device 20, OAP) as TENEX 1.28 drives
+ it
+
+TENEX 1.28 counts its millisecond clock, and with the LDS-1 the display's
+frames, on device 20: a tick flag (CONI/CONO bit 28) and a run flip-flop
+complemented by CONO bit 29, served on the APR channel.  Disabled by
+default.  DEPOSIT OAP BATCH n delivers the ticks n at a time so that the
+simulator can idle between them.
+---
+ PDP10/ka10_bbnclk.c | 206 ++++++++++++++++++++++++++++++++++++++++++++
+ PDP10/kx10_defs.h   |   2 +
+ PDP10/kx10_sys.c    |   3 +
+ makefile            |   2 +-
+ 4 files changed, 212 insertions(+), 1 deletion(-)
+ create mode 100644 PDP10/ka10_bbnclk.c
+
+diff --git a/PDP10/ka10_bbnclk.c b/PDP10/ka10_bbnclk.c
+new file mode 100644
+index 00000000..0a7fa3c6
+--- /dev/null
++++ b/PDP10/ka10_bbnclk.c
+@@ -0,0 +1,206 @@
++/* ka10_bbnclk.c: BBN's 1 ms clock for TENEX 1.28 (device 20, "OAP").
++
++   Copyright (c) 2026, aap
++
++   Written with Claude (Anthropic).
++
++   Permission is hereby granted, free of charge, to any person obtaining a
++   copy of this software and associated documentation files (the "Software"),
++   to deal in the Software without restriction, including without limitation
++   the rights to use, copy, modify, merge, publish, distribute, sublicense,
++   and/or sell copies of the Software, and to permit persons to whom the
++   Software is furnished to do so, subject to the following conditions:
++
++   The above copyright notice and this permission notice shall be included in
++   all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++   THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
++   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
++   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++   Except as contained in this notice, the names of the authors shall not be
++   used in advertising or otherwise to promote the sale, use or other dealings
++   in this Software without prior written authorization from the authors.
++
++   TENEX 1.28 (BBN, 1971) names device 20 OAP, "DEVICE NUMBER FOR 'OTHER
++   PROCESSOR' REALLY 1MS CLOCK" (sched.mac).  No description of the
++   hardware survives here; this device is what the monitor does with it, no
++   more:
++
++        CONSO OAP,1B28   in PIAPR, the APR channel's handler: a tick?
++        CONO OAP,1B28    clear the tick flag (the interrupt request drops)
++        CONO OAP,1B29    turn the clock off (PIAPR, after the 50th tick) or
++                         back on (APCLK1, every third 60 Hz tick) -- the same
++                         instruction both ways: bit 29 complements a run flip
++                         flop.  I/O reset (CONO APR,200000) turns it off.
++
++   The monitor never gives the clock a PI channel: PIAPR serves it on the
++   APR channel (parmac.mac APRCHN==3), so the channel is wired: register
++   CHAN, default 3.  While it runs the clock sets the flag every millisecond
++   of simulated time; the flag requests an interrupt on CHAN.  1.28 counts
++   TODCLK with it (the TIME JSYS, run times, the scheduler's quanta between
++   the 60 Hz ticks) and, with the E&S LDS-1 assembled, the display's frames
++   (DSPCNT).  Without the device TODCLK moves in steps of 50 ms (APCLK1
++   adds what SYNCC still holds).
++
++   Idling: an event every millisecond keeps simh from ever sleeping (its
++   shortest host sleep is a millisecond).  DEPOSIT OAP BATCH n (default 1)
++   serves the clock every n ms and then hands the monitor the n ticks one
++   after the other, each as soon as PIAPR has cleared the flag of the one
++   before: TODCLK and the display's frame count come out the same, a tick
++   is up to n-1 ms late, and the host can sleep between the batches.  The
++   monitor's turning the clock off (after the 50th tick) drops what is
++   still owed, as the stopped clock would not have ticked.
++
++        set oap enable
++        set oap debug=cono;coni;tick
++*/
++
++#include "kx10_defs.h"
++
++#ifndef NUM_DEVS_BBNCLK
++#define NUM_DEVS_BBNCLK 0
++#endif
++
++#if (NUM_DEVS_BBNCLK > 0)
++
++#define OAP_DEVNUM      020
++#define OAP_FLAG        0200            /* bit 28: a millisecond has passed */
++#define OAP_RUN         0100            /* bit 29: CONO complements the clock's run */
++#define DEBUG_TICK      0400
++
++t_stat         oap_devio(uint32 dev, uint64 *data);
++t_stat         oap_srv(UNIT *uptr);
++t_stat         oap_reset(DEVICE *dptr);
++const char    *oap_description(DEVICE *dptr);
++
++static int32   oap_chan = 3;            /* PI channel (wired) */
++static int32   oap_run;                 /* the clock runs */
++static int32   oap_flag;                /* tick flag */
++static int32   oap_ticks;               /* ticks counted, for the curious */
++static int32   oap_batch = 1;           /* ms per service */
++static int32   oap_owed;                /* ticks of this batch not yet delivered */
++#define OAP_NEXT        50              /* instructions from a flag clear to the next owed tick */
++
++t_stat         oap_owed_srv(UNIT *uptr);
++UNIT oap_unit[] = {
++    {UDATA(&oap_srv, UNIT_IDLE, 0)},
++    {UDATA(&oap_owed_srv, UNIT_DIS, 0)},
++};
++DIB oap_dib = {OAP_DEVNUM, 1, &oap_devio, NULL};
++REG oap_reg[] = {
++    { ORDATAD (CHAN, oap_chan, 3, "PI channel (wired; 1.28's APRCHN is 3)") },
++    { FLDATAD (RUN, oap_run, 0, "clock running") },
++    { FLDATAD (FLAG, oap_flag, 0, "tick flag") },
++    { DRDATAD (TICKS, oap_ticks, 32, "ticks counted") },
++    { DRDATAD (BATCH, oap_batch, 16, "milliseconds served at once (1: every tick on time)") },
++    { DRDATAD (OWED, oap_owed, 16, "ticks of the batch still to come") },
++    { 0 }
++};
++DEBTAB oap_debug[] = {
++    {"CONO", DEBUG_CONO, "Show CONO instructions"},
++    {"CONI", DEBUG_CONI, "Show CONI instructions"},
++    {"TICK", DEBUG_TICK, "Show every tick"},
++    {0, 0}
++};
++DEVICE oap_dev = {
++    "OAP", oap_unit, oap_reg, NULL, 2, 8, 0, 1, 8, 36, NULL, NULL, &oap_reset, NULL, NULL, NULL,
++    &oap_dib, DEV_DISABLE | DEV_DIS | DEV_DEBUG, 0, oap_debug, NULL, NULL, NULL, NULL, NULL, &oap_description
++};
++
++static void oap_update(void)
++{
++    if (oap_flag)
++        set_interrupt(OAP_DEVNUM, oap_chan);
++    else
++        clr_interrupt(OAP_DEVNUM);
++}
++
++t_stat oap_devio(uint32 dev, uint64 *data)
++{
++    switch (dev & 3) {
++    case CONI:
++        *data = oap_flag ? OAP_FLAG : 0;
++        sim_debug(DEBUG_CONI, &oap_dev, "OAP CONI %06o PC=%06o\n", (uint32)*data, PC);
++        break;
++    case CONO:
++        sim_debug(DEBUG_CONO, &oap_dev, "OAP CONO %06o PC=%06o\n", (uint32)(*data & RMASK), PC);
++        if (*data & OAP_FLAG) {
++            oap_flag = 0;
++            if (oap_owed > 0 && oap_run && !sim_is_active(&oap_unit[1]))
++                sim_activate(&oap_unit[1], OAP_NEXT);
++        }
++        if (*data & OAP_RUN) {
++            oap_run = !oap_run;
++            if (oap_run) {
++                if (!sim_is_active(&oap_unit[0]))
++                    sim_activate_after(&oap_unit[0], 1000 * (oap_batch < 1 ? 1 : oap_batch));
++            } else {
++                sim_cancel(&oap_unit[0]);
++                sim_cancel(&oap_unit[1]);
++                oap_owed = 0;
++            }
++        }
++        oap_update();
++        break;
++    case DATAI:
++        *data = 0;
++        break;
++    default:
++        break;
++    }
++    return SCPE_OK;
++}
++
++static void oap_tick(void)
++{
++    oap_flag = 1;
++    oap_ticks++;
++    sim_debug(DEBUG_TICK, &oap_dev, "OAP tick %d\n", oap_ticks);
++    oap_update();
++}
++
++t_stat oap_srv(UNIT *uptr)
++{
++    int32 n = oap_batch < 1 ? 1 : oap_batch;
++    if (!oap_run)
++        return SCPE_OK;
++    /* the ticks of this batch; a flag still up from the last one takes the
++       first of them, as a real clock's tick is lost on a flag not yet
++       cleared (nothing is owed from batch to batch) */
++    oap_owed = n - 1;
++    if (!oap_flag)
++        oap_tick();
++    sim_activate_after(uptr, 1000 * n);
++    return SCPE_OK;
++}
++
++/* the next tick of a batch, once the flag of the last one is cleared */
++t_stat oap_owed_srv(UNIT *uptr)
++{
++    if (oap_run && oap_owed > 0 && !oap_flag) {
++        oap_owed--;
++        oap_tick();
++    }
++    return SCPE_OK;
++}
++
++t_stat oap_reset(DEVICE *dptr)
++{
++    oap_run = 0;
++    oap_flag = 0;
++    oap_owed = 0;
++    sim_cancel(&oap_unit[0]);
++    sim_cancel(&oap_unit[1]);
++    clr_interrupt(OAP_DEVNUM);
++    return SCPE_OK;
++}
++
++const char *oap_description(DEVICE *dptr)
++{
++    return "BBN 1 ms clock (TENEX 1.28 OAP)";
++}
++#endif
+diff --git a/PDP10/kx10_defs.h b/PDP10/kx10_defs.h
+index d10dc67f..2782e29d 100644
+--- a/PDP10/kx10_defs.h
++++ b/PDP10/kx10_defs.h
+@@ -521,6 +521,7 @@ extern DEVICE   dk_dev;
+ extern DEVICE   pd_dev;
+ extern DEVICE   pclk_dev;
+ extern DEVICE   rti_dev;
++extern DEVICE   oap_dev;
+ extern DEVICE   sa_dev;
+ extern DEVICE   sad_dev;
+ extern DEVICE   dpy_dev;
+@@ -816,6 +817,7 @@ extern void ka10_lights_clear_aux (int);
+ #define NUM_DEVS_PD     ITS
+ #define NUM_DEVS_PCLK   WAITS
+ #define NUM_DEVS_RTI    BBN
++#define NUM_DEVS_BBNCLK BBN
+ #define NUM_DEVS_SA     BBN
+ #define NUM_DEVS_IMX    ITS
+ #define NUM_DEVS_STK    ITS
+diff --git a/PDP10/kx10_sys.c b/PDP10/kx10_sys.c
+index 36b7d8d5..0b21b1df 100644
+--- a/PDP10/kx10_sys.c
++++ b/PDP10/kx10_sys.c
+@@ -172,6 +172,9 @@ DEVICE *sim_devices[] = {
+ #if (NUM_DEVS_RTI > 0)
+     &rti_dev,
+ #endif
++#if (NUM_DEVS_BBNCLK > 0)
++    &oap_dev,
++#endif
+ #if (NUM_DEVS_DPY > 0)
+     &dpy_dev,
+ #if (NUM_DEVS_WCNSLS > 0)
+diff --git a/makefile b/makefile
+index 3912f2cb..fb0984ab 100644
+--- a/makefile
++++ b/makefile
+@@ -1566,7 +1566,7 @@ KA10 = ${KA10D}/kx10_cpu.c ${KA10D}/kx10_sys.c ${KA10D}/kx10_df.c \
+ 	${PDP10D}/ka10_ai.c ${KA10D}/ka10_iii.c ${KA10D}/kx10_disk.c \
+ 	${KA10D}/ka10_lds1.c ${KA10D}/lds1.c \
+ 	${PDP10D}/ka10_pclk.c ${PDP10D}/ka10_tv.c ${KA10D}/kx10_ddc.c \
+-	${PDP10D}/ka10_dd.c ${KA10D}/ka10_tf.c ${KA10D}/ka10_rti.c \
++	${PDP10D}/ka10_dd.c ${KA10D}/ka10_tf.c ${KA10D}/ka10_rti.c ${KA10D}/ka10_bbnclk.c \
+ 	${KA10D}/ka10_sa10.c \
+ 	${DISPLAYL} ${DISPLAY340} ${IMPUDP}
+ KA10_OPT = -DKA=1 -DUSE_INT64 -DVM_IMPTIP -I ${KA10D} -I${H316D} -DUSE_SIM_CARD ${NETWORK_OPT} ${DISPLAY_OPT} ${KA10_DISPLAY_OPT}
+-- 
+2.56.1
+
