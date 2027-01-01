@@ -79,12 +79,24 @@ def load_manifest(path=None):
     return m
 
 
+def variant_of(node):
+    """The variant of NODE's disks its cage wants (image_variant: UTAH-10
+    with "display": "lds1" has "lds1"), or None for the plain ones.  An
+    entry with "variant" is for that variant only."""
+    try:
+        return node.net.cage(node).image_variant(node)
+    except AttributeError:
+        return None
+
+
 def entry_for(man, node):
-    """NODE's entry: the one that names it, else one for any node of its
-    cage ("any_of_cage": the same disk for every node, as for Unix V6,
-    whose cage writes each node's identity onto it) and system."""
+    """NODE's entry: the one that names it (and its variant), else one for
+    any node of its cage ("any_of_cage": the same disk for every node, as
+    for Unix V6, whose cage writes each node's identity onto it) and
+    system."""
+    v = variant_of(node)
     for e in man.get('images', []):
-        if e['node'].upper() == node.name.upper():
+        if e['node'].upper() == node.name.upper() and e.get('variant') == v:
             return e
     for e in man.get('images', []):
         # (and of its system: cages/v6's "v65" nodes have a pack of their own)
@@ -144,18 +156,26 @@ def policy(net, node):
     return p
 
 
-def profiles_with(node):
+def profiles_with(node, variant=False):
     """Names of the profiles in which NODE is active (for a node that is
     not active in the current one: arpa use NAME turns it on); only the
-    default profile if it is one of them."""
+    default profile if it is one of them.  For a cage with variants of its
+    disks (image_variant_key): those in which the host entry asks for
+    VARIANT (default: NODE's own)."""
     try:
         profiles, default = Z.load_profiles()
     except SystemExit:
         return []
+    try:
+        key = node.net.cage(node).image_variant_key
+    except AttributeError:
+        key = None
+    if variant is False:
+        variant = variant_of(node)
     out = []
     base = os.path.join(Z.REPO, 'network.json')
     for name, pr in profiles.items():
-        on = None
+        on, var = None, None
         # network.json first (where a host without "state" is active), unless
         # the profile is standalone (its first overlay is its base)
         files = ([] if pr.get('standalone') else [base]) + pr.get('overlays', [])
@@ -171,7 +191,9 @@ def profiles_with(node):
                     on = h['state'] == 'active'
                 elif i == 0:
                     on = True
-        if on:
+                if key and key in h:
+                    var = h[key]
+        if on and (not key or var == variant):
             out.append(name)
     return [default] if default in out else out
 
@@ -407,7 +429,8 @@ def repo_commit():
 
 
 def image_name(node):
-    return '%s.tar.xz' % node.id
+    v = variant_of(node)
+    return '%s%s.tar.xz' % (node.id, '-' + v if v else '')
 
 
 def release_name(man, node, release, sha):
@@ -426,8 +449,9 @@ def release_name(man, node, release, sha):
         return old['file']
     if (old.get('release') or man.get('release')) != release:
         return base
-    m = re.match(r'^%s(?:-(\d+))?\.tar\.xz$' % re.escape(node.id), old['file'])
-    return '%s-%d.tar.xz' % (node.id, int(m.group(1) or 1) + 1 if m else 2)
+    stem = base[:-len('.tar.xz')]
+    m = re.match(r'^%s(?:-(\d+))?\.tar\.xz$' % re.escape(stem), old['file'])
+    return '%s-%d.tar.xz' % (stem, int(m.group(1) or 1) + 1 if m else 2)
 
 
 def pack(net, outdir, names=None, private=False, release=None, manifest=False, say=print):
@@ -490,15 +514,16 @@ def pack(net, outdir, names=None, private=False, release=None, manifest=False, s
         os.replace(tmp, out)
         unpacked = sum(Z.fsize(p) for _, p in members)
         shutil.rmtree(work, ignore_errors=True)
-        e = {'node': n.name, 'cage': c.spec, 'system': n.get('system') or None, 'file': f,
+        e = {'node': n.name, 'cage': c.spec, 'system': n.get('system') or None, 'variant': variant_of(n), 'file': f,
              'size': Z.fsize(out), 'sha256': sha256_file(out),
              'unpacked': unpacked,
              'publish': bool(pol['publish']),
              'built_from': dict({'arpanet-zoo': commit, 'date': time.strftime('%Y-%m-%d')}, **meta.pop('built_from', {})),
              'requires': pol.get('requires', '')}
         e.update(meta)
-        if e['system'] is None:
-            del e['system']
+        for k in ('system', 'variant'):
+            if e[k] is None:
+                del e[k]
         entries.append(e)
         say('%-12s %s: %s, sha256 %s (%d s)' % (n.name, f, _mb(e['size']), e['sha256'][:16], time.time() - t0))
     if not entries:
@@ -541,8 +566,9 @@ def pack(net, outdir, names=None, private=False, release=None, manifest=False, s
 
 
 def merge_entries(old, new):
-    names = {e['node'].upper() for e in new}
-    return sorted([e for e in old if e['node'].upper() not in names] + list(new), key=lambda e: e['node'])
+    names = {(e['node'].upper(), e.get('variant')) for e in new}
+    return sorted([e for e in old if (e['node'].upper(), e.get('variant')) not in names] + list(new),
+                  key=lambda e: (e['node'], e.get('variant') or ''))
 
 
 def write_manifest(m, path, release):
@@ -684,7 +710,7 @@ def listing(net):
     for n in net.hosts:
         if n.foreign or not n.active:
             continue
-        seen.add(n.name.upper())
+        seen.add((n.name.upper(), variant_of(n)))
         c = net.cage(n)
         if c is None:
             continue
@@ -717,15 +743,22 @@ def listing(net):
             (': ' + c.image_needs(n) if c.image_needs(n) else ': arpa images fetch %s' % n.id)
         out.append((n, 'disk', img, st))
     for e in man.get('images', []):
-        if e['node'].upper() not in seen:
+        if (e['node'].upper(), e.get('variant')) not in seen:
             st = 'not an active node of profile %s' % (net.profile or '-')
+            here = [v for x, v in seen if x == e['node'].upper()]
+            if here:
+                # the node is active, as another variant of its disks
+                st = '%s; profile %s runs %s' % ('variant ' + e['variant'] if e.get('variant') else 'the plain one',
+                                                 net.profile or '-',
+                                                 'variant ' + here[0] if here[0] else 'the plain one')
             try:
                 n = net.find(e['node'])
             except SystemExit:
                 n = None
             if n is not None and not n.foreign:
-                ps = profiles_with(n)
+                ps = profiles_with(n, e.get('variant'))
                 if ps:
                     st += ' (arpa use %s)' % ' or '.join(ps)
-            out.append((None, e['node'], '%s %s' % (e['file'], _mb(e['size'])), st))
+            out.append((None, e['node'] + (' (%s)' % e['variant'] if e.get('variant') else ''),
+                        '%s %s' % (e['file'], _mb(e['size'])), st))
     return out, man

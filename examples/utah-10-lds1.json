@@ -1,0 +1,6 @@
+{
+  "note": "UTAH-10 with the E&S LDS-1 display: as examples/utah-10.json (give it after that one), and UTAH-10 runs tenex-zoo's variant with the display (utah-10/README.md, \"The display\"): the monitor of seed/utah-10-lds1 with the 1971 driver DISPLA and its JSYSes, the simulator's LDS-1 at device 130 and BBN's 1 ms clock at device 20, and <SUBSYS>DPTEST.SAV, a program that draws on it.  Headless: the picture goes to the node's media/lds1.scope; arpa display utah-10 makes a PNG of it, and the web page shows it on UTAH-10's card.  \"display_window\": true (or LDS1WINDOW=1 in arpa's environment) opens the simulator's window instead, on a desktop.  The packs are the variant's: arpa images fetch utah-10 (utah-10-lds1.tar.xz) or arpa install utah-10 (from the seed, 90 s); packs of the plain UTAH-10 are not booted with it.  Profile utah-10-lds1.",
+  "hosts": [
+    {"name": "UTAH-10", "state": "active", "display": "lds1"}
+  ]
+}

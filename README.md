@@ -323,6 +323,7 @@ stuffed userland on System C only (its programs were built and checked on
 | `arpa console NODE` | the simulator console (tmux; control-B d detaches) |
 | `arpa tty NODE` | a terminal line of the host (telnet to its port) |
 | `arpa telnet [--crlf\|--crnul] [--vt52] HOST`, `arpa ftp HOST` | from the Linux host over the net (FTP commands: `login`, `put`, `get`, `dir`, `bye` ...); how TELNET sends Return: below; `--vt52`: through `tools/vt52ansi.py`, for EMACS on a terminal without VT52 mode |
+| `arpa display NODE [FILE.png]` | the picture on a host's display now, as a PNG (UTAH-10 with its E&S LDS-1, profile `utah-10-lds1`) |
 | `arpa log [-n N] [-f] [NODE...]` | consoles and operator logs, merged, with times |
 | `arpa images [list]`, `arpa images fetch [--force] [NODE...]` | the ready disks of a release: what there is, and download, check and install them (below) |
 | `arpa images pack [--release TAG] [--manifest] [--private] DIR [NODE...]`, `arpa images unpack DIR` | the installed disks as release files (the owner, "Making a release"); a pack directory of your own installed elsewhere |
@@ -374,6 +375,42 @@ transfer ends).  After `arpa down` and `arpa up` UTAH-10 sometimes stays
 off the net (IMP 4: host not ready) until IMP 4 is restarted (`arpa down
 imp4`, `arpa up imp4`).  The cage is `cages/tenex128`, a variant of
 `cages/tenex`.
+
+### UTAH-10's display: the E&S LDS-1 (profile utah-10-lds1)
+
+1.28 has a driver for the Evans & Sutherland LDS-1 display processor
+(DISPLA, Tomlinson, 1971) and BBN's System B had one; tenex-zoo builds
+UTAH-10 with it as a variant (`LDS1=1`, `seed/utah-10-lds1`: tenex-zoo
+`utah-10/README.md`, "The display").  Profile `utah-10-lds1`
+(`examples/utah-10.json` + `examples/utah-10-lds1.json`, whose host entry
+says `"display": "lds1"`) runs that variant: the monitor with the display's
+JSYSes, the simulator's LDS-1 (device 130) and BBN's 1 ms clock (device 20,
+which 1.28 also keeps its time with), and `<SUBSYS>DPTEST.SAV`, a program
+that draws a square and its diagonal.
+
+    ./arpa use utah-10-lds1
+    ./arpa build
+    ./arpa images fetch utah-10     # utah-10-lds1.tar.xz, or: ./arpa install utah-10 (90 s)
+    ./arpa up imp4 utah-10
+    ./arpa telnet utah-10           # LOGIN GUEST SECRET 1, RUN <SUBSYS>DPTEST.SAV, then A C G (P stops, Q quits)
+    ./arpa display utah-10          # the picture now, as a PNG: prints its path (run/nodes/utah-10/display.png)
+
+It runs headless: the scope's picture goes to the node's
+`media/lds1.scope` as text (every line and point; about 5 KB a second
+while a program draws, nothing otherwise; emptied at each boot, and by the
+cage above 16 MB), which `arpa display` renders with tenex-zoo's
+`utah-10/demo/scope2png.py`; the web page shows it on UTAH-10's card
+(Selected host, "display"), fetched again every 3 s from `GET
+/api/display/utah-10.png`.  On a desktop, `"display_window": true` in the
+host entry (a local overlay) or `LDS1WINDOW=1` in the environment of `arpa
+up` (and of arpa's tmux, with `DISPLAY`) opens the simulator's own window
+instead.  The packs are the variant's: packs of the plain UTAH-10 are not
+booted in this profile (`arpa status` says so; `arpa images fetch --force
+utah-10` or `arpa install utah-10`), nor the variant's in profile `utah-10`.
+Test `utah-10-display`: from the Linux host over the net, GUEST runs DPTEST
+and the scope file shows the square and the diagonal.  Costs: the 1 ms
+clock and the display make an idle UTAH-10 cost about 8 % of a core
+instead of 3 %, and a program drawing about 45 frames a second 29 %.
 
 ## Unix V6 (ILLINOIS)
 
@@ -502,6 +539,7 @@ in the runtime directory (`run/profile`).
 | `single` | everything on this machine, MIT (IMP 6 and the ITS hosts) ours: network.json + network.local.json |
 | `mit-foreign` | IMP 6 and its hosts are Oscar's segment, imported from `peers/mit.json` (examples/mit-foreign.json) |
 | `utah-10` | the default with UTAH-10 on: TENEX 1.28 of 1971 on host 0 of IMP 4 (examples/utah-10.json) |
+| `utah-10-lds1` | the same, UTAH-10 with its E&S LDS-1 display (examples/utah-10-lds1.json after utah-10.json) |
 | `two-machines` | IMP 2 and SRI-AI on soma (examples/two-machines.json) |
 | `west-on-soma` | the western IMPs 2, 34, 4, 12 and SRI-AI on soma (examples/west-on-soma.json) |
 | `segment-mit` | standalone: the MIT segment alone, as Oscar runs it (examples/segment-mit.json) |
@@ -1319,7 +1357,10 @@ lost) or running.  `--keep` keeps the downloaded file.
   monitor, so nothing is written onto them.  `utah-10-2.tar.xz` (0.3 MB)
   has the FTP server and the user FTP; `utah-10.tar.xz` beside it is the
   one without, which older checkouts fetch.  Until the new file is in the
-  release its entry says `"uploaded": false`.
+  release its entry says `"uploaded": false`.  In profile `utah-10-lds1`
+  the fetch takes `utah-10-lds1.tar.xz` (0.3 MB), the packs of the variant
+  with the display: its entry in `images.json` has `"variant": "lds1"`,
+  which the cage asks for when the host entry says `"display": "lds1"`.
 * **ELF**: its prebuilt image is in the repository (`cages/elf/seed`);
   `fetch` copies it into place (nothing is downloaded).
 * **LINUX**: nothing: `arpa build` makes linux-ncp.

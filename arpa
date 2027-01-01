@@ -16,6 +16,8 @@
   arpa telnet [--vt52] HOST        TELNET to HOST over the ARPANET, from the Linux NCP host
                                    (--vt52: VT52 screens, EMACS on TENEX, on a terminal without VT52 mode)
   arpa ftp HOST                    FTP to HOST from the Linux NCP host (commands on stdin)
+  arpa display NODE [FILE.png]     the picture on NODE's display now, as a PNG (UTAH-10 with the
+                                   E&S LDS-1: profile utah-10-lds1); prints where it went
   arpa log [-n N] [-f] [NODE...]   operator logs and consoles, merged, with times
   arpa images [list]               the prebuilt disk images (images.json): available, fetched, installed
   arpa images fetch [--force] [NODE...]   download, verify and install them (instead of arpa install)
@@ -748,6 +750,29 @@ def c_tty(net, args):
     if not shutil.which('telnet'):
         Z.die('no telnet program here: %s' % Z.packages_line(['telnet']))
     os.execvp('telnet', ['telnet', net.addr(net.here, n.machine), str(p)])
+
+
+def c_display(net, args):
+    """arpa display NODE [FILE.png]: the picture on the node's display (its
+    scope's last refreshes) into FILE.png, default run/nodes/ID/display.png."""
+    if not 1 <= len(args) <= 2:
+        Z.die('usage: arpa display NODE [FILE.png]')
+    n = net.find(args[0])
+    c = net.cage(n)
+    if c is None or not getattr(c, 'display_png', None):
+        Z.die('%s has no display here (UTAH-10 has one in profile utah-10-lds1)' % n)
+    if not n.here:
+        Z.die('%s runs on machine %s: arpa remote %s display %s' % (n, n.machine, n.machine, n.id))
+    if c.image_variant(n) is None:
+        Z.die('%s runs without its display in profile %s: arpa use utah-10-lds1 (or "display": "lds1" in '
+              'its host entry)' % (n, net.profile or '-'))
+    png = c.display_png(n)
+    if png is None:
+        Z.die('%s: no picture yet (%s: written once it runs with the display)' % (n, c.scope_file(n)))
+    out = args[1] if len(args) == 2 else os.path.join(n.home, 'display.png')
+    with open(out, 'wb') as f:
+        f.write(png)
+    print('%s%s' % (out, '' if Z.Proc(n).alive() else '  (%s is not running: its last picture)' % n.name))
 
 
 def linux_node(net):
@@ -1594,7 +1619,7 @@ def c__console(net, args):
 
 CMDS = {'list': c_list, 'status': c_status, 'graph': c_graph, 'gen': c_gen, 'build': c_build,
         'install': c_install, 'up': c_up, 'down': c_down, 'console': c_console, 'tty': c_tty,
-        'telnet': c_telnet, 'ftp': c_ftp, 'log': c_log, 'images': c_images, 'test': c_test, 'web': c_web,
+        'telnet': c_telnet, 'ftp': c_ftp, 'display': c_display, 'log': c_log, 'images': c_images, 'test': c_test, 'web': c_web,
         'hosts': c_hosts, 'profiles': c_profiles, 'use': c_use, 'machines': c_machines, 'deploy': c_deploy, 'remote': c_remote, 'probe': c_probe, 'export': c_export, 'link': c_link,
         'peers': c_peers, 'ping': c_ping, 'external': c_external, '_view': c__view,
         '_send': c__send, '_expect': c__expect, '_status': c__status, '_screen': c__screen, '_keys': c__keys,

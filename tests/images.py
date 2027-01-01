@@ -321,6 +321,21 @@ def cages(t):
     u10 = off.find('utah-10')
     note = I.inactive_note(off, u10)
     result('planned-node-names-its-profile', not u10.active and 'arpa use utah-10 turns it on' in note, note)
+    # a variant of a node's disks: UTAH-10 with "display": "lds1" (cages/tenex128) has entries
+    # and file names of its own, and a profile of its own
+    ex = os.path.join(Z.REPO, 'examples')
+    plain = Z.Net([os.path.join(Z.REPO, 'network.json'), os.path.join(ex, 'utah-10.json')]).find('utah-10')
+    lds = Z.Net([os.path.join(Z.REPO, 'network.json'), os.path.join(ex, 'utah-10.json'),
+                 os.path.join(ex, 'utah-10-lds1.json')]).find('utah-10')
+    ve = {'size': 1, 'sha256': '0' * 64}
+    vm = {'images': [dict(ve, node='UTAH-10', variant='lds1', file='utah-10-lds1.tar.xz'),
+                     dict(ve, node='UTAH-10', file='utah-10-2.tar.xz')]}
+    got = (I.variant_of(plain), I.variant_of(lds), (I.entry_for(vm, plain) or {}).get('file'),
+           (I.entry_for(vm, lds) or {}).get('file'), I.image_name(plain), I.image_name(lds),
+           len(I.merge_entries(vm['images'], [dict(ve, node='UTAH-10', variant='lds1', file='new')])),
+           I.profiles_with(plain), I.profiles_with(lds))
+    result('variant-of-a-node', got == (None, 'lds1', 'utah-10-2.tar.xz', 'utah-10-lds1.tar.xz', 'utah-10.tar.xz',
+                                         'utah-10-lds1.tar.xz', 2, ['utah-10'], ['utah-10-lds1']), repr(got))
     bd = off.find('bbn-tenexd')
     note = I.inactive_note(off, bd)
     result('planned-node-names-no-profile', not bd.active and 'arpa use' not in note and 'overlay' in note, note)
