@@ -1168,6 +1168,9 @@ class App:
             h['admin'] = not n.foreign and not n.external
             # an FTP server on socket 3 the page's file panel can use (and the default login)
             h['ftp'] = ftp_server(n) if h['telnet'] else None
+            # a display whose picture GET /api/display/ID.png serves (UTAH-10's LDS-1)
+            h['display'] = bool(c is not None and n.here and getattr(c, 'display_png', None) and
+                                c.image_variant(n) is not None)
         for i in r['imps']:
             i['wru'] = '005'
             i['admin'] = not i.get('segment')
@@ -1523,6 +1526,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if imp is None:
                 return self.error(404, 'no IMP %s' % m.group(1))
             return self.send(200, app.imps.get(imp))
+        m = re.fullmatch(r'/api/display/([A-Za-z0-9._-]+)\.png', path)
+        if m:
+            # the picture on a host's display now (cages/tenex128: the LDS-1's scope file)
+            n = lookup(app.net, m.group(1))
+            c = cage_of(app.net, n) if n.active and n.here and not n.external else None
+            try:
+                size = min(1024, max(64, int(q.get('s', 512))))
+            except ValueError:
+                raise BadRequest('s: the picture\'s size in pixels')
+            png = c.display_png(n, size) if c is not None and getattr(c, 'display_png', None) else None
+            if png is None:
+                return self.error(404, 'no picture from %s' % n.name)
+            return self.send(200, png, 'image/png')
         if path == '/api/jobs':
             return self.send(200, {'jobs': app.jobs.list()})
         m = re.fullmatch(r'/api/job/(j\d+)', path)

@@ -39,6 +39,10 @@
       "description": "the default with UTAH-10 on: TENEX 1.28 of 1971 (tenex-zoo utah-10, cages/tenex128) on host 0 of IMP 4, beside UTAH-20",
       "overlays": ["examples/utah-10.json"]
     },
+    "utah-10-lds1": {
+      "description": "the default with UTAH-10 on and its E&S LDS-1 display (tenex-zoo utah-10's variant LDS1=1): TENEX 1.28's 1971 display driver, BBN's 1 ms clock, DPTEST; the picture in arpa display utah-10 and on the web page",
+      "overlays": ["examples/utah-10.json", "examples/utah-10-lds1.json"]
+    },
     "unix-v6": {
       "description": "the default with a second Unix V6, ILL-UNIX on IMP 12 beside ILLINOIS, for V6 to V6 (cages/v6)",
       "overlays": ["examples/unix-v6.json"]

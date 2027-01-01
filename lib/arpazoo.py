@@ -1840,6 +1840,12 @@ class CageBase:
                 'requires': self.image_requires}
 
     image_node_files = ('installed-hosts', 'installed-hosts.txt')   # of the node's directory, packed along
+    image_variant_key = None  # the host entry's key that chooses a variant of the disks (images.json "variant")
+
+    def image_variant(self, node):
+        """The variant of the node's disks its host entry asks for (images.json
+        entries with that "variant"; cages/tenex128: "lds1"), or None."""
+        return None
 
     def image_media(self, node):
         """The directory of the node's disks (default run/nodes/ID/media)."""

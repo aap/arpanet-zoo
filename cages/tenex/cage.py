@@ -146,7 +146,7 @@ class Cage(CageBase):
             return
         here = self.seed(node)
         if mon and not os.path.isdir(mon) and os.path.isdir(here) and \
-                mon.rstrip('/').endswith(os.path.join('ext', 'tenex-zoo', 'seed', node.get('system'))):
+                mon.rstrip('/').endswith(os.path.join('ext', 'tenex-zoo', 'seed', os.path.basename(here))):
             open(p, 'w').write(here + '\n')
 
     def install_command(self, node):

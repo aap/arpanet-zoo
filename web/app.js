@@ -1287,6 +1287,11 @@ function drawSelected() {
     }
     if (t.note) facts.push(['note', esc(t.note)]);
   }
+  // the picture on its display (UTAH-10's LDS-1), below the facts, fetched again every 3 s (scopeLoop)
+  const scope = !isImp && t.display && running
+    ? `<div class="scope-box"><img class="scope" data-scope="${esc(t.id)}" src="/api/display/${esc(t.id)}.png?s=168" alt="the scope of ${esc(t.name)}'s E&amp;S LDS-1"`
+      + ` title="the picture on the E&amp;S LDS-1's scope (arpa display ${esc(t.id)}): nothing until a program draws, e.g. RUN &lt;SUBSYS&gt;DPTEST.SAV, then A, C, G">`
+      + `<span class="muted">display: E&amp;S LDS-1</span></div>` : '';
   if (s && s.pid) facts.push(['running', `since ${esc((s.since || '').slice(11))} (${ago(s.since)}) · pid ${s.pid}`]);
 
   const ev = s ? s.evidence : [`configured ${t.config}`];
@@ -1360,6 +1365,7 @@ function drawSelected() {
   }
   setHTML(body, `<div class="sel-head"><strong>${esc(isImp ? `IMP ${t.number}${t.site ? ' (' + t.site + ')' : ''}` : t.name)}</strong><span class="state st-${v.cls}">${esc(v.word)}</span></div>`
     + `<dl class="facts">${facts.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`
+    + scope
     + `<div class="evidence" title="arpa status: how the state was judged">${ev.map((e) => `<div>${esc(e)}</div>`).join('')}</div>`
     + `<div class="jobline">${jl}</div>`
     + `<div class="actions">${btns.join('')}</div>`);
@@ -2512,6 +2518,22 @@ async function stateLoop() {
   }
 }
 
+// the display's picture on the selected host's card: a fresh copy every 3 s
+// (the img element stays; only its source changes); a 404 (no picture yet) hides it
+function scopeLoop() {
+  setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    document.querySelectorAll('img[data-scope]').forEach((im) => {
+      if (!im._hooked) {
+        im._hooked = true;
+        im.addEventListener('error', () => { im.style.visibility = 'hidden'; });
+        im.addEventListener('load', () => { im.style.visibility = ''; });
+      }
+      im.src = `/api/display/${encodeURIComponent(im.dataset.scope)}.png?s=168&t=${Date.now()}`;
+    });
+  }, 3000);
+}
+
 function main() {
   renderScreen();
   setupPanels();
@@ -2525,6 +2547,7 @@ function main() {
   impLoop();
   logLoop();
   jobLoop();
+  scopeLoop();
   setInterval(() => { if (S.lastOk && Date.now() - S.lastOk > 15000) { $('live').textContent = 'no server'; $('live').className = 'live bad'; } }, 3000);
 }
 main();

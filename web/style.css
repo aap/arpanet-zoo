@@ -267,6 +267,8 @@ dl.facts {
 }
 dl.facts dt { color: var(--muted); }
 dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+.scope-box { display: flex; align-items: flex-end; gap: 10px; margin: 8px 0 2px; }
+.scope-box img.scope { display: block; width: 168px; height: 168px; background: #000; border: 1px solid var(--dim); border-radius: 4px; }
 .evidence {
   margin: 8px 0 0;
   padding: 6px 0 0;
@@ -831,4 +833,5 @@ dl.facts .au { color: var(--accent); font-size: 11px; }
 .sel-body { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .sel-body > dl.facts { flex: 0 1 auto; min-height: 36px; overflow: auto; }
 .sel-body > .evidence { flex: 0 0 auto; }
+.sel-body > .scope-box { flex: 0 0 auto; }
 .sel-body > .actions, .sel-body > .jobline, .sel-body > .sel-head { flex: 0 0 auto; }

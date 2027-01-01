@@ -1625,6 +1625,49 @@ class Test:
         s.settle(2)
         return None
 
+    def t_utah10_display(self, target):
+        """UTAH-10 with its E&S LDS-1 (profile utah-10-lds1; tenex-zoo
+        utah-10/README.md, "The display"): from the Linux host over the
+        ARPANET, GUEST runs <SUBSYS>DPTEST.SAV: A (ASNDP), C (ASNDC), G
+        (STRDP); after some seconds of frames the scope file has DPTEST's
+        square and diagonal (utah-10/demo/scope2png.py); P (STPDP), Q
+        (RELDP, RELDC), LOGOUT."""
+        name = 'utah-10-display'
+        c = self.net.cage(target)
+        f = c.scope_file(target)
+        s = self.ncp('ncp-telnet', target, self.log(name))
+        why = self.tenex_login_only(s)
+        steps = (('RUN <SUBSYS>DPTEST.SAV\r', r'COMMANDS: A C G'), ('A', r'ASNDP: PROCESS 0'),
+                 ('C', r'ASNDC: CONSOLE 0'), ('G', r'STRDP: STARTED'))
+        for k, rx in steps if not why else ():
+            s.send(k)
+            if not s.expect(rx, 60):
+                why = 'no %r after %r' % (rx, k.strip())
+                break
+            s.settle(1)
+        detail = ''
+        if not why:
+            n0 = Z.fsize(f)
+            time.sleep(8)
+            m = c.scope2png(target)
+            items = m.picture(m.read_tail(f))
+            sq, dg = m.is_dptest(items)
+            detail = 'square %s, diagonal %s, %d items, the scope file grew by %d bytes in 8 s' % (
+                'yes' if sq else 'no', 'yes' if dg else 'no', len(items), Z.fsize(f) - n0)
+            if not (sq and dg and Z.fsize(f) > n0):
+                why = detail
+            for k, rx in (('P', r'STPDP: STOPPED'), ('Q', r'RELDP, RELDC'), ('LOGOUT\r', r'KILLED JOB')):
+                s.send(k)
+                if not s.expect(rx, 60) and not why:
+                    why = 'no %r after %r' % (rx, k.strip())
+                s.settle(1)
+        time.sleep(2)
+        s.send(b'\x1d')            # ^] leaves ncp-telnet
+        s.close()
+        if not why:
+            print('  (%s)' % detail, flush=True)
+        self.result(name, not why, why)
+
     def t_its_midas(self, dst):
         """tools/its-build on a small program (tests/its-build/zoo.mid): sent
         to ITS by FTP, assembled by :MIDAS;73 in a TELNET session, the binary
@@ -1979,6 +2022,9 @@ def main(net, args):
         checks.append(('linux-ftp-sri-ai', lambda: t.t_linux_ftp(h('sri-ai'), 'GUEST', 'SECRET', '1')))
     if h('utah-10') and t.linux and t.linux.here:
         checks.append(('linux-ftp-utah-10', lambda: t.t_linux_ftp_tenex(h('utah-10'))))
+        # with its display (profile utah-10-lds1): DPTEST over the net draws on the LDS-1
+        if h('utah-10').here and net.cage(h('utah-10')).image_variant(h('utah-10')) == 'lds1':
+            checks.append(('utah-10-display', lambda: t.t_utah10_display(h('utah-10'))))
         if h('bbn-tenex'):
             checks.append(('ftp-utah-10-bbn-tenex', lambda: t.t_tenex_ftp(h('utah-10'), h('bbn-tenex'), 'BBNC')))
             checks.append(('ftp-bbn-tenex-utah-10', lambda: t.t_tenex_ftp(h('bbn-tenex'), h('utah-10'))))

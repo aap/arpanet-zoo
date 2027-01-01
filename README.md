@@ -323,6 +323,7 @@ stuffed userland on System C only (its programs were built and checked on
 | `arpa console NODE` | the simulator console (tmux; control-B d detaches) |
 | `arpa tty NODE` | a terminal line of the host (telnet to its port) |
 | `arpa telnet [--crlf\|--crnul] [--vt52] HOST`, `arpa ftp HOST` | from the Linux host over the net (FTP commands: `login`, `put`, `get`, `dir`, `bye` ...); how TELNET sends Return: below; `--vt52`: through `tools/vt52ansi.py`, for EMACS on a terminal without VT52 mode |
+| `arpa display NODE [FILE.png]` | the picture on a host's display now, as a PNG (UTAH-10 with its E&S LDS-1, profile `utah-10-lds1`) |
 | `arpa log [-n N] [-f] [NODE...]` | consoles and operator logs, merged, with times |
 | `arpa images [list]`, `arpa images fetch [--force] [NODE...]` | the ready disks of a release: what there is, and download, check and install them (below) |
 | `arpa images pack [--release TAG] [--manifest] [--private] DIR [NODE...]`, `arpa images unpack DIR` | the installed disks as release files (the owner, "Making a release"); a pack directory of your own installed elsewhere |
@@ -374,6 +375,42 @@ transfer ends).  After `arpa down` and `arpa up` UTAH-10 sometimes stays
 off the net (IMP 4: host not ready) until IMP 4 is restarted (`arpa down
 imp4`, `arpa up imp4`).  The cage is `cages/tenex128`, a variant of
 `cages/tenex`.
+
+### UTAH-10's display: the E&S LDS-1 (profile utah-10-lds1)
+
+1.28 has a driver for the Evans & Sutherland LDS-1 display processor
+(DISPLA, Tomlinson, 1971) and BBN's System B had one; tenex-zoo builds
+UTAH-10 with it as a variant (`LDS1=1`, `seed/utah-10-lds1`: tenex-zoo
+`utah-10/README.md`, "The display").  Profile `utah-10-lds1`
+(`examples/utah-10.json` + `examples/utah-10-lds1.json`, whose host entry
+says `"display": "lds1"`) runs that variant: the monitor with the display's
+JSYSes, the simulator's LDS-1 (device 130) and BBN's 1 ms clock (device 20,
+which 1.28 also keeps its time with), and `<SUBSYS>DPTEST.SAV`, a program
+that draws a square and its diagonal.
+
+    ./arpa use utah-10-lds1
+    ./arpa build
+    ./arpa images fetch utah-10     # utah-10-lds1.tar.xz, or: ./arpa install utah-10 (90 s)
+    ./arpa up imp4 utah-10
+    ./arpa telnet utah-10           # LOGIN GUEST SECRET 1, RUN <SUBSYS>DPTEST.SAV, then A C G (P stops, Q quits)
+    ./arpa display utah-10          # the picture now, as a PNG: prints its path (run/nodes/utah-10/display.png)
+
+It runs headless: the scope's picture goes to the node's
+`media/lds1.scope` as text (every line and point; about 5 KB a second
+while a program draws, nothing otherwise; emptied at each boot, and by the
+cage above 16 MB), which `arpa display` renders with tenex-zoo's
+`utah-10/demo/scope2png.py`; the web page shows it on UTAH-10's card
+(Selected host, "display"), fetched again every 3 s from `GET
+/api/display/utah-10.png`.  On a desktop, `"display_window": true` in the
+host entry (a local overlay) or `LDS1WINDOW=1` in the environment of `arpa
+up` (and of arpa's tmux, with `DISPLAY`) opens the simulator's own window
+instead.  The packs are the variant's: packs of the plain UTAH-10 are not
+booted in this profile (`arpa status` says so; `arpa images fetch --force
+utah-10` or `arpa install utah-10`), nor the variant's in profile `utah-10`.
+Test `utah-10-display`: from the Linux host over the net, GUEST runs DPTEST
+and the scope file shows the square and the diagonal.  Costs: the 1 ms
+clock and the display make an idle UTAH-10 cost about 8 % of a core
+instead of 3 %, and a program drawing about 45 frames a second 29 %.
 
 ## Unix V6 (ILLINOIS)
 
@@ -502,6 +539,7 @@ in the runtime directory (`run/profile`).
 | `single` | everything on this machine, MIT (IMP 6 and the ITS hosts) ours: network.json + network.local.json |
 | `mit-foreign` | IMP 6 and its hosts are Oscar's segment, imported from `peers/mit.json` (examples/mit-foreign.json) |
 | `utah-10` | the default with UTAH-10 on: TENEX 1.28 of 1971 on host 0 of IMP 4 (examples/utah-10.json) |
+| `utah-10-lds1` | the same, UTAH-10 with its E&S LDS-1 display (examples/utah-10-lds1.json after utah-10.json) |
 | `two-machines` | IMP 2 and SRI-AI on soma (examples/two-machines.json) |
 | `west-on-soma` | the western IMPs 2, 34, 4, 12 and SRI-AI on soma (examples/west-on-soma.json) |
 | `segment-mit` | standalone: the MIT segment alone, as Oscar runs it (examples/segment-mit.json) |
@@ -1319,7 +1357,10 @@ lost) or running.  `--keep` keeps the downloaded file.
   monitor, so nothing is written onto them.  `utah-10-2.tar.xz` (0.3 MB)
   has the FTP server and the user FTP; `utah-10.tar.xz` beside it is the
   one without, which older checkouts fetch.  Until the new file is in the
-  release its entry says `"uploaded": false`.
+  release its entry says `"uploaded": false`.  In profile `utah-10-lds1`
+  the fetch takes `utah-10-lds1.tar.xz` (0.3 MB), the packs of the variant
+  with the display: its entry in `images.json` has `"variant": "lds1"`,
+  which the cage asks for when the host entry says `"display": "lds1"`.
 * **ELF**: its prebuilt image is in the repository (`cages/elf/seed`);
   `fetch` copies it into place (nothing is downloaded).
 * **LINUX**: nothing: `arpa build` makes linux-ncp.
@@ -1583,6 +1624,8 @@ local copies, an overlay can point each source at one (`"sources":
 | `0011` | ka10-simh | the program counter is linked as `kx10_pc`: in the PiDP-10 panel build the termcap library's global `PC` (a char) shared the simulator's, and every stop at the console zeroed the PC's low byte (TENEX died at the first STOP and CONTINUE on a real panel) |
 | `0012` | ka10-simh | an idle sleep never outlasts the clock's tick: about one cold boot in ten took its idle rate from the clock's first ticks and then slept seconds per tick, for good while the system idled (a deaf, crawling ITS with a full IMP socket) |
 | `0013` | ka10-simh | the NCP link is read at every clock tick, and a reset restarts the poll |
+| `0014` | ka10-simh (UTAH-10 with the display) | the Evans & Sutherland LDS-1 display processor as device 130: `PDP10/lds1.c`, aap's behavioural model of the LDS-1 (after the E&S reference manual of Nov 1970), with BBN's page map as TENEX 1.28's DISPLA drives it; `PDP10/ka10_lds1.c`, the bus side (CONO, CONI, DATAO, the priority interrupt, the scope as a window or, with `set lds1 scope=FILE`, as text); the display's own clock stops while the display is stopped, so that the simulator idles.  Only in the KA10 simulator; disabled unless enabled (the Type 340 is device 130 too): only UTAH-10 with `"display": "lds1"` enables it |
+| `0015` | ka10-simh (UTAH-10 with the display) | BBN's 1 ms clock, device 20 (`OAP`, `PDP10/ka10_bbnclk.c`), made from 1.28's own use of it (`sched.mac`: "OTHER PROCESSOR, REALLY 1MS CLOCK"; PIAPR and APCLK1): a tick flag in CONI bit 28, CONO bit 28 clears it, bit 29 turns the clock off and on; on the APR channel.  `DEPOSIT OAP BATCH n` serves n ticks at a time so that the simulator can idle.  Disabled unless enabled.  With 0014 and 0015 and the devices disabled (every system but UTAH-10 with the display) the simulators behave as before: `arpa test` on BBN-TENEX and UTAH-10 as before, an idle UTAH-10 3.3 % of a core with and without them |
 | `h316-down.patch` | the H316 | the IMP's ready line drops toward its hosts when the IMP lets go of a host interface (QUIT, a restart), so a host sees its IMP restart (with 0009 for ITS); the same `udp_send` change as in 0010 |
 | `pdp11-int64.patch` | the PDP-11 | 64 interrupts per BR level instead of 32 (`int_req` as `t_int_reqs`): simh's own change (github.com/simh/simh b7253dfa, Mark Pizzolato), as Oscar Vermeulen ported it onto 87eb7d5e; the ACC LH-DH/11 takes bits 32 and 33 of BR5.  ELF's checks pass with it as without |
 | `pdp11-imp.patch` | the PDP-11 | the ACC LH-DH/11 IMP interface (device IMP, disabled unless enabled) for Unix V6 with the Illinois/NOSC NCP (cages/v6): John D. Bruner's `pdp11_imp.c` (github.com/jdbruner/simh, branch `ncp`, 8df4f68c; MIT licence) with Oscar Vermeulen's fixes from github.com/obsolescence/ncp-unix-v6: the IMP's ready line polled while the host waits for it, the interface's byte swap of every 16-bit word, a message in several UDP datagrams taken whole.  Bruner's device test (`cages/v6/pdp11_imp_test.ini`, 8 checks) passes: `arpa test --pdp11-imp`, offline |
